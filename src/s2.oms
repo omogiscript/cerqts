@@ -1,0 +1,92 @@
+// S2 window: PWM LED on D6, servo on D9, buzzer on D3. Z/X = pot, B = button, 1/2 = speed.
+module C = import "standard/1/Canvas.os";
+module Time = import "standard/1/Time.os";
+module Io = import "standard/1/c/console.os";
+module Cpu = import "avr/cpu.os";
+module Hex = import "avr/hex.os";
+module P = import "parts.os";
+
+function main() => int {
+    Cpu.buildTable();
+    let cpu: Cpu.Avr;
+    cpu.reset();
+    cpu.clearFlash();
+    if (Hex.loadHexString(&cpu, P.firmware()) <= 0) { return 3; }
+    let servo: P.Meter; servo.init(0, 1);
+    let buzz: P.Meter; buzz.init(2, 3);
+
+    let app: C.Canvas;
+    if (!app.init()) { return 1; }
+    let win: C.Win* = app.createWindow("Omni Sim - S2", 900, 460);
+    if (win == nullptr) { return 2; }
+    let pen: C.Pen2D* = win.context2d();
+
+    let last: i64 = Time.monotonicNs() as i64;
+    let speed: i64 = 1;
+    let pot: int = 512;
+    let pressed: bool = false;
+    let lastHi: i64 = 0;
+    while (app.frame()) {
+        let now: i64 = Time.monotonicNs() as i64;
+        let dt: i64 = now - last;
+        last = now;
+        if (dt > 50000000) { dt = 50000000; }
+        if (win.keyPressed(49)) { speed = 1; }
+        if (win.keyPressed(50)) { speed = 10; }
+        if (win.keyPressed(66)) { pressed = !pressed; }
+        if (win.keyPressed(90)) { pot = pot - 64; if (pot < 0) { pot = 0; } }
+        if (win.keyPressed(88)) { pot = pot + 64; if (pot > 1023) { pot = 1023; } }
+        if (pressed) { cpu.drivePin(2, 2, false); } else { cpu.releasePin(2, 2); }
+        cpu.setAnalog(0, pot);
+
+        let t0: i64 = cpu.cycles;
+        cpu.run(t0 + (dt * 16 * speed) / 1000);
+        servo.update(&cpu);
+        buzz.update(&cpu);
+        let hi: i64 = cpu.highTime(2, 6);
+        let bright: double = 0.0;
+        if (cpu.cycles > t0) { bright = ((hi - lastHi) as double) / ((cpu.cycles - t0) as double); }
+        lastHi = hi;
+
+        if (win.isOpen) {
+            pen.fillRect(0.0, 0.0, win.width() as float, win.height() as float, 0x111118FF);
+            let buf: [128]char;
+            pen.text(24.0, 24.0, "B = button     Z / X = potentiometer     1 / 2 = 1x / 10x", 0x9A9AB0FF);
+            Io.snprintf(&buf as char*, 128, "A0 = %d", pot);
+            pen.text(24.0, 52.0, &buf as char*, 0xE8E8F0FF);
+
+            // LED: brightness follows duty
+            let red: u32 = (60.0 + 195.0 * bright) as u32;
+            pen.circle(150.0, 230.0, 60.0, (red << 24) | 0x002020FF);
+            Io.snprintf(&buf as char*, 128, "D6 PWM %.0f%%", bright * 100.0);
+            pen.text(100.0, 320.0, &buf as char*, 0xE8E8F0FF);
+
+            // servo: the arm is a row of dots from 180 (left) to 0 degrees (right)
+            let ang: int = servo.angle();
+            let ux: double = 1.0;                // unit vector, stepped 1 degree at a time
+            let uy: double = 0.0;
+            for (let i: int = 0; i < ang; i = i + 1) {
+                let nx: double = ux * 0.9998477 - uy * 0.0174524;
+                uy = ux * 0.0174524 + uy * 0.9998477;
+                ux = nx;
+            }
+            for (let i: int = 0; i < 24; i = i + 1) {
+                let r: double = (i as double) * 4.0;
+                pen.circle((450.0 + ux * r) as float, (250.0 - uy * r) as float, 5.0, 0x5B7CFAFF);
+            }
+            Io.snprintf(&buf as char*, 128, "D9 servo %d deg", ang);
+            pen.text(390.0, 320.0, &buf as char*, 0xE8E8F0FF);
+
+            // buzzer (silent: shows the tone only)
+            let hz: int = buzz.hertz(&cpu);
+            let col: u32 = 0x333344FF;
+            if (hz > 0) { col = 0xD4AF37FF; }
+            pen.circle(740.0, 230.0, 60.0, col);
+            Io.snprintf(&buf as char*, 128, "D3 buzzer %d Hz", hz);
+            pen.text(680.0, 320.0, &buf as char*, 0xE8E8F0FF);
+        }
+        app.present();
+    }
+    app.quit();
+    return 0;
+}

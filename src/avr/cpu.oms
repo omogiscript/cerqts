@@ -1,0 +1,1331 @@
+// src/avr/cpu.os -- ATmega328P core (S0): table-driven decode, classic instruction set, cycle counts,
+// GPIO port events with timestamps. Knows nothing about screens or parts: it only emits pin events.
+//
+// NOT compiled or run yet (written without access to the engine). Send compile errors back.
+//
+// Implemented: classic instruction set incl. MUL family, GPIO, Timer0/1/2 (normal, CTC, fast and phase-correct PWM, compare
+// output pins), the timer interrupts with vectors, SEI/RETI one-instruction delay.
+// Not implemented (they set `fault` to the opcode + 0x10000 and stop the run): SPM, ELPM, DES, XCH/LAS/LAC/LAT.
+// Also: USART0 (8N1 timing), ADC (single conversion), INT0/INT1, pin-change interrupts, input pull-ups.
+// Also TWI master transmit. Not implemented yet: TWI receive, SPI, watchdog, input capture, EEPROM, ADC auto-trigger, RX overrun.
+
+const FLASH_WORDS: int = 16384;      // ATmega328P: 32 KB
+const DATA_SIZE: int = 2304;         // r0-r31 at 0x00, I/O at 0x20-0xFF, SRAM 0x100-0x8FF
+const PC_MASK: int = 0x3FFF;
+const EV_CAP: int = 4096;            // pin event ring buffer
+const REG_SREG: int = 0x5F;
+const REG_SPL: int = 0x5D;
+const REG_SPH: int = 0x5E;
+
+// All MCU state is inside Avr, so a program can hold several boards. OPID (decode table) is shared.
+let OPID: u8[65536];
+
+// timers 0, 1, 2 (index = timer number). Config is decoded from the registers when they are written.
+
+// handler ids
+const ID_NOP: int = 1;   const ID_MOVW: int = 2;  const ID_CPC: int = 3;   const ID_SBC: int = 4;
+const ID_ADD: int = 5;   const ID_CPSE: int = 6;  const ID_CP: int = 7;    const ID_SUB: int = 8;
+const ID_ADC: int = 9;   const ID_AND: int = 10;  const ID_EOR: int = 11;  const ID_OR: int = 12;
+const ID_MOV: int = 13;  const ID_CPI: int = 14;  const ID_SBCI: int = 15; const ID_SUBI: int = 16;
+const ID_ORI: int = 17;  const ID_ANDI: int = 18; const ID_LDI: int = 19;  const ID_LDQ: int = 20;
+const ID_STQ: int = 21;  const ID_LDS: int = 22;  const ID_STS: int = 23;  const ID_LDP: int = 24;
+const ID_STP: int = 25;  const ID_POP: int = 26;  const ID_PUSH: int = 27; const ID_LPM: int = 28;
+const ID_COM: int = 29;  const ID_NEG: int = 30;  const ID_SWAP: int = 31; const ID_INC: int = 32;
+const ID_ASR: int = 33;  const ID_LSR: int = 34;  const ID_ROR: int = 35;  const ID_DEC: int = 36;
+const ID_BSET: int = 37; const ID_BCLR: int = 38; const ID_RET: int = 39;  const ID_RETI: int = 40;
+const ID_SLEEP: int = 41; const ID_WDR: int = 42; const ID_IJMP: int = 43; const ID_ICALL: int = 44;
+const ID_JMP: int = 45;  const ID_CALL: int = 46; const ID_ADIW: int = 47; const ID_SBIW: int = 48;
+const ID_CBI: int = 49;  const ID_SBIC: int = 50; const ID_SBI: int = 51;  const ID_SBIS: int = 52;
+const ID_MUL: int = 53;  const ID_IN: int = 54;   const ID_OUT: int = 55;  const ID_RJMP: int = 56;
+const ID_RCALL: int = 57; const ID_BRBS: int = 58; const ID_BRBC: int = 59; const ID_BLD: int = 60;
+const ID_MULS: int = 65; const ID_MULSU: int = 66; const ID_FMUL: int = 67; const ID_FMULS: int = 68; const ID_FMULSU: int = 69;
+const ID_BST: int = 61;  const ID_SBRC: int = 62; const ID_SBRS: int = 63; const ID_BREAK: int = 64;
+
+function classify(op: int) => int {
+    if (op == 0x0000) { return ID_NOP; }
+    if ((op & 0xFF00) == 0x0100) { return ID_MOVW; }
+    if ((op & 0xFF00) == 0x0200) { return ID_MULS; }
+    if ((op & 0xFF88) == 0x0300) { return ID_MULSU; }
+    if ((op & 0xFF88) == 0x0308) { return ID_FMUL; }
+    if ((op & 0xFF88) == 0x0380) { return ID_FMULS; }
+    if ((op & 0xFF88) == 0x0388) { return ID_FMULSU; }
+    if ((op & 0xFC00) == 0x0400) { return ID_CPC; }
+    if ((op & 0xFC00) == 0x0800) { return ID_SBC; }
+    if ((op & 0xFC00) == 0x0C00) { return ID_ADD; }
+    if ((op & 0xFC00) == 0x1000) { return ID_CPSE; }
+    if ((op & 0xFC00) == 0x1400) { return ID_CP; }
+    if ((op & 0xFC00) == 0x1800) { return ID_SUB; }
+    if ((op & 0xFC00) == 0x1C00) { return ID_ADC; }
+    if ((op & 0xFC00) == 0x2000) { return ID_AND; }
+    if ((op & 0xFC00) == 0x2400) { return ID_EOR; }
+    if ((op & 0xFC00) == 0x2800) { return ID_OR; }
+    if ((op & 0xFC00) == 0x2C00) { return ID_MOV; }
+    if ((op & 0xF000) == 0x3000) { return ID_CPI; }
+    if ((op & 0xF000) == 0x4000) { return ID_SBCI; }
+    if ((op & 0xF000) == 0x5000) { return ID_SUBI; }
+    if ((op & 0xF000) == 0x6000) { return ID_ORI; }
+    if ((op & 0xF000) == 0x7000) { return ID_ANDI; }
+    if ((op & 0xF000) == 0xE000) { return ID_LDI; }
+    if ((op & 0xD000) == 0x8000) {
+        if ((op & 0x0200) == 0) { return ID_LDQ; }
+        return ID_STQ;
+    }
+    if ((op & 0xFC00) == 0x9000) {               // 0x9000-0x93FF: loads (90,91) and stores (92,93)
+        let low: int = op & 0xF;
+        if ((op & 0x0200) == 0) {
+            if (low == 0) { return ID_LDS; }
+            if (low == 1 || low == 2 || low == 9 || low == 0xA || low == 0xC || low == 0xD || low == 0xE) { return ID_LDP; }
+            if (low == 4 || low == 5) { return ID_LPM; }
+            if (low == 0xF) { return ID_POP; }
+            return 0;
+        }
+        if (low == 0) { return ID_STS; }
+        if (low == 1 || low == 2 || low == 9 || low == 0xA || low == 0xC || low == 0xD || low == 0xE) { return ID_STP; }
+        if (low == 0xF) { return ID_PUSH; }
+        return 0;
+    }
+    if ((op & 0xFE0F) == 0x9400) { return ID_COM; }
+    if ((op & 0xFE0F) == 0x9401) { return ID_NEG; }
+    if ((op & 0xFE0F) == 0x9402) { return ID_SWAP; }
+    if ((op & 0xFE0F) == 0x9403) { return ID_INC; }
+    if ((op & 0xFE0F) == 0x9405) { return ID_ASR; }
+    if ((op & 0xFE0F) == 0x9406) { return ID_LSR; }
+    if ((op & 0xFE0F) == 0x9407) { return ID_ROR; }
+    if ((op & 0xFE0F) == 0x940A) { return ID_DEC; }
+    if ((op & 0xFF8F) == 0x9408) { return ID_BSET; }
+    if ((op & 0xFF8F) == 0x9488) { return ID_BCLR; }
+    if (op == 0x9508) { return ID_RET; }
+    if (op == 0x9518) { return ID_RETI; }
+    if (op == 0x9588) { return ID_SLEEP; }
+    if (op == 0x9598) { return ID_BREAK; }
+    if (op == 0x95A8) { return ID_WDR; }
+    if (op == 0x95C8) { return ID_LPM; }
+    if (op == 0x9409) { return ID_IJMP; }
+    if (op == 0x9509) { return ID_ICALL; }
+    if ((op & 0xFE0E) == 0x940C) { return ID_JMP; }
+    if ((op & 0xFE0E) == 0x940E) { return ID_CALL; }
+    if ((op & 0xFF00) == 0x9600) { return ID_ADIW; }
+    if ((op & 0xFF00) == 0x9700) { return ID_SBIW; }
+    if ((op & 0xFF00) == 0x9800) { return ID_CBI; }
+    if ((op & 0xFF00) == 0x9900) { return ID_SBIC; }
+    if ((op & 0xFF00) == 0x9A00) { return ID_SBI; }
+    if ((op & 0xFF00) == 0x9B00) { return ID_SBIS; }
+    if ((op & 0xFC00) == 0x9C00) { return ID_MUL; }
+    if ((op & 0xF800) == 0xB000) { return ID_IN; }
+    if ((op & 0xF800) == 0xB800) { return ID_OUT; }
+    if ((op & 0xF000) == 0xC000) { return ID_RJMP; }
+    if ((op & 0xF000) == 0xD000) { return ID_RCALL; }
+    if ((op & 0xFC00) == 0xF000) { return ID_BRBS; }
+    if ((op & 0xFC00) == 0xF400) { return ID_BRBC; }
+    if ((op & 0xFE08) == 0xF800) { return ID_BLD; }
+    if ((op & 0xFE08) == 0xFA00) { return ID_BST; }
+    if ((op & 0xFE08) == 0xFC00) { return ID_SBRC; }
+    if ((op & 0xFE08) == 0xFE00) { return ID_SBRS; }
+    return 0;
+}
+
+function buildTable() => void {
+    for (let i: int = 0; i < 65536; i = i + 1) { OPID[i] = classify(i) as u8; }
+}
+
+function isTwoWord(op: int) => bool {
+    if ((op & 0xFE0E) == 0x940C || (op & 0xFE0E) == 0x940E) { return true; }   // JMP, CALL
+    if ((op & 0xFE0F) == 0x9000 || (op & 0xFE0F) == 0x9200) { return true; }   // LDS, STS
+    return false;
+}
+
+struct Avr {
+    FLASH: u16[16384];
+    DATA: u8[2304];
+    PININ: u8[3];
+    EV_T: i64[4096];
+    EV_PORT: u8[4096];
+    EV_PORTV: u8[4096];
+    EV_DDRV: u8[4096];
+    EV_LEVEL: u8[4096];
+    TM_CNT: int[3];
+    TM_DIR: int[3];
+    TM_PSC: int[3];
+    TM_ACC: int[3];
+    TM_KIND: int[3];
+    TM_TOPSRC: int[3];
+    TM_CTOP: int[3];
+    TM_MAX: int[3];
+    TM_OCRA: int[3];
+    TM_OCRB: int[3];
+    TM_BUFA: int[3];
+    TM_BUFB: int[3];
+    TM_FLAGS: int[3];
+    TM_MSK: int[3];
+    TM_COMA: int[3];
+    TM_COMB: int[3];
+    TM_ICR: int[3];
+    OCMASK: u8[3];
+    OCVAL: u8[3];
+    LAST_LVL: u8[3];
+    LAST_PORT: u8[3];
+    LAST_DDR: u8[3];
+    SINCE: i64[3];               // cycle of the last level change per port
+    HI: i64[24];                 // cycles each pin has been high (port * 8 + bit)
+    lag: int = 0;                // CPU cycles not yet given to the timers
+    due: int = 0;                // sync the timers once lag reaches this
+
+    EXT: u8[3];                  // level applied from outside
+    DRV: u8[3];                  // which bits are driven from outside
+    PREV_PIN: u8[3];
+    ADC_IN: int[8];
+    TXOUT: u8[4096];
+    RXQ: u8[256];
+    serialN: i64 = 0;
+    I2CLOG: int[4096];           // bytes written, 256 = start, 257 = stop
+    i2cN: i64 = 0;
+    twAt: i64 = -1;
+    twNext: int = 0;             // status to report when twAt is reached
+    twPhase: int = 0;            // 0 expecting address, 1 data
+    rxHead: int = 0;
+    rxTail: int = 0;
+    rxData: int = 0;
+    txShift: int = 0;
+    txBuf: int = 0;
+    txAt: i64 = -1;              // cycle when the current frame ends, -1 = idle
+    rxAt: i64 = -1;
+    adcAt: i64 = -1;
+
+    pc: int = 0;                 // word address
+    sreg: int = 0;               // C=1 Z=2 N=4 V=8 S=16 H=32 T=64 I=128
+    cycles: i64 = 0;             // cycles at the START of the instruction being run, during step()
+    insns: i64 = 0;
+    fault: int = 0;              // non-zero: opcode (plus 0x10000) the core could not run
+    broke: int = 0;              // 1 after BREAK
+    evCount: i64 = 0;            // pin events written so far (ring buffer index = evCount % EV_CAP)
+    irqDelay: int = 0;           // instructions to wait before taking an interrupt (after SEI / RETI)
+    tmp16: int = 0;              // the TEMP register for 16-bit timer registers
+
+    reset() => void {
+        for (let i: int = 0; i < 2304; i = i + 1) { this.DATA[i] = 0 as u8; }
+        for (let i: int = 0; i < 3; i = i + 1) { this.PININ[i] = 0 as u8; }
+        this.pc = 0;
+        this.sreg = 0;
+        this.cycles = 0;
+        this.insns = 0;
+        this.fault = 0;
+        this.broke = 0;
+        this.evCount = 0;
+        this.irqDelay = 0;
+        this.tmp16 = 0;
+        this.lag = 0;
+        this.due = 0;
+        for (let i: int = 0; i < 3; i = i + 1) {
+            this.LAST_LVL[i] = 0 as u8; this.LAST_PORT[i] = 0 as u8; this.LAST_DDR[i] = 0 as u8; this.SINCE[i] = 0;
+        }
+        for (let i: int = 0; i < 24; i = i + 1) { this.HI[i] = 0; }
+        for (let i: int = 0; i < 3; i = i + 1) {
+            this.TM_CNT[i] = 0; this.TM_DIR[i] = 1; this.TM_PSC[i] = 0; this.TM_ACC[i] = 0; this.TM_KIND[i] = 0; this.TM_TOPSRC[i] = 0;
+            this.TM_CTOP[i] = 255; this.TM_MAX[i] = 255; this.TM_OCRA[i] = 0; this.TM_OCRB[i] = 0; this.TM_BUFA[i] = 0; this.TM_BUFB[i] = 0;
+            this.TM_FLAGS[i] = 0; this.TM_MSK[i] = 0; this.TM_COMA[i] = 0; this.TM_COMB[i] = 0; this.TM_ICR[i] = 0;
+            this.OCMASK[i] = 0 as u8; this.OCVAL[i] = 0 as u8;
+        }
+        for (let i: int = 0; i < 3; i = i + 1) { this.EXT[i] = 0 as u8; this.DRV[i] = 0 as u8; this.PREV_PIN[i] = 0 as u8; }
+        for (let i: int = 0; i < 8; i = i + 1) { this.ADC_IN[i] = 0; }
+        this.serialN = 0; this.rxHead = 0; this.rxTail = 0; this.rxData = 0; this.txShift = 0; this.txBuf = 0;
+        this.txAt = -1; this.rxAt = -1; this.adcAt = -1;
+        this.DATA[0xC0] = 0x20 as u8;
+        this.i2cN = 0; this.twAt = -1; this.twPhase = 0;
+        this.DATA[0xB9] = 0xF8 as u8;
+        this.DATA[0xC2] = 0x06 as u8;
+        this.setSp(0x08FF);
+        this.TM_CTOP[1] = 0xFFFF;
+        this.TM_MAX[1] = 0xFFFF;
+    }
+
+    // ---- loading (used by the HEX loader and tests)
+    setWord(i: int, w: int) => void { this.FLASH[i & PC_MASK] = (w & 0xFFFF) as u16; }
+    clearFlash() => void {
+        for (let i: int = 0; i < 16384; i = i + 1) { this.FLASH[i] = 0 as u16; }
+    }
+    poke(byteAddr: int, v: int) => void {
+        if (byteAddr < 0 || byteAddr >= 32768) { return; }
+        let w: int = this.FLASH[byteAddr >> 1];
+        if ((byteAddr & 1) != 0) { w = (w & 0x00FF) | ((v & 0xFF) << 8); }
+        else { w = (w & 0xFF00) | (v & 0xFF); }
+        this.FLASH[byteAddr >> 1] = w as u16;
+    }
+
+    // ---- data space (registers, I/O, SRAM). All CPU accesses go through rd/wr so I/O hooks see them.
+    rd(addr: int) => int {
+        if (addr == 0x5F) { return this.sreg; }
+        if (addr >= 0x23 && addr <= 0x2B && ((addr - 0x23) % 3) == 0) {     // PINB/PINC/PIND
+            let idx: int = (addr - 0x23) / 3;
+            return this.pinLevels(idx);
+        }
+        if (addr == 0xC6) {
+            this.DATA[0xC0] = ((this.DATA[0xC0] as int) & 0x7F) as u8;
+            this.due = 0;
+            return this.rxData;
+        }
+        if (addr >= 0x35 && addr <= 0xB4) { this.sync(); return this.rdTimer(addr); }
+        if (addr < 0 || addr >= 2304) { return 0; }
+        return this.DATA[addr];
+    }
+
+    wr(addr: int, v: int) => void {
+        if (this.wrPeriph(addr, v & 0xFF)) { return; }
+        if (addr >= 0x23 && addr <= 0x2B) { this.ioPort(addr, v & 0xFF); return; }
+        if (addr == 0x5F) {
+            if ((v & 0x80) != 0 && (this.sreg & 0x80) == 0) { this.irqDelay = 1; }
+            this.sreg = v & 0xFF;
+            return;
+        }
+        if (addr >= 0x35 && addr <= 0x37) {                                 // TIFRn: writing 1 clears a flag
+            this.sync();
+            this.due = 0;
+            let ti: int = addr - 0x35;
+            this.TM_FLAGS[ti] = this.TM_FLAGS[ti] & (0xFF ^ (v & 0xFF));
+            return;
+        }
+        if ((addr >= 0x44 && addr <= 0x48) || (addr >= 0x6E && addr <= 0x70) || (addr >= 0x80 && addr <= 0x8B) || (addr >= 0xB0 && addr <= 0xB4)) {
+            this.sync();
+            this.tmrWrite(addr, v & 0xFF);
+            this.due = 0;
+            return;
+        }
+        if (addr >= 0 && addr < 2304) { this.DATA[addr] = (v & 0xFF) as u8; }
+    }
+
+    ioPort(addr: int, v: int) => void {
+        let idx: int = (addr - 0x23) / 3;
+        let kind: int = (addr - 0x23) % 3;          // 0 = PIN (writing 1 toggles PORT), 1 = DDR, 2 = PORT
+        if (kind == 0) {
+            let pa: int = addr + 2;
+            this.DATA[pa] = ((this.DATA[pa] as int) ^ v) as u8;
+        } else {
+            this.DATA[addr] = v as u8;
+        }
+        this.emit(idx);
+    }
+
+    emit(idx: int) => void {
+        this.pinsChanged(idx);
+        let lvl: int = this.effLevel(idx);
+        let old: int = this.LAST_LVL[idx];
+        let port: int = this.DATA[0x25 + 3 * idx];
+        let ddr: int = this.DATA[0x24 + 3 * idx];
+        if (lvl == old && port == (this.LAST_PORT[idx] as int) && ddr == (this.LAST_DDR[idx] as int)) { return; }
+        if (lvl != old) {
+            for (let b: int = 0; b < 8; b = b + 1) {
+                if ((old & (1 << b)) != 0) { this.HI[idx * 8 + b] = this.HI[idx * 8 + b] + (this.cycles - this.SINCE[idx]); }
+            }
+            this.SINCE[idx] = this.cycles;
+            this.LAST_LVL[idx] = lvl as u8;
+        }
+        this.LAST_PORT[idx] = port as u8;
+        this.LAST_DDR[idx] = ddr as u8;
+        let slot: int = (this.evCount % 4096) as int;
+        this.EV_T[slot] = this.cycles;
+        this.EV_PORT[slot] = idx as u8;
+        this.EV_PORTV[slot] = this.DATA[0x25 + 3 * idx];
+        this.EV_DDRV[slot] = this.DATA[0x24 + 3 * idx];
+        this.EV_LEVEL[slot] = this.effLevel(idx) as u8;
+        this.evCount = this.evCount + 1;
+    }
+
+    // bits of a port that the MCU drives high: PORT & DDR, with timer compare outputs taking over their pins
+    effLevel(idx: int) => int {
+        let ddr: int = this.DATA[0x24 + 3 * idx];
+        let port: int = this.DATA[0x25 + 3 * idx];
+        let m: int = this.OCMASK[idx];
+        let v: int = this.OCVAL[idx];
+        return ((port & (0xFF ^ m)) | (v & m)) & ddr;
+    }
+
+    // total cycles the pin has been high since reset; never loses time, unlike the event ring
+    highTime(port: int, bit: int) => i64 {
+        let t: i64 = this.HI[port * 8 + bit];
+        if (((this.LAST_LVL[port] as int) & (1 << bit)) != 0) { t = t + (this.cycles - this.SINCE[port]); }
+        return t;
+    }
+
+    // event ring buffer readers (i = absolute event number; valid while evCount - i <= 4096)
+    evTime(i: i64) => i64 { return this.EV_T[(i % 4096) as int]; }
+    evPort(i: i64) => int { return this.EV_PORT[(i % 4096) as int]; }
+    evPortValue(i: i64) => int { return this.EV_PORTV[(i % 4096) as int]; }
+    evDdrValue(i: i64) => int { return this.EV_DDRV[(i % 4096) as int]; }
+    evLevel(i: i64) => int { return this.EV_LEVEL[(i % 4096) as int]; }
+
+    // Level of a pin as the outside world sees it when the MCU drives it (output and PORT bit set).
+    pinHigh(port: int, bit: int) => bool {
+        return (this.effLevel(port) & (1 << bit)) != 0;
+    }
+
+    // ======== timers 0, 1, 2 and the interrupt controller ========
+
+    // pin owned by a timer compare output: ch 0 = OCnA, 1 = OCnB
+    ocPort(i: int, ch: int) => int {
+        if (i == 0) { return 2; }                       // OC0A = PD6, OC0B = PD5
+        if (i == 1) { return 0; }                       // OC1A = PB1, OC1B = PB2
+        if (ch == 0) { return 0; }                      // OC2A = PB3
+        return 2;                                       // OC2B = PD3
+    }
+    ocBit(i: int, ch: int) => int {
+        if (i == 0) { if (ch == 0) { return 6; } return 5; }
+        if (i == 1) { if (ch == 0) { return 1; } return 2; }
+        return 3;                                       // OC2A = PB3, OC2B = PD3
+    }
+
+    prescale(i: int, cs: int) => int {
+        if (cs == 0) { return 0; }
+        if (cs == 1) { return 1; }
+        if (cs == 2) { return 8; }
+        if (i == 2) {
+            if (cs == 3) { return 32; }
+            if (cs == 4) { return 64; }
+            if (cs == 5) { return 128; }
+            if (cs == 6) { return 256; }
+            return 1024;
+        }
+        if (cs == 3) { return 64; }
+        if (cs == 4) { return 256; }
+        if (cs == 5) { return 1024; }
+        return 0;                                       // external clock: not modelled
+    }
+
+    setMode(i: int, kind: int, topsrc: int, ctop: int) => void {
+        this.TM_KIND[i] = kind;
+        this.TM_TOPSRC[i] = topsrc;
+        this.TM_CTOP[i] = ctop;
+    }
+
+    // decode TCCRnA / TCCRnB into prescaler, waveform mode and compare-output ownership
+    tmrConfig(i: int) => void {
+        let a: int = 0;
+        let b: int = 0;
+        let wgm: int = 0;
+        if (i == 0) { a = this.DATA[0x44]; b = this.DATA[0x45]; wgm = (((b >> 3) & 1) << 2) | (a & 3); }
+        else if (i == 2) { a = this.DATA[0xB0]; b = this.DATA[0xB1]; wgm = (((b >> 3) & 1) << 2) | (a & 3); }
+        else { a = this.DATA[0x80]; b = this.DATA[0x81]; wgm = (((b >> 3) & 3) << 2) | (a & 3); }
+        this.TM_PSC[i] = this.prescale(i, b & 7);
+        if (i != 1) {
+            if (wgm == 1) { this.setMode(i, 3, 0, 255); }
+            else if (wgm == 2) { this.setMode(i, 1, 1, 255); }
+            else if (wgm == 3) { this.setMode(i, 2, 0, 255); }
+            else if (wgm == 5) { this.setMode(i, 3, 1, 255); }
+            else if (wgm == 7) { this.setMode(i, 2, 1, 255); }
+            else { this.setMode(i, 0, 0, 255); }
+        } else {
+            if (wgm == 1) { this.setMode(i, 3, 0, 0xFF); }
+            else if (wgm == 2) { this.setMode(i, 3, 0, 0x1FF); }
+            else if (wgm == 3) { this.setMode(i, 3, 0, 0x3FF); }
+            else if (wgm == 4) { this.setMode(i, 1, 1, 0xFFFF); }
+            else if (wgm == 5) { this.setMode(i, 2, 0, 0xFF); }
+            else if (wgm == 6) { this.setMode(i, 2, 0, 0x1FF); }
+            else if (wgm == 7) { this.setMode(i, 2, 0, 0x3FF); }
+            else if (wgm == 8) { this.setMode(i, 3, 2, 0xFFFF); }
+            else if (wgm == 9) { this.setMode(i, 3, 1, 0xFFFF); }
+            else if (wgm == 10) { this.setMode(i, 3, 2, 0xFFFF); }
+            else if (wgm == 11) { this.setMode(i, 3, 1, 0xFFFF); }
+            else if (wgm == 12) { this.setMode(i, 1, 2, 0xFFFF); }
+            else if (wgm == 14) { this.setMode(i, 2, 2, 0xFFFF); }
+            else if (wgm == 15) { this.setMode(i, 2, 1, 0xFFFF); }
+            else { this.setMode(i, 0, 0, 0xFFFF); }
+        }
+        this.TM_COMA[i] = (a >> 6) & 3;
+        this.TM_COMB[i] = (a >> 4) & 3;
+        for (let ch: int = 0; ch < 2; ch = ch + 1) {
+            let port: int = this.ocPort(i, ch);
+            let bit: int = 1 << this.ocBit(i, ch);
+            let com: int = this.TM_COMA[i];
+            if (ch == 1) { com = this.TM_COMB[i]; }
+            let old: int = this.OCMASK[port];
+            let nm: int = old & (0xFF ^ bit);
+            if (com != 0) { nm = nm | bit; }
+            if (nm != old) { this.OCMASK[port] = nm as u8; this.emit(port); }
+        }
+    }
+
+    topOf(i: int) => int {
+        let ts: int = this.TM_TOPSRC[i];
+        if (ts == 1) { return this.TM_OCRA[i]; }
+        if (ts == 2) { return this.TM_ICR[i]; }
+        return this.TM_CTOP[i];
+    }
+
+    ocrWrite(i: int, ch: int, v: int) => void {
+        if (ch == 0) { this.TM_BUFA[i] = v; if (this.TM_KIND[i] < 2) { this.TM_OCRA[i] = v; } }
+        else { this.TM_BUFB[i] = v; if (this.TM_KIND[i] < 2) { this.TM_OCRB[i] = v; } }
+    }
+
+    // timer registers other than plain I/O (called from wr for addresses 0x44-0x48, 0x6E-0x70, 0x80-0x8B, 0xB0-0xB4)
+    tmrWrite(addr: int, v: int) => void {
+        if (addr < 2304) { this.DATA[addr] = v as u8; }
+        switch (addr) {
+            case 0x44: { this.tmrConfig(0); }
+            case 0x45: { this.tmrConfig(0); }
+            case 0x46: { this.TM_CNT[0] = v; }
+            case 0x47: { this.ocrWrite(0, 0, v); }
+            case 0x48: { this.ocrWrite(0, 1, v); }
+            case 0x6E: { this.TM_MSK[0] = v & 7; }
+            case 0x6F: { this.TM_MSK[1] = v & 0x27; }
+            case 0x70: { this.TM_MSK[2] = v & 7; }
+            case 0x80: { this.tmrConfig(1); }
+            case 0x81: { this.tmrConfig(1); }
+            case 0x84: { this.TM_CNT[1] = (this.tmp16 << 8) | v; }
+            case 0x85: { this.tmp16 = v; }
+            case 0x86: { this.TM_ICR[1] = (this.tmp16 << 8) | v; }
+            case 0x87: { this.tmp16 = v; }
+            case 0x88: { this.ocrWrite(1, 0, (this.tmp16 << 8) | v); }
+            case 0x89: { this.tmp16 = v; }
+            case 0x8A: { this.ocrWrite(1, 1, (this.tmp16 << 8) | v); }
+            case 0x8B: { this.tmp16 = v; }
+            case 0xB0: { this.tmrConfig(2); }
+            case 0xB1: { this.tmrConfig(2); }
+            case 0xB2: { this.TM_CNT[2] = v; }
+            case 0xB3: { this.ocrWrite(2, 0, v); }
+            case 0xB4: { this.ocrWrite(2, 1, v); }
+            default: { }
+        }
+    }
+
+    rdTimer(addr: int) => int {
+        if (addr >= 0x35 && addr <= 0x37) { return this.TM_FLAGS[addr - 0x35]; }
+        if (addr == 0x46) { return this.TM_CNT[0] & 0xFF; }
+        if (addr == 0xB2) { return this.TM_CNT[2] & 0xFF; }
+        if (addr == 0x47) { return this.TM_BUFA[0] & 0xFF; }
+        if (addr == 0x48) { return this.TM_BUFB[0] & 0xFF; }
+        if (addr == 0xB3) { return this.TM_BUFA[2] & 0xFF; }
+        if (addr == 0xB4) { return this.TM_BUFB[2] & 0xFF; }
+        if (addr == 0x6E) { return this.TM_MSK[0]; }
+        if (addr == 0x6F) { return this.TM_MSK[1]; }
+        if (addr == 0x70) { return this.TM_MSK[2]; }
+        if (addr == 0x84) { this.tmp16 = (this.TM_CNT[1] >> 8) & 0xFF; return this.TM_CNT[1] & 0xFF; }
+        if (addr == 0x86) { this.tmp16 = (this.TM_ICR[1] >> 8) & 0xFF; return this.TM_ICR[1] & 0xFF; }
+        if (addr == 0x88) { this.tmp16 = (this.TM_BUFA[1] >> 8) & 0xFF; return this.TM_BUFA[1] & 0xFF; }
+        if (addr == 0x8A) { this.tmp16 = (this.TM_BUFB[1] >> 8) & 0xFF; return this.TM_BUFB[1] & 0xFF; }
+        if (addr == 0x85 || addr == 0x87 || addr == 0x89 || addr == 0x8B) { return this.tmp16; }
+        if (addr < 2304) { return this.DATA[addr]; }
+        return 0;
+    }
+
+    ocrUpdate(i: int) => void {
+        this.TM_OCRA[i] = this.TM_BUFA[i];
+        this.TM_OCRB[i] = this.TM_BUFB[i];
+    }
+
+    setOc(i: int, ch: int, level: int) => void {
+        let port: int = this.ocPort(i, ch);
+        let bit: int = 1 << this.ocBit(i, ch);
+        let old: int = this.OCVAL[port];
+        let nv: int = old & (0xFF ^ bit);
+        if (level != 0) { nv = nv | bit; }
+        if (nv != old) { this.OCVAL[port] = nv as u8; this.emit(port); }
+    }
+
+    // compare match on channel ch: act on the output pin according to COMnx and the waveform mode
+    ocMatch(i: int, ch: int, kind: int, down: bool) => void {
+        let com: int = this.TM_COMA[i];
+        if (ch == 1) { com = this.TM_COMB[i]; }
+        if (com == 0) { return; }
+        if (kind == 2) {                                // fast PWM: 2 = clear on match, 3 = set on match
+            if (com == 2) { this.setOc(i, ch, 0); }
+            else if (com == 3) { this.setOc(i, ch, 1); }
+            else { let cur: int = (this.OCVAL[this.ocPort(i, ch)] >> this.ocBit(i, ch)) & 1; this.setOc(i, ch, 1 - cur); }
+        } else if (kind == 3) {                         // phase-correct: 2 = clear counting up, set counting down
+            let up0: int = 0;
+            if (com == 3) { up0 = 1; }
+            if (down) { this.setOc(i, ch, 1 - up0); } else { this.setOc(i, ch, up0); }
+        } else {                                        // normal / CTC: 1 toggle, 2 clear, 3 set
+            if (com == 1) { let cur: int = (this.OCVAL[this.ocPort(i, ch)] >> this.ocBit(i, ch)) & 1; this.setOc(i, ch, 1 - cur); }
+            else if (com == 2) { this.setOc(i, ch, 0); }
+            else { this.setOc(i, ch, 1); }
+        }
+    }
+
+    // fast PWM: at BOTTOM the output goes high (non-inverting) or low (inverting)
+    ocBottom(i: int) => void {
+        if (this.TM_COMA[i] == 2) { this.setOc(i, 0, 1); } else if (this.TM_COMA[i] == 3) { this.setOc(i, 0, 0); }
+        if (this.TM_COMB[i] == 2) { this.setOc(i, 1, 1); } else if (this.TM_COMB[i] == 3) { this.setOc(i, 1, 0); }
+    }
+
+    // one timer tick. Compares use the counter value before the tick, so an output changes one tick after the match,
+    // as on the chip (fast PWM high time = OCR + 1 ticks).
+    tmrStep(i: int) => void {
+        let kind: int = this.TM_KIND[i];
+        let top: int = this.topOf(i);
+        let mx: int = this.TM_MAX[i];
+        let prev: int = this.TM_CNT[i];
+        let cnt: int = prev;
+        let fl: int = this.TM_FLAGS[i];
+        let down: bool = false;
+        let wrapped: bool = false;
+        if (kind == 3) {
+            if (this.TM_DIR[i] > 0) {
+                cnt = prev + 1;
+                if (cnt >= top) { cnt = top; this.TM_DIR[i] = -1; this.ocrUpdate(i); }
+            } else {
+                down = true;
+                cnt = prev - 1;
+                if (cnt <= 0) { cnt = 0; this.TM_DIR[i] = 1; fl = fl | 1; }
+            }
+        } else {
+            if (prev >= top) {
+                cnt = 0;
+                wrapped = true;
+                if (kind == 2) { fl = fl | 1; this.ocrUpdate(i); }
+                else if (prev == mx) { fl = fl | 1; }
+            } else {
+                cnt = prev + 1;
+                if (cnt > mx) { cnt = 0; }
+            }
+        }
+        this.TM_CNT[i] = cnt;
+        if (prev == this.TM_OCRA[i]) { fl = fl | 2; this.ocMatch(i, 0, kind, down); }
+        if (prev == this.TM_OCRB[i]) { fl = fl | 4; this.ocMatch(i, 1, kind, down); }
+        if (wrapped && kind == 2) { this.ocBottom(i); }
+        this.TM_FLAGS[i] = fl;
+    }
+
+    // ticks from now that only move the counter (no compare, wrap or turn-around)
+    quiet(i: int) => int {
+        let cnt: int = this.TM_CNT[i];
+        let top: int = this.topOf(i);
+        let a: int = this.TM_OCRA[i];
+        let b: int = this.TM_OCRB[i];
+        let d: int = 0;
+        if (this.TM_KIND[i] == 3 && this.TM_DIR[i] < 0) {
+            d = cnt - 1;
+            if (a <= cnt && cnt - a < d) { d = cnt - a; }
+            if (b <= cnt && cnt - b < d) { d = cnt - b; }
+        } else {
+            d = top - cnt;
+            if (this.TM_KIND[i] == 3) { d = d - 1; }
+            if (a >= cnt && a - cnt < d) { d = a - cnt; }
+            if (b >= cnt && b - cnt < d) { d = b - cnt; }
+        }
+        if (d < 0) { return 0; }
+        return d;
+    }
+
+    // advance the timers by c CPU cycles, jumping over quiet ticks
+    tick(c: int) => void {
+        for (let i: int = 0; i < 3; i = i + 1) {
+            let p: int = this.TM_PSC[i];
+            if (p != 0) {
+                let total: int = this.TM_ACC[i] + c;
+                let n: int = total / p;
+                this.TM_ACC[i] = total % p;
+                while (n > 0) {
+                    let q: int = this.quiet(i);
+                    if (q == 0) { this.tmrStep(i); n = n - 1; }
+                    else {
+                        if (q > n) { q = n; }
+                        if (this.TM_KIND[i] == 3 && this.TM_DIR[i] < 0) { this.TM_CNT[i] = this.TM_CNT[i] - q; }
+                        else { this.TM_CNT[i] = this.TM_CNT[i] + q; }
+                        n = n - q;
+                    }
+                }
+            }
+        }
+    }
+
+    // bring the timers up to date, then work out when the next compare or overflow falls
+    sync() => void {
+        if (this.lag > 0) { this.tick(this.lag); this.lag = 0; }
+        let next: int = 1000000000;
+        for (let i: int = 0; i < 3; i = i + 1) {
+            let p: int = this.TM_PSC[i];
+            if (p != 0) {
+                let w: int = (this.quiet(i) + 1) * p - this.TM_ACC[i];
+                if (w < next) { next = w; }
+            }
+        }
+        next = this.periph(next);
+        this.due = next;
+    }
+
+    // highest-priority pending interrupt as a vector word address, or -1. ATmega328P vectors are two words apart.
+    irqVector() => int {
+        let en: int = this.DATA[0x3D];
+        let ef: int = this.DATA[0x3C];
+        for (let n: int = 0; n < 2; n = n + 1) {
+            if ((en & (1 << n)) != 0) {
+                let mode: int = ((this.DATA[0x69] as int) >> (2 * n)) & 3;
+                if ((ef & (1 << n)) != 0) { return 2 + 2 * n; }
+                if (mode == 0 && (this.pinLevels(2) & (4 << n)) == 0) { return 2 + 2 * n; }
+            }
+        }
+        let pc: int = (this.DATA[0x3B] as int) & (this.DATA[0x68] as int);
+        for (let n: int = 0; n < 3; n = n + 1) { if ((pc & (1 << n)) != 0) { return 6 + 2 * n; } }
+        let t: int = this.timerVector();
+        if (t >= 0) { return t; }
+        let ua: int = this.DATA[0xC0];
+        let ub: int = this.DATA[0xC1];
+        if ((ua & ub & 0x80) != 0) { return 36; }
+        if ((ua & ub & 0x20) != 0) { return 38; }
+        if ((ua & ub & 0x40) != 0) { return 40; }
+        if (((this.DATA[0x7A] as int) & 0x18) == 0x18) { return 42; }
+        if (((this.DATA[0xBC] as int) & 0x81) == 0x81) { return 48; }
+        return -1;
+    }
+
+    timerVector() => int {
+        if (((this.TM_FLAGS[0] & this.TM_MSK[0]) | (this.TM_FLAGS[1] & this.TM_MSK[1]) | (this.TM_FLAGS[2] & this.TM_MSK[2])) == 0) { return -1; }
+        let f2: int = this.TM_FLAGS[2] & this.TM_MSK[2];
+        if ((f2 & 2) != 0) { return 14; }               // TIMER2_COMPA
+        if ((f2 & 4) != 0) { return 16; }               // TIMER2_COMPB
+        if ((f2 & 1) != 0) { return 18; }               // TIMER2_OVF
+        let f1: int = this.TM_FLAGS[1] & this.TM_MSK[1];
+        if ((f1 & 0x20) != 0) { return 20; }            // TIMER1_CAPT
+        if ((f1 & 2) != 0) { return 22; }               // TIMER1_COMPA
+        if ((f1 & 4) != 0) { return 24; }               // TIMER1_COMPB
+        if ((f1 & 1) != 0) { return 26; }               // TIMER1_OVF
+        let f0: int = this.TM_FLAGS[0] & this.TM_MSK[0];
+        if ((f0 & 2) != 0) { return 28; }               // TIMER0_COMPA
+        if ((f0 & 4) != 0) { return 30; }               // TIMER0_COMPB
+        if ((f0 & 1) != 0) { return 32; }               // TIMER0_OVF
+        return -1;
+    }
+
+    // taking an interrupt clears its flag
+    clearIrq(v: int) => void {
+        if (v == 2 || v == 4) { this.clearBits(0x3C, 1 << ((v - 2) / 2)); }
+        if (v >= 6 && v <= 10) { this.clearBits(0x3B, 1 << ((v - 6) / 2)); }
+        if (v == 40) { this.clearBits(0xC0, 0x40); }
+        if (v == 42) { this.clearBits(0x7A, 0x10); }
+        if (v == 14) { this.TM_FLAGS[2] = this.TM_FLAGS[2] & 0xFD; }
+        else if (v == 16) { this.TM_FLAGS[2] = this.TM_FLAGS[2] & 0xFB; }
+        else if (v == 18) { this.TM_FLAGS[2] = this.TM_FLAGS[2] & 0xFE; }
+        else if (v == 20) { this.TM_FLAGS[1] = this.TM_FLAGS[1] & 0xDF; }
+        else if (v == 22) { this.TM_FLAGS[1] = this.TM_FLAGS[1] & 0xFD; }
+        else if (v == 24) { this.TM_FLAGS[1] = this.TM_FLAGS[1] & 0xFB; }
+        else if (v == 26) { this.TM_FLAGS[1] = this.TM_FLAGS[1] & 0xFE; }
+        else if (v == 28) { this.TM_FLAGS[0] = this.TM_FLAGS[0] & 0xFD; }
+        else if (v == 30) { this.TM_FLAGS[0] = this.TM_FLAGS[0] & 0xFB; }
+        else if (v == 32) { this.TM_FLAGS[0] = this.TM_FLAGS[0] & 0xFE; }
+    }
+
+    // ======== pins, external interrupts, USART0, ADC ========
+    // SBI/CBI on PINx and flag registers touch only the named bit (no read-modify-write)
+    bitIo(a: int, mask: int, set: bool) => void {
+        let oneToAct: bool = a == 0x23 || a == 0x26 || a == 0x29 || (a >= 0x35 && a <= 0x3C);
+        if (oneToAct) { if (set) { this.wr(a, mask); } return; }
+        if (set) { this.wr(a, this.rd(a) | mask); } else { this.wr(a, this.rd(a) & (0xFF ^ mask)); }
+    }
+
+    clearBits(a: int, mask: int) => void { this.DATA[a] = ((this.DATA[a] as int) & (0xFF ^ mask)) as u8; }
+
+    // what PINx reads: outputs, then driven inputs, then pull-ups on floating inputs
+    pinLevels(idx: int) => int {
+        let inMask: int = 0xFF ^ (this.DATA[0x24 + 3 * idx] as int);
+        let drv: int = this.DRV[idx];
+        let ext: int = this.EXT[idx];
+        let port: int = this.DATA[0x25 + 3 * idx];
+        return this.effLevel(idx) | (inMask & ((ext & drv) | (port & (0xFF ^ drv))));
+    }
+
+    pinsChanged(idx: int) => void {
+        let now: int = this.pinLevels(idx);
+        let was: int = this.PREV_PIN[idx];
+        let diff: int = now ^ was;
+        if (diff == 0) { return; }
+        this.PREV_PIN[idx] = now as u8;
+        if ((diff & (this.DATA[0x6B + idx] as int)) != 0) { this.DATA[0x3B] = ((this.DATA[0x3B] as int) | (1 << idx)) as u8; }
+        if (idx != 2) { return; }
+        for (let n: int = 0; n < 2; n = n + 1) {
+            let bit: int = 4 << n;                      // INT0 = PD2, INT1 = PD3
+            let mode: int = ((this.DATA[0x69] as int) >> (2 * n)) & 3;
+            let high: bool = (now & bit) != 0;
+            if ((diff & bit) != 0 && (mode == 1 || (mode == 2 && !high) || (mode == 3 && high))) {
+                this.DATA[0x3C] = ((this.DATA[0x3C] as int) | (1 << n)) as u8;
+            }
+        }
+    }
+
+    // ---- host side: buttons, sensors, serial monitor
+    drivePin(port: int, bit: int, high: bool) => void {
+        this.DRV[port] = ((this.DRV[port] as int) | (1 << bit)) as u8;
+        this.clearExt(port, bit);
+        if (high) { this.EXT[port] = ((this.EXT[port] as int) | (1 << bit)) as u8; }
+        this.pinsChanged(port);
+    }
+    releasePin(port: int, bit: int) => void {
+        this.DRV[port] = ((this.DRV[port] as int) & (0xFF ^ (1 << bit))) as u8;
+        this.clearExt(port, bit);
+        this.pinsChanged(port);
+    }
+    clearExt(port: int, bit: int) => void { this.EXT[port] = ((this.EXT[port] as int) & (0xFF ^ (1 << bit))) as u8; }
+    setAnalog(ch: int, value: int) => void { this.ADC_IN[ch & 7] = value & 1023; }
+    serialSend(b: int) => bool {
+        if (this.rxHead - this.rxTail >= 256) { return false; }
+        this.RXQ[this.rxHead % 256] = b as u8;
+        this.rxHead = this.rxHead + 1;
+        this.due = 0;
+        return true;
+    }
+    serialCount() => i64 { return this.serialN; }
+    serialByte(i: i64) => int { return this.TXOUT[(i % 4096) as int]; }
+
+    // cycles per frame, assuming 8N1
+    frameCycles() => int {
+        let ubrr: int = (this.DATA[0xC4] as int) | (((this.DATA[0xC5] as int) & 0x0F) << 8);
+        let per: int = 16;
+        if (((this.DATA[0xC0] as int) & 2) != 0) { per = 8; }
+        return (ubrr + 1) * per * 10;
+    }
+
+    i2cAt(i: i64) => int { return this.I2CLOG[(i % 4096) as int]; }
+    i2cPush(v: int) => void { this.I2CLOG[(this.i2cN % 4096) as int] = v; this.i2cN = this.i2cN + 1; }
+
+    // TWI, master transmit only; one device answers at address 0x3C
+    twControl(v: int) => void {
+        let flag: int = (this.DATA[0xBC] as int) & 0x80;
+        if ((v & 0x04) == 0) { this.twAt = -1; this.twPhase = 0; this.DATA[0xBC] = (v & 0x7F) as u8; return; }
+        if ((v & 0x80) == 0) { this.DATA[0xBC] = ((v & 0x7F) | flag) as u8; this.due = 0; return; }
+        this.sync();
+        let ps: int = (this.DATA[0xB9] as int) & 3;
+        let per: int = 16 + 2 * (this.DATA[0xB8] as int) * (1 << (2 * ps));
+        if ((v & 0x20) != 0) {
+            this.twNext = 0x08;
+            if (this.twPhase != 0) { this.twNext = 0x10; }
+            this.twPhase = 0;
+            this.i2cPush(256);
+            this.twAt = this.cycles + per;
+        } else if ((v & 0x10) != 0) {
+            this.i2cPush(257);
+            this.twPhase = 0; this.twAt = -1;
+            this.DATA[0xB9] = (0xF8 | ps) as u8;
+            this.DATA[0xBC] = (v & 0x6F) as u8;
+            return;
+        } else {
+            let b: int = this.DATA[0xBB];
+            this.i2cPush(b);
+            if (this.twPhase == 0) { this.twNext = 0x20; if (b == 0x78) { this.twNext = 0x18; } this.twPhase = 1; }
+            else { this.twNext = 0x28; }
+            this.twAt = this.cycles + 9 * per;
+        }
+        this.DATA[0xBC] = (v & 0x7F) as u8;
+        this.due = 0;
+    }
+
+    wrPeriph(addr: int, v: int) => bool {
+        if (addr == 0xBC) { this.twControl(v); return true; }
+        if (addr == 0xB9) { this.DATA[0xB9] = (((this.DATA[0xB9] as int) & 0xF8) | (v & 3)) as u8; return true; }
+        if (addr == 0x3B || addr == 0x3C) { this.clearBits(addr, v); return true; }
+        if (addr == 0xC0) {                              // only U2X and MPCM are plain; TXC clears on 1
+            let a: int = this.DATA[0xC0];
+            a = (a & 0xFC) | (v & 3);
+            if ((v & 0x40) != 0) { a = a & 0xBF; }
+            this.DATA[0xC0] = a as u8;
+            return true;
+        }
+        if (addr == 0xC1) { this.DATA[0xC1] = v as u8; this.due = 0; return true; }
+        if (addr == 0xC6) {
+            let a: int = this.DATA[0xC0];
+            if (((this.DATA[0xC1] as int) & 8) == 0 || (a & 0x20) == 0) { return true; }
+            this.sync();
+            if (this.txAt < 0) { this.txShift = v; this.txAt = this.cycles + this.frameCycles(); }
+            else { this.txBuf = v; this.clearBits(0xC0, 0x20); }
+            this.due = 0;
+            return true;
+        }
+        if (addr == 0x7A) {                              // ADCSRA
+            let old: int = this.DATA[0x7A];
+            let flag: int = old & 0x10;
+            if ((v & 0x10) != 0) { flag = 0; }
+            let nv: int = (v & 0xEF) | flag;
+            if ((nv & 0x80) == 0) { this.adcAt = -1; nv = nv & 0xBF; }
+            else if (this.adcAt >= 0) { nv = nv | 0x40; }
+            else if ((nv & 0x40) != 0) {
+                this.sync();
+                let p: int = 1 << (nv & 7);
+                if (p < 2) { p = 2; }
+                let clocks: int = 13;
+                if ((old & 0x80) == 0) { clocks = 25; }
+                this.adcAt = this.cycles + clocks * p;
+            }
+            this.DATA[0x7A] = nv as u8;
+            this.due = 0;
+            return true;
+        }
+        return false;
+    }
+
+    // finish anything that is due; returns the cycles until the next event, or next if sooner
+    periph(next: int) => int {
+        if (this.txAt >= 0 && this.cycles >= this.txAt) {
+            this.TXOUT[(this.serialN % 4096) as int] = this.txShift as u8;
+            this.serialN = this.serialN + 1;
+            if (((this.DATA[0xC0] as int) & 0x20) == 0) {
+                this.txShift = this.txBuf;
+                this.txAt = this.txAt + this.frameCycles();
+                this.DATA[0xC0] = ((this.DATA[0xC0] as int) | 0x20) as u8;
+            } else {
+                this.txAt = -1;
+                this.DATA[0xC0] = ((this.DATA[0xC0] as int) | 0x40) as u8;
+            }
+        }
+        if (((this.DATA[0xC1] as int) & 0x10) != 0 && this.rxTail < this.rxHead) {
+            if (this.rxAt < 0) { this.rxAt = this.cycles + this.frameCycles(); }
+            else if (this.cycles >= this.rxAt && ((this.DATA[0xC0] as int) & 0x80) == 0) {
+                this.rxData = this.RXQ[this.rxTail % 256];
+                this.rxTail = this.rxTail + 1;
+                this.rxAt = -1;
+                this.DATA[0xC0] = ((this.DATA[0xC0] as int) | 0x80) as u8;
+                if (this.rxTail < this.rxHead) { this.rxAt = this.cycles + this.frameCycles(); }
+            }
+        }
+        if (this.adcAt >= 0 && this.cycles >= this.adcAt) {
+            let mux: int = (this.DATA[0x7C] as int) & 0x0F;
+            let val: int = 0;
+            if (mux < 8) { val = this.ADC_IN[mux]; }
+            if (((this.DATA[0x7C] as int) & 0x20) != 0) { val = val << 6; }
+            this.DATA[0x78] = (val & 0xFF) as u8;
+            this.DATA[0x79] = ((val >> 8) & 0xFF) as u8;
+            this.DATA[0x7A] = (((this.DATA[0x7A] as int) & 0xBF) | 0x10) as u8;
+            this.adcAt = -1;
+        }
+        if (this.twAt >= 0 && this.cycles >= this.twAt) {
+            this.DATA[0xB9] = (this.twNext | ((this.DATA[0xB9] as int) & 3)) as u8;
+            this.DATA[0xBC] = ((this.DATA[0xBC] as int) | 0x80) as u8;
+            this.twAt = -1;
+        }
+        let w: i64 = next;
+        if (this.twAt >= 0 && this.twAt - this.cycles < w) { w = this.twAt - this.cycles; }
+        if (this.txAt >= 0 && this.txAt - this.cycles < w) { w = this.txAt - this.cycles; }
+        if (this.rxAt > this.cycles && this.rxAt - this.cycles < w) { w = this.rxAt - this.cycles; }
+        if (this.adcAt >= 0 && this.adcAt - this.cycles < w) { w = this.adcAt - this.cycles; }
+        return w as int;
+    }
+
+    // ---- stack
+    sp() => int { return (this.DATA[0x5D] as int) | ((this.DATA[0x5E] as int) << 8); }
+    setSp(v: int) => void {
+        this.DATA[0x5D] = (v & 0xFF) as u8;
+        this.DATA[0x5E] = ((v >> 8) & 0xFF) as u8;
+    }
+    push(v: int) => void {
+        let s: int = this.sp();
+        this.wr(s, v);
+        this.setSp((s - 1) & 0xFFFF);
+    }
+    pop() => int {
+        let s: int = (this.sp() + 1) & 0xFFFF;
+        this.setSp(s);
+        return this.rd(s);
+    }
+    pushPc() => void {
+        this.push(this.pc & 0xFF);
+        this.push((this.pc >> 8) & 0xFF);
+    }
+    pair(lo: int) => int { return (this.DATA[lo] as int) | ((this.DATA[lo + 1] as int) << 8); }
+    setPair(lo: int, v: int) => void {
+        this.DATA[lo] = (v & 0xFF) as u8;
+        this.DATA[lo + 1] = ((v >> 8) & 0xFF) as u8;
+    }
+
+    // ---- flag maths
+    fAdd(a: int, b: int, c: int) => int {
+        let sum: int = a + b + c;
+        let res: int = sum & 0xFF;
+        let nr: int = 0xFF ^ res;
+        let hc: int = (a & b) | (b & nr) | (nr & a);
+        let vv: int = (a & b & nr) | ((0xFF ^ a) & (0xFF ^ b) & res);
+        let s: int = this.sreg & 0xC0;
+        if ((hc & 0x80) != 0) { s = s | 1; }
+        if (res == 0) { s = s | 2; }
+        if ((res & 0x80) != 0) { s = s | 4; }
+        if ((vv & 0x80) != 0) { s = s | 8; }
+        if ((((res >> 7) & 1) ^ ((vv >> 7) & 1)) != 0) { s = s | 16; }
+        if ((hc & 0x08) != 0) { s = s | 32; }
+        this.sreg = s;
+        return res;
+    }
+
+    // a - b - c. keepZ is true for SBC, SBCI and CPC (Z only stays set if it was set).
+    fSub(a: int, b: int, c: int, keepZ: bool) => int {
+        let res: int = (a - b - c) & 0xFF;
+        let na: int = 0xFF ^ a;
+        let nb: int = 0xFF ^ b;
+        let hc: int = (na & b) | (b & res) | (res & na);
+        let vv: int = (a & nb & (0xFF ^ res)) | (na & b & res);
+        let s: int = this.sreg & 0xC0;
+        if ((hc & 0x80) != 0) { s = s | 1; }
+        let z: bool = res == 0;
+        if (keepZ && (this.sreg & 2) == 0) { z = false; }
+        if (z) { s = s | 2; }
+        if ((res & 0x80) != 0) { s = s | 4; }
+        if ((vv & 0x80) != 0) { s = s | 8; }
+        if ((((res >> 7) & 1) ^ ((vv >> 7) & 1)) != 0) { s = s | 16; }
+        if ((hc & 0x08) != 0) { s = s | 32; }
+        this.sreg = s;
+        return res;
+    }
+
+    fLogic(res: int) => int {
+        let s: int = this.sreg & 0xE1;               // keep I T H C; V = 0
+        if (res == 0) { s = s | 2; }
+        if ((res & 0x80) != 0) { s = s | 20; }       // N and S
+        this.sreg = s;
+        return res;
+    }
+
+    fShift(res: int, c: int) => int {                // LSR, ASR, ROR
+        let n: int = (res >> 7) & 1;
+        let v: int = n ^ c;
+        let s: int = this.sreg & 0xE0;
+        if (c != 0) { s = s | 1; }
+        if (res == 0) { s = s | 2; }
+        if (n != 0) { s = s | 4; }
+        if (v != 0) { s = s | 8; }
+        if ((n ^ v) != 0) { s = s | 16; }
+        this.sreg = s;
+        return res;
+    }
+
+    fIncDec(a: int, delta: int) => int {
+        let res: int = (a + delta) & 0xFF;
+        let s: int = this.sreg & 0xE1;
+        if (res == 0) { s = s | 2; }
+        if ((res & 0x80) != 0) { s = s | 4; }
+        let v: int = 0;
+        if (delta == 1 && a == 0x7F) { v = 1; }
+        if (delta != 1 && a == 0x80) { v = 1; }
+        if (v != 0) { s = s | 8; }
+        if ((((res >> 7) & 1) ^ v) != 0) { s = s | 16; }
+        this.sreg = s;
+        return res;
+    }
+
+    fWord(w: int, res: int, isAdd: bool) => void {    // ADIW / SBIW flags; w = old 16-bit value
+        let r15: int = (res >> 15) & 1;
+        let d15: int = (w >> 15) & 1;
+        let v: int = 0;
+        let c: int = 0;
+        if (isAdd) { v = (1 ^ d15) & r15; c = (1 ^ r15) & d15; }
+        else { v = d15 & (1 ^ r15); c = r15 & (1 ^ d15); }
+        let s: int = this.sreg & 0xE0;
+        if (c != 0) { s = s | 1; }
+        if ((res & 0xFFFF) == 0) { s = s | 2; }
+        if (r15 != 0) { s = s | 4; }
+        if (v != 0) { s = s | 8; }
+        if ((r15 ^ v) != 0) { s = s | 16; }
+        this.sreg = s;
+    }
+
+    // skip the next instruction: 2 cycles for a one-word one, 3 for a two-word one
+    skip() => int {
+        let nx: int = this.FLASH[this.pc];
+        if (isTwoWord(nx)) { this.pc = (this.pc + 2) & PC_MASK; return 3; }
+        this.pc = (this.pc + 1) & PC_MASK;
+        return 2;
+    }
+
+    // ---- one instruction; returns its cycle count
+    step() => int {
+        let op: int = this.FLASH[this.pc];
+        this.pc = (this.pc + 1) & PC_MASK;
+        let id: int = OPID[op];
+        let d: int = (op >> 4) & 0x1F;
+        let r: int = ((op >> 5) & 0x10) | (op & 0x0F);
+        let dd: int = 16 + ((op >> 4) & 0xF);                       // r16-r31 forms
+        let k8: int = ((op >> 4) & 0xF0) | (op & 0xF);
+        switch (id) {
+            case 1: { return 1; }
+            case 2: {
+                let dw: int = ((op >> 4) & 0xF) * 2;
+                let rw: int = (op & 0xF) * 2;
+                this.DATA[dw] = this.DATA[rw];
+                this.DATA[dw + 1] = this.DATA[rw + 1];
+                return 1;
+            }
+            case 3: { this.fSub(this.DATA[d], this.DATA[r], this.sreg & 1, true); return 1; }
+            case 4: { this.DATA[d] = this.fSub(this.DATA[d], this.DATA[r], this.sreg & 1, true) as u8; return 1; }
+            case 5: { this.DATA[d] = this.fAdd(this.DATA[d], this.DATA[r], 0) as u8; return 1; }
+            case 6: {
+                if (this.DATA[d] == this.DATA[r]) { return this.skip(); }
+                return 1;
+            }
+            case 7: { this.fSub(this.DATA[d], this.DATA[r], 0, false); return 1; }
+            case 8: { this.DATA[d] = this.fSub(this.DATA[d], this.DATA[r], 0, false) as u8; return 1; }
+            case 9: { this.DATA[d] = this.fAdd(this.DATA[d], this.DATA[r], this.sreg & 1) as u8; return 1; }
+            case 10: { this.DATA[d] = this.fLogic((this.DATA[d] as int) & (this.DATA[r] as int)) as u8; return 1; }
+            case 11: { this.DATA[d] = this.fLogic((this.DATA[d] as int) ^ (this.DATA[r] as int)) as u8; return 1; }
+            case 12: { this.DATA[d] = this.fLogic((this.DATA[d] as int) | (this.DATA[r] as int)) as u8; return 1; }
+            case 13: { this.DATA[d] = this.DATA[r]; return 1; }
+            case 14: { this.fSub(this.DATA[dd], k8, 0, false); return 1; }
+            case 15: { this.DATA[dd] = this.fSub(this.DATA[dd], k8, this.sreg & 1, true) as u8; return 1; }
+            case 16: { this.DATA[dd] = this.fSub(this.DATA[dd], k8, 0, false) as u8; return 1; }
+            case 17: { this.DATA[dd] = this.fLogic((this.DATA[dd] as int) | k8) as u8; return 1; }
+            case 18: { this.DATA[dd] = this.fLogic((this.DATA[dd] as int) & k8) as u8; return 1; }
+            case 19: { this.DATA[dd] = k8 as u8; return 1; }
+            case 20: {                                               // LDD Rd, Y/Z+q (q = 0 is plain LD Y / LD Z)
+                let q: int = ((op >> 8) & 0x20) | ((op >> 7) & 0x18) | (op & 7);
+                let base: int = 30;
+                if ((op & 8) != 0) { base = 28; }
+                this.DATA[d] = this.rd((this.pair(base) + q) & 0xFFFF) as u8;
+                return 2;
+            }
+            case 21: {                                               // STD Y/Z+q, Rr
+                let q: int = ((op >> 8) & 0x20) | ((op >> 7) & 0x18) | (op & 7);
+                let base: int = 30;
+                if ((op & 8) != 0) { base = 28; }
+                this.wr((this.pair(base) + q) & 0xFFFF, this.DATA[d]);
+                return 2;
+            }
+            case 22: {
+                let k: int = this.FLASH[this.pc];
+                this.pc = (this.pc + 1) & PC_MASK;
+                this.DATA[d] = this.rd(k) as u8;
+                return 2;
+            }
+            case 23: {
+                let k: int = this.FLASH[this.pc];
+                this.pc = (this.pc + 1) & PC_MASK;
+                this.wr(k, this.DATA[d]);
+                return 2;
+            }
+            case 24: {                                               // LD Rd, X/Y/Z with post-increment or pre-decrement
+                let low: int = op & 0xF;
+                let base: int = 26;
+                if (low == 1 || low == 2) { base = 30; }
+                if (low == 9 || low == 0xA) { base = 28; }
+                let p: int = this.pair(base);
+                if (low == 2 || low == 0xA || low == 0xE) { p = (p - 1) & 0xFFFF; }
+                this.DATA[d] = this.rd(p) as u8;
+                if (low == 1 || low == 9 || low == 0xD) { p = (p + 1) & 0xFFFF; }
+                this.setPair(base, p);
+                return 2;
+            }
+            case 25: {                                               // ST X/Y/Z, Rr
+                let low: int = op & 0xF;
+                let base: int = 26;
+                if (low == 1 || low == 2) { base = 30; }
+                if (low == 9 || low == 0xA) { base = 28; }
+                let p: int = this.pair(base);
+                if (low == 2 || low == 0xA || low == 0xE) { p = (p - 1) & 0xFFFF; }
+                this.wr(p, this.DATA[d]);
+                if (low == 1 || low == 9 || low == 0xD) { p = (p + 1) & 0xFFFF; }
+                this.setPair(base, p);
+                return 2;
+            }
+            case 26: { this.DATA[d] = this.pop() as u8; return 2; }
+            case 27: { this.push(this.DATA[d]); return 2; }
+            case 28: {                                               // LPM (r0,Z), LPM Rd,Z, LPM Rd,Z+
+                let dest: int = d;
+                if (op == 0x95C8) { dest = 0; }
+                let z: int = this.pair(30);
+                let w: int = this.FLASH[(z >> 1) & PC_MASK];
+                if ((z & 1) != 0) { this.DATA[dest] = ((w >> 8) & 0xFF) as u8; } else { this.DATA[dest] = (w & 0xFF) as u8; }
+                if (op != 0x95C8 && (op & 0xF) == 5) { this.setPair(30, (z + 1) & 0xFFFF); }
+                return 3;
+            }
+            case 29: {
+                let res: int = 0xFF ^ (this.DATA[d] as int);
+                let s: int = (this.sreg & 0xE0) | 1;
+                if (res == 0) { s = s | 2; }
+                if ((res & 0x80) != 0) { s = s | 20; }
+                this.sreg = s;
+                this.DATA[d] = res as u8;
+                return 1;
+            }
+            case 30: {
+                let a: int = this.DATA[d];
+                let res: int = (0 - a) & 0xFF;
+                let s: int = this.sreg & 0xC0;
+                if (res != 0) { s = s | 1; }
+                if (res == 0) { s = s | 2; }
+                if ((res & 0x80) != 0) { s = s | 4; }
+                let nv: int = 0;
+                if (res == 0x80) { nv = 1; s = s | 8; }
+                if ((((res >> 7) & 1) ^ nv) != 0) { s = s | 16; }
+                if (((res | a) & 0x08) != 0) { s = s | 32; }
+                this.sreg = s;
+                this.DATA[d] = res as u8;
+                return 1;
+            }
+            case 31: { let a: int = this.DATA[d]; this.DATA[d] = (((a << 4) | (a >> 4)) & 0xFF) as u8; return 1; }
+            case 32: { this.DATA[d] = this.fIncDec(this.DATA[d], 1) as u8; return 1; }
+            case 33: { let a: int = this.DATA[d]; this.DATA[d] = this.fShift((a >> 1) | (a & 0x80), a & 1) as u8; return 1; }
+            case 34: { let a: int = this.DATA[d]; this.DATA[d] = this.fShift(a >> 1, a & 1) as u8; return 1; }
+            case 35: { let a: int = this.DATA[d]; this.DATA[d] = this.fShift((a >> 1) | ((this.sreg & 1) << 7), a & 1) as u8; return 1; }
+            case 36: { this.DATA[d] = this.fIncDec(this.DATA[d], 255) as u8; return 1; }
+            case 37: {
+                let sb: int = (op >> 4) & 7;
+                if (sb == 7 && (this.sreg & 0x80) == 0) { this.irqDelay = 1; }
+                this.sreg = this.sreg | (1 << sb);
+                return 1;
+            }
+            case 38: { this.sreg = this.sreg & (0xFF ^ (1 << ((op >> 4) & 7))); return 1; }
+            case 39: {
+                let hi: int = this.pop();
+                let lo: int = this.pop();
+                this.pc = ((hi << 8) | lo) & PC_MASK;
+                return 4;
+            }
+            case 40: {
+                let hi: int = this.pop();
+                let lo: int = this.pop();
+                this.pc = ((hi << 8) | lo) & PC_MASK;
+                this.sreg = this.sreg | 0x80;
+                this.irqDelay = 1;
+                return 4;
+            }
+            case 41: { return 1; }                                   // SLEEP: no sleep model yet
+            case 42: { return 1; }                                   // WDR: watchdog comes later
+            case 43: { this.pc = this.pair(30) & PC_MASK; return 2; }
+            case 44: { this.pushPc(); this.pc = this.pair(30) & PC_MASK; return 3; }
+            case 45: {
+                let w: int = this.FLASH[this.pc];
+                let hi: int = (((op >> 4) & 0x1F) << 1) | (op & 1);
+                this.pc = ((hi << 16) | w) & PC_MASK;
+                return 3;
+            }
+            case 46: {
+                let w: int = this.FLASH[this.pc];
+                this.pc = (this.pc + 1) & PC_MASK;
+                this.pushPc();
+                let hi: int = (((op >> 4) & 0x1F) << 1) | (op & 1);
+                this.pc = ((hi << 16) | w) & PC_MASK;
+                return 4;
+            }
+            case 47: {
+                let p: int = 24 + ((op >> 3) & 6);
+                let w: int = this.pair(p);
+                let res: int = (w + (((op >> 2) & 0x30) | (op & 0xF))) & 0xFFFF;
+                this.fWord(w, res, true);
+                this.setPair(p, res);
+                return 2;
+            }
+            case 48: {
+                let p: int = 24 + ((op >> 3) & 6);
+                let w: int = this.pair(p);
+                let res: int = (w - (((op >> 2) & 0x30) | (op & 0xF))) & 0xFFFF;
+                this.fWord(w, res, false);
+                this.setPair(p, res);
+                return 2;
+            }
+            case 49: { this.bitIo(0x20 + ((op >> 3) & 0x1F), 1 << (op & 7), false); return 2; }
+            case 50: { if ((this.rd(0x20 + ((op >> 3) & 0x1F)) & (1 << (op & 7))) == 0) { return this.skip(); } return 1; }
+            case 51: { this.bitIo(0x20 + ((op >> 3) & 0x1F), 1 << (op & 7), true); return 2; }
+            case 52: { if ((this.rd(0x20 + ((op >> 3) & 0x1F)) & (1 << (op & 7))) != 0) { return this.skip(); } return 1; }
+            case 53: {
+                let res: int = (this.DATA[d] as int) * (this.DATA[r] as int);
+                this.DATA[0] = (res & 0xFF) as u8;
+                this.DATA[1] = ((res >> 8) & 0xFF) as u8;
+                let s: int = this.sreg & 0xFC;
+                if ((res & 0x8000) != 0) { s = s | 1; }
+                if ((res & 0xFFFF) == 0) { s = s | 2; }
+                this.sreg = s;
+                return 2;
+            }
+            case 54: { this.DATA[d] = this.rd(0x20 + (((op >> 5) & 0x30) | (op & 0xF))) as u8; return 1; }
+            case 55: { this.wr(0x20 + (((op >> 5) & 0x30) | (op & 0xF)), this.DATA[d]); return 1; }
+            case 56: {
+                let k: int = op & 0xFFF;
+                if (k >= 2048) { k = k - 4096; }
+                this.pc = (this.pc + k) & PC_MASK;
+                return 2;
+            }
+            case 57: {
+                let k: int = op & 0xFFF;
+                if (k >= 2048) { k = k - 4096; }
+                this.pushPc();
+                this.pc = (this.pc + k) & PC_MASK;
+                return 3;
+            }
+            case 58: {
+                if (((this.sreg >> (op & 7)) & 1) != 0) {
+                    let k: int = (op >> 3) & 0x7F;
+                    if (k >= 64) { k = k - 128; }
+                    this.pc = (this.pc + k) & PC_MASK;
+                    return 2;
+                }
+                return 1;
+            }
+            case 59: {
+                if (((this.sreg >> (op & 7)) & 1) == 0) {
+                    let k: int = (op >> 3) & 0x7F;
+                    if (k >= 64) { k = k - 128; }
+                    this.pc = (this.pc + k) & PC_MASK;
+                    return 2;
+                }
+                return 1;
+            }
+            case 60: {
+                let b: int = op & 7;
+                let t: int = (this.sreg >> 6) & 1;
+                this.DATA[d] = ((((this.DATA[d] as int) & (0xFF ^ (1 << b))) | (t << b)) & 0xFF) as u8;
+                return 1;
+            }
+            case 61: {
+                let b: int = op & 7;
+                let s: int = this.sreg & 0xBF;
+                if ((((this.DATA[d] as int) >> b) & 1) != 0) { s = s | 0x40; }
+                this.sreg = s;
+                return 1;
+            }
+            case 62: { if ((((this.DATA[d] as int) >> (op & 7)) & 1) == 0) { return this.skip(); } return 1; }
+            case 63: { if ((((this.DATA[d] as int) >> (op & 7)) & 1) != 0) { return this.skip(); } return 1; }
+            case 64: { this.broke = 1; return 1; }
+            case 65: { this.mulStore(this.s8(this.DATA[16 + ((op >> 4) & 0xF)]) * this.s8(this.DATA[16 + (op & 0xF)]), false); return 2; }
+            case 66: { this.mulStore(this.s8(this.DATA[16 + ((op >> 4) & 7)]) * (this.DATA[16 + (op & 7)] as int), false); return 2; }
+            case 67: { this.mulStore((this.DATA[16 + ((op >> 4) & 7)] as int) * (this.DATA[16 + (op & 7)] as int), true); return 2; }
+            case 68: { this.mulStore(this.s8(this.DATA[16 + ((op >> 4) & 7)]) * this.s8(this.DATA[16 + (op & 7)]), true); return 2; }
+            case 69: { this.mulStore(this.s8(this.DATA[16 + ((op >> 4) & 7)]) * (this.DATA[16 + (op & 7)] as int), true); return 2; }
+            default: {
+                this.fault = op + 0x10000;
+                return 1;
+            }
+        }
+        return 1;
+    }
+
+    s8(x: int) => int { if (x >= 128) { return x - 256; } return x; }
+
+    // 16-bit multiply result into r1:r0. fractional = FMUL family (result shifted left one, C from the unshifted bit 15).
+    mulStore(prod: int, fractional: bool) => void {
+        let res: int = prod & 0xFFFF;
+        let c: int = (res >> 15) & 1;
+        if (fractional) { res = (res << 1) & 0xFFFF; }
+        this.DATA[0] = (res & 0xFF) as u8;
+        this.DATA[1] = ((res >> 8) & 0xFF) as u8;
+        let s: int = this.sreg & 0xFC;
+        if (c != 0) { s = s | 1; }
+        if (res == 0) { s = s | 2; }
+        this.sreg = s;
+    }
+
+    // after each instruction: count it, advance the peripherals, take a pending interrupt
+    finish(c: int) => void {
+        this.cycles = this.cycles + c;
+        this.insns = this.insns + 1;
+        this.lag = this.lag + c;
+        if (this.lag >= this.due) { this.sync(); }
+        if (this.irqDelay > 0) { this.irqDelay = this.irqDelay - 1; }
+        else if ((this.sreg & 0x80) != 0) {
+            let v: int = this.irqVector();
+            if (v >= 0) {
+                this.pushPc();
+                this.sreg = this.sreg & 0x7F;
+                this.pc = v & PC_MASK;
+                this.clearIrq(v);
+                this.cycles = this.cycles + 4;
+                this.lag = this.lag + 4;
+                if (this.lag >= this.due) { this.sync(); }
+            }
+        }
+    }
+
+    // run until the cycle count reaches target (the last instruction may overshoot by a few cycles)
+    run(target: i64) => void {
+        while (this.cycles < target && this.fault == 0 && this.broke == 0) {
+            this.finish(this.step());
+        }
+    }
+
+    // run n instructions (for tests)
+    runSteps(n: int) => void {
+        for (let i: int = 0; i < n; i = i + 1) {
+            if (this.fault != 0 || this.broke != 0) { return; }
+            this.finish(this.step());
+        }
+    }
+}

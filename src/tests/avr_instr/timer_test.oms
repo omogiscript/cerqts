@@ -1,0 +1,70 @@
+// src/tests/avr_instr/timer_test.os -- Timer0 overflow interrupt and fast PWM output. NOT compiled or run yet.
+// Run:  os src/tests/avr_instr/timer_test.os
+module Cpu = import "../../avr/cpu.os";
+module T = import "standard/1/Test.os";
+
+// total cycles the pin spent high in [t0, t1), from the event log (level of port/bit after each event)
+function highCycles(c: Cpu.Avr*, port: int, bit: int, t0: i64, t1: i64) => i64 {
+    let total: i64 = 0;
+    let level: bool = false;
+    let last: i64 = t0;
+    for (let i: i64 = 0; i < c.evCount; i = i + 1) {
+        if (c.evPort(i) != port) { continue; }
+        let t: i64 = c.evTime(i);
+        if (t < t0) { level = (c.evLevel(i) & (1 << bit)) != 0; continue; }
+        if (t >= t1) { break; }
+        if (level) { total = total + (t - last); }
+        last = t;
+        level = (c.evLevel(i) & (1 << bit)) != 0;
+    }
+    if (level) { total = total + (t1 - last); }
+    return total;
+}
+
+function main() => int {
+    Cpu.buildTable();
+    let c: Cpu.Avr;
+
+    // ---- Timer0 overflow interrupt, prescaler 64: one overflow every 64 * 256 = 16384 cycles
+    c.reset();
+    c.clearFlash();
+    c.setSp(0x08FF);
+    c.setWord(0, 0xC027);    // rjmp main (word 40)
+    c.setWord(32, 0xC00E);   // vector TIMER0_OVF: rjmp isr (word 47)
+    c.setWord(40, 0xE003);   // ldi r16,3        (clk/64)
+    c.setWord(41, 0xBD05);   // out TCCR0B,r16
+    c.setWord(42, 0xE001);   // ldi r16,1
+    c.setWord(43, 0x9300);   // sts TIMSK0,r16
+    c.setWord(44, 0x006E);
+    c.setWord(45, 0x9478);   // sei
+    c.setWord(46, 0xCFFF);   // rjmp .   (wait)
+    c.setWord(47, 0x9543);   // isr: inc r20
+    c.setWord(48, 0x9518);   // reti
+    c.run(200000);
+    T.eqI64(c.fault as i64, 0, "timer0", "no fault");
+    T.eqI64(c.rd(20) as i64, 12, "timer0", "12 overflow interrupts in 200000 cycles (first at ~16387)");
+    T.check((c.sreg & 0x80) != 0, "timer0", "I flag set again after reti");
+
+    // ---- Timer0 fast PWM on OC0B (PD5), OCR0B = 64, clk/1: high for OCR + 1 = 65 of every 256 ticks
+    c.reset();
+    c.clearFlash();
+    c.setWord(0, 0xE200);    // ldi r16,0x20
+    c.setWord(1, 0xB90A);    // out DDRD,r16
+    c.setWord(2, 0xE203);    // ldi r16,0x23     (COM0B1, WGM01, WGM00)
+    c.setWord(3, 0xBD04);    // out TCCR0A,r16
+    c.setWord(4, 0xE400);    // ldi r16,64
+    c.setWord(5, 0xBD08);    // out OCR0B,r16
+    c.setWord(6, 0xE001);    // ldi r16,1        (clk/1)
+    c.setWord(7, 0xBD05);    // out TCCR0B,r16
+    c.setWord(8, 0xCFFF);    // rjmp .
+    c.run(20000);
+    // find the first rising edge of PD5 after start-up, then measure 10 full periods
+    let tr: i64 = -1;
+    for (let i: i64 = 0; i < c.evCount; i = i + 1) {
+        if (c.evPort(i) == 2 && (c.evLevel(i) & 0x20) != 0 && c.evTime(i) > 10) { tr = c.evTime(i); break; }
+    }
+    T.check(tr > 0, "pwm", "PD5 rises");
+    let hi: i64 = highCycles(&c, 2, 5, tr, tr + 2560);
+    T.check(hi >= 640 && hi <= 660, "pwm", "duty = 65/256 over 10 periods (650 cycles high, +-10)");
+    return T.summary();
+}

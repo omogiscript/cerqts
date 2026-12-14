@@ -1,0 +1,33 @@
+// PWM, servo and buzzer timing from the S2 firmware.
+module Cpu = import "../../avr/cpu.os";
+module Hex = import "../../avr/hex.os";
+module P = import "../../parts.os";
+module T = import "standard/1/Test.os";
+
+function main() => int {
+    Cpu.buildTable();
+    let c: Cpu.Avr;
+    c.reset();
+    c.clearFlash();
+    T.check(Hex.loadHexString(&c, P.firmware()) > 0, "s2", "firmware loads");
+    c.setAnalog(0, 512);
+    c.drivePin(2, 2, false);                  // button held: buzzer on
+    c.run(3200000);                           // 200 ms
+    T.eqI64(c.fault as i64, 0, "s2", "no fault");
+
+    let servo: P.Meter; servo.init(0, 1);     // D9
+    let buzz: P.Meter; buzz.init(2, 3);       // D3
+    servo.update(&c);
+    buzz.update(&c);
+    T.eqI64(servo.period, 320000, "servo", "20 ms period");
+    T.eqI64(servo.width, 24200, "servo", "pulse width");
+    T.eqI64(servo.angle() as i64, 92, "servo", "angle");
+    T.eqI64(buzz.period, 23808, "buzzer", "tone period");
+
+    let hi: i64 = c.highTime(2, 6);           // D6 duty over 64 PWM periods
+    let t0: i64 = c.cycles;
+    c.run(t0 + 1048576);
+    let pct: i64 = (c.highTime(2, 6) - hi) * 100 / (c.cycles - t0);
+    T.check(pct >= 49 && pct <= 51, "pwm", "about half duty");
+    return T.summary();
+}

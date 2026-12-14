@@ -1,0 +1,67 @@
+// src/avr/hex.os -- Intel HEX loader. Writes bytes into the core's flash through Avr.poke().
+// Returns the number of data bytes loaded, or a negative error: -1 bad character, -2 bad checksum, -3 truncated line,
+// -4 unsupported record. Records 02/04 (extended addresses) are rejected: an ATmega328P image never needs them.
+// NOT compiled or run yet.
+module Cpu = import "cpu.os";
+module Fio = import "standard/1/FileIo.os";
+
+let HEXBUF: u8[262144];
+
+function hexVal(c: int) => int {
+    if (c >= 48 && c <= 57) { return c - 48; }
+    if (c >= 65 && c <= 70) { return c - 55; }
+    if (c >= 97 && c <= 102) { return c - 87; }
+    return -1;
+}
+
+// one byte (two hex digits) at text[i]; -1 if either digit is bad or past the end
+function byteAt(t: u8*, i: int, n: int) => int {
+    if (i + 1 >= n) { return -1; }
+    let a: int = hexVal(t[i] as int);
+    let b: int = hexVal(t[i + 1] as int);
+    if (a < 0 || b < 0) { return -1; }
+    return a * 16 + b;
+}
+
+function loadHexText(cpu: Cpu.Avr*, t: u8*, n: int) => int {
+    let i: int = 0;
+    let total: int = 0;
+    while (i < n) {
+        let ch: int = t[i] as int;
+        if (ch != 58) { i = i + 1; continue; }                 // look for ':'
+        i = i + 1;
+        let len: int = byteAt(t, i, n);
+        let ah: int = byteAt(t, i + 2, n);
+        let al: int = byteAt(t, i + 4, n);
+        let typ: int = byteAt(t, i + 6, n);
+        if (len < 0 || ah < 0 || al < 0 || typ < 0) { return -3; }
+        let sum: int = len + ah + al + typ;
+        let addr: int = ah * 256 + al;
+        if (typ == 1) { return total; }
+        if (typ != 0) { return -4; }
+        for (let j: int = 0; j < len; j = j + 1) {
+            let b: int = byteAt(t, i + 8 + j * 2, n);
+            if (b < 0) { return -1; }
+            sum = sum + b;
+            cpu.poke(addr + j, b);
+        }
+        let ck: int = byteAt(t, i + 8 + len * 2, n);
+        if (ck < 0) { return -3; }
+        if (((sum + ck) & 0xFF) != 0) { return -2; }
+        total = total + len;
+        i = i + 8 + len * 2 + 2;
+    }
+    return total;
+}
+
+function loadHexString(cpu: Cpu.Avr*, s: char*) => int {
+    let n: int = 0;
+    while (s[n] != 0) { n = n + 1; }
+    return loadHexText(cpu, s as u8*, n);
+}
+
+function loadHexFile(cpu: Cpu.Avr*, path: char*) => int {
+    let got: i64 = Fio.readBytes(path, &HEXBUF as u8*, 262144);
+    if (got <= 0) { return -5; }                               // -5: file missing or empty
+    return loadHexText(cpu, &HEXBUF as u8*, got as int);
+}

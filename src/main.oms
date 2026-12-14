@@ -1,0 +1,12 @@
+// src/main.os -- entry point.   os src/main.os            the app
+//                               os src/main.os --demo [file.hex]
+module Shell = import "app.os";
+module Demo = import "demo.os";
+module CStr = import "standard/1/c/string.os";
+
+function main(argc: int, argv: char**) => int {
+    let code: int = 0;
+    if (argc > 1 && CStr.strcmp(argv[1], "--demo") == 0) { code = Demo.run(argc - 1, &argv[1]); }
+    else { code = Shell.run(); }
+    return code;
+}

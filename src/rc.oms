@@ -1,0 +1,66 @@
+// S3 window: D13 drives R into C, and the capacitor voltage is wired back to A0. Z/X change R.
+module C = import "standard/1/Canvas.os";
+module Io = import "standard/1/c/console.os";
+module Cpu = import "avr/cpu.os";
+module Hex = import "avr/hex.os";
+module S = import "spice.os";
+
+function main() => int {
+    Cpu.buildTable();
+    let cpu: Cpu.Avr;
+    cpu.reset();
+    cpu.clearFlash();
+    if (Hex.loadHexString(&cpu, ":100000000C9434000C9449000C9449000C94490061\n:100010000C9449000C9449000C9449000C9449003C\n:100020000C9449000C9449000C9449000C9449002C\n:100030000C9449000C9449000C9449000C9449001C\n:100040000C9449000C9449000C9449000C9449000C\n:100050000C9449000C9449000C9449000C944900FC\n:100060000C9449000C94490011241FBECFEFD8E036\n:10007000DEBFCDBF11E0A0E0B1E0E6E1F2E002C0FA\n:1000800005900D92A432B107D9F70E945E000C943E\n:1000900009010C9400009091C00095FFFCCF809363\n:1000A000C6000895CF93DF93EC018991811103C0BD\n:1000B000DF91CF9108950E944B00F7CFCF93DF934C\n:1000C00000D000D01F92CDB7DEB780E284B984E0C3\n:1000D0008BB982E08093C0008FEC90E09093C500D4\n:1000E0008093C40088E18093C10080E480937C0009\n:1000F00087E880937A0088E191E00E94520090E0C6\n:10010000D12CC12C10E000E030E2632E9E012F5F65\n:100110003F4F59014AE0842E912C80917A008064EF\n:1001200080937A0080917A0086FDFCCFE090780081\n:10013000F090790089B177247394382F3470532E5E\n:1001400082FD712C971541F08DE091E0511002C0B5\n:1001500080E091E00E9452008091C00087FF04C0BF\n:100160008091C6000E944B008FEFC81AD80AC701C1\n:1001700024E0969587952A95E1F70596C816D90645\n:1001800018F063B8D12CC12C511001C02D9A0F5F0B\n:100190001F4F0436110508F18FE191E00E945200D3\n:1001A000F5018701F12CE12C9FEFE91AF90AC8014A\n:1001B000B4010E94F500805D81938B01672BA1F74C\n:1001C000EA0CFB1CF70182917F010E944B00AE14E8\n:1001D000BF04C1F78AE00E944B008FE39CE90197BE\n:1001E000F1F700C00000972D98CFAA1BBB1B51E16F\n:1001F00007C0AA1FBB1FA617B70710F0A61BB70B97\n:10020000881F991F5A95A9F780959095BC01CD013B\n:060210000895F894FFCFF1\n:10021600627574746F6E20646F776E0A006275740F\n:10022600746F6E2075700A0072656164790A004108\n:04023600303D000057\n:00000001FF\n") <= 0) { return 3; }
+    let ckt: S.Circuit;
+    ckt.init(2);
+    let src: int = ckt.add(1, 1, 0, 0.0);
+    let res: int = ckt.add(0, 1, 2, 1000.0);
+    ckt.add(2, 2, 0, 0.0001);                    // 100 uF
+
+    let app: C.Canvas;
+    if (!app.init()) { return 1; }
+    let win: C.Win* = app.createWindow("Omni Sim - S3 RC", 720, 420);
+    if (win == nullptr) { return 2; }
+    let pen: C.Pen2D* = win.context2d();
+    let trace: [300]double;
+    for (let i: int = 0; i < 300; i = i + 1) { trace[i] = 0.0; }
+    let head: int = 0;
+    let ohms: double = 1000.0;
+    let lastHi: i64 = 0;
+
+    while (app.frame()) {
+        if (win.keyPressed(90) && ohms > 250.0) { ohms = ohms * 0.5; }
+        if (win.keyPressed(88) && ohms < 8000.0) { ohms = ohms * 2.0; }
+        ckt.val[res] = ohms;
+        // 16 slices of 1 ms: run the chip, then the circuit, then feed A0
+        for (let i: int = 0; i < 16; i = i + 1) {
+            let t0: i64 = cpu.cycles;
+            cpu.run(t0 + 16000);
+            let hi: i64 = cpu.highTime(0, 5);
+            ckt.val[src] = 5.0 * ((hi - lastHi) as double) / ((cpu.cycles - t0) as double);
+            lastHi = hi;
+            ckt.step(0.001);
+            cpu.setAnalog(0, (ckt.volt(2) * 1023.0 / 5.0) as int);
+        }
+        trace[head] = ckt.volt(2);
+        head = (head + 1) % 300;
+
+        if (win.isOpen) {
+            pen.fillRect(0.0, 0.0, win.width() as float, win.height() as float, 0x111118FF);
+            pen.text(24.0, 24.0, "D13 - R - C (100 uF) - GND, capacitor wired to A0     Z / X = change R", 0x9A9AB0FF);
+            let buf: [128]char;
+            Io.snprintf(&buf as char*, 128, "R = %.0f ohm     capacitor = %.2f V", ohms, ckt.volt(2));
+            pen.text(24.0, 52.0, &buf as char*, 0xE8E8F0FF);
+            pen.fillRect(60.0, 90.0, 600.0, 280.0, 0x000000FF);
+            pen.text(24.0, 90.0, "5V", 0x9A9AB0FF);
+            pen.text(24.0, 356.0, "0V", 0x9A9AB0FF);
+            for (let i: int = 0; i < 300; i = i + 1) {
+                let v: double = trace[(head + i) % 300];
+                pen.fillRect(60.0 + (i as float) * 2.0, (368.0 - v * 55.0) as float, 2.0, 2.0, 0x7CFC9AFF);
+            }
+        }
+        app.present();
+    }
+    app.quit();
+    return 0;
+}

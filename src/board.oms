@@ -1,0 +1,498 @@
+// src/board.os -- parts, wires, editing, save/load and LED wiring check. Not compiled yet.
+module C = import "standard/1/Canvas.os";
+module J = import "standard/1/Json.os";
+module L = import "standard/1/List.os";
+module Str = import "standard/1/String.os";
+module Time = import "standard/1/Time.os";
+module CIO = import "standard/1/c/stdio_extra.os";
+module CMem = import "standard/1/c/mem.os";
+module Sim = import "session.os";
+
+const UNO: int = 0;
+const LED: int = 1;
+const RES: int = 2;
+const GND: int = 3;
+
+struct Part { kind: int = 0; x: float = 0.0; y: float = 0.0; rot: int = 0; }
+struct Wire { a: int = 0; ap: int = 0; b: int = 0; bp: int = 0; }
+
+function pins(kind: int) => int {
+    let n: int = 2;
+    if (kind == UNO) { n = 6; }
+    if (kind == GND) { n = 1; }
+    return n;
+}
+
+function pinName(kind: int, i: int) => char* {
+    let s: char* = "";
+    if (kind == LED) { s = "+"; if (i == 1) { s = "-"; } }
+    if (kind == UNO) {
+        s = "D13";
+        if (i == 1) { s = "D12"; }
+        if (i == 2) { s = "D9"; }
+        if (i == 3) { s = "D8"; }
+        if (i == 4) { s = "GND"; }
+        if (i == 5) { s = "5V"; }
+    }
+    return s;
+}
+
+function near(ax: float, ay: float, bx: float, by: float, r: float) => bool {
+    return (ax - bx) * (ax - bx) + (ay - by) * (ay - by) <= r * r;
+}
+
+function button(win: C.Win*, pen: C.Pen2D*, x: float, y: float, w: float, label: char*) => bool {
+    let over: bool = win.mx >= x && win.mx < x + w && win.my >= y && win.my < y + 32.0;
+    let col: u32 = 0x2C2F3AFF;
+    if (over) { col = 0x3D4254FF; }
+    pen.fillRoundRect(x, y, w, 32.0, 6.0, col);
+    pen.text(x + 10.0, y + 9.0, label, 0xE8E8F0FF);
+    return over && win.mousePressed();
+}
+
+struct Board {
+    parts: L.List<Part>;
+    wires: L.List<Wire>;
+    history: L.List<char*>;      // JSON snapshots for undo
+    net: L.List<int>;            // union-find, 8 slots per part
+    sim: Sim.Session;
+    panX: float = 0.0;
+    panY: float = 0.0;
+    zoom: float = 1.0;
+    lastX: float = 0.0;
+    lastY: float = 0.0;
+    sel: int = -1;               // selected part
+    selWire: int = -1;
+    wireFrom: int = -1;          // wire being drawn: part * 8 + pin
+    drag: bool = false;
+    moved: bool = false;
+    grabX: float = 0.0;
+    grabY: float = 0.0;
+    last: i64 = 0;
+
+    reset() => void {
+        this.sel = -1; this.selWire = -1; this.wireFrom = -1; this.drag = false;
+    }
+
+    dropHistory() => void {
+        let i: u64 = 0;
+        while (i < this.history.len) { CMem.free(this.history.data[i] as void*); i = i + 1; }
+        this.history.clear();
+    }
+
+    clear() => void {
+        this.parts.clear(); this.wires.clear(); this.dropHistory(); this.reset();
+        this.sim.stop();
+        this.panX = 300.0; this.panY = 250.0; this.zoom = 1.0;
+    }
+
+    // ---- save / load ----
+    toText(out: Str.String*) => void {
+        let root: J.JsonValue* = J.newObject();
+        J.setNum(root, "version", 1.0);
+        J.setNum(root, "panX", this.panX as double);
+        J.setNum(root, "panY", this.panY as double);
+        J.setNum(root, "zoom", this.zoom as double);
+        let ps: J.JsonValue* = J.newArray();
+        for (let i: u64 = 0; i < this.parts.len; i = i + 1) {
+            let p: J.JsonValue* = J.newArray();
+            J.pushNum(p, this.parts.data[i].kind as double);
+            J.pushNum(p, this.parts.data[i].x as double);
+            J.pushNum(p, this.parts.data[i].y as double);
+            J.pushNum(p, this.parts.data[i].rot as double);
+            ps.push(p);
+        }
+        root.set("parts", ps);
+        let ws: J.JsonValue* = J.newArray();
+        for (let i: u64 = 0; i < this.wires.len; i = i + 1) {
+            let w: J.JsonValue* = J.newArray();
+            J.pushNum(w, this.wires.data[i].a as double);
+            J.pushNum(w, this.wires.data[i].ap as double);
+            J.pushNum(w, this.wires.data[i].b as double);
+            J.pushNum(w, this.wires.data[i].bp as double);
+            ws.push(w);
+        }
+        root.set("wires", ws);
+        J.stringify(root, out, true);
+        root.free();
+        CMem.free(root as void*);
+    }
+
+    fromText(text: char*) => bool {
+        let root: J.JsonValue* = J.parse(text);
+        let ok: bool = root != nullptr;
+        if (ok) {
+            ok = J.getInt(root, "version", 0) == 1;
+            if (ok) {
+                this.parts.clear(); this.wires.clear(); this.reset();
+                this.panX = J.getNum(root, "panX", 300.0) as float;
+                this.panY = J.getNum(root, "panY", 250.0) as float;
+                this.zoom = J.getNum(root, "zoom", 1.0) as float;
+                let ps: J.JsonValue* = root.get("parts");
+                if (ps != nullptr) {
+                    for (let i: u64 = 0; i < ps.length(); i = i + 1) {
+                        let v: J.JsonValue* = ps.at(i);
+                        if (v.length() == 4) {
+                            let p: Part;
+                            p.kind = v.at(0).asNum(0.0) as int;
+                            p.x = v.at(1).asNum(0.0) as float;
+                            p.y = v.at(2).asNum(0.0) as float;
+                            p.rot = v.at(3).asNum(0.0) as int;
+                            this.parts.push(p);
+                        }
+                    }
+                }
+                let ws: J.JsonValue* = root.get("wires");
+                if (ws != nullptr) {
+                    for (let i: u64 = 0; i < ws.length(); i = i + 1) {
+                        let v: J.JsonValue* = ws.at(i);
+                        if (v.length() == 4) {
+                            let w: Wire;
+                            w.a = v.at(0).asNum(0.0) as int;
+                            w.ap = v.at(1).asNum(0.0) as int;
+                            w.b = v.at(2).asNum(0.0) as int;
+                            w.bp = v.at(3).asNum(0.0) as int;
+                            let n: int = this.parts.len as int;
+                            if (w.a >= 0 && w.a < n && w.b >= 0 && w.b < n) { this.wires.push(w); }
+                        }
+                    }
+                }
+            }
+            root.free();
+            CMem.free(root as void*);
+        }
+        return ok;
+    }
+
+    save(path: char*) => bool {
+        let s: Str.String;
+        this.toText(&s);
+        let f: void* = CIO.fopen(path, "wb");
+        let ok: bool = f != nullptr;
+        if (ok) {
+            ok = CIO.fwrite(s.cstr() as void*, 1, s.length(), f) == s.length();
+            CIO.fclose(f);
+        }
+        return ok;
+    }
+
+    load(path: char*) => bool {
+        let ok: bool = false;
+        let f: void* = CIO.fopen(path, "rb");
+        if (f != nullptr) {
+            let buf: char* = CMem.calloc(1048576, 1) as char*;
+            CIO.fread(buf as void*, 1, 1048575, f);
+            CIO.fclose(f);
+            this.clear();
+            ok = this.fromText(buf);
+            CMem.free(buf as void*);
+        }
+        return ok;
+    }
+
+    snapshot() => void {
+        let s: Str.String;
+        this.toText(&s);
+        let n: u64 = s.length() + 1;
+        let copy: char* = CMem.calloc(n, 1) as char*;
+        CIO.snprintf(copy, n, "%s", s.cstr());
+        this.history.push(copy);
+    }
+
+    undo() => void {
+        if (this.history.len > 0) {
+            this.history.len = this.history.len - 1;
+            let text: char* = this.history.data[this.history.len];
+            let px: float = this.panX;
+            let py: float = this.panY;
+            let z: float = this.zoom;
+            this.fromText(text);
+            this.panX = px; this.panY = py; this.zoom = z;
+            CMem.free(text as void*);
+        }
+    }
+
+    // ---- geometry (screen coordinates) ----
+    sx(x: float) => float { return this.panX + x * this.zoom; }
+    sy(y: float) => float { return this.panY + y * this.zoom; }
+
+    // half size of a part, after rotation
+    halfW(i: int) => float {
+        let k: int = this.parts.data[i].kind;
+        let w: float = 30.0;
+        let h: float = 12.0;
+        if (k == UNO) { w = 80.0; h = 60.0; }
+        if (k == LED) { w = 20.0; h = 16.0; }
+        if (k == GND) { w = 16.0; h = 16.0; }
+        if (this.parts.data[i].rot % 2 == 1) { w = h; }
+        return w;
+    }
+    halfH(i: int) => float {
+        let k: int = this.parts.data[i].kind;
+        let w: float = 30.0;
+        let h: float = 12.0;
+        if (k == UNO) { w = 80.0; h = 60.0; }
+        if (k == LED) { w = 20.0; h = 16.0; }
+        if (k == GND) { w = 16.0; h = 16.0; }
+        if (this.parts.data[i].rot % 2 == 1) { h = w; }
+        return h;
+    }
+
+    // pin position of node id (part * 8 + pin)
+    pinX(id: int, wantY: bool) => float {
+        let i: int = id / 8;
+        let n: int = id % 8;
+        let k: int = this.parts.data[i].kind;
+        let dx: float = -30.0;
+        let dy: float = 0.0;
+        if (k == LED) { dx = -20.0; }
+        if (n == 1) { dx = -dx; }
+        if (k == UNO) { dx = 80.0; dy = -45.0 + (n as float) * 18.0; }
+        if (k == GND) { dx = 0.0; dy = -16.0; }
+        for (let r: int = 0; r < this.parts.data[i].rot; r = r + 1) {
+            let t: float = dx;
+            dx = -dy;
+            dy = t;
+        }
+        let out: float = this.sx(this.parts.data[i].x + dx);
+        if (wantY) { out = this.sy(this.parts.data[i].y + dy); }
+        return out;
+    }
+
+    // ---- which LEDs are wired to a high pin and to ground (resistors conduct) ----
+    root(n: int) => int {
+        let r: int = n;
+        while (this.net.data[r] != r) { r = this.net.data[r]; }
+        return r;
+    }
+    join(a: int, b: int) => void {
+        let ra: int = this.root(a);
+        let rb: int = this.root(b);
+        this.net.data[ra] = rb;
+    }
+    connect() => void {
+        this.net.clear();
+        let n: int = (this.parts.len as int) * 8;
+        for (let i: int = 0; i < n; i = i + 1) { this.net.push(i); }
+        for (let i: u64 = 0; i < this.wires.len; i = i + 1) {
+            this.join(this.wires.data[i].a * 8 + this.wires.data[i].ap, this.wires.data[i].b * 8 + this.wires.data[i].bp);
+        }
+        for (let i: int = 0; i < (this.parts.len as int); i = i + 1) {
+            if (this.parts.data[i].kind == RES) { this.join(i * 8, i * 8 + 1); }
+        }
+    }
+    brightness(led: int) => double {
+        let plus: int = this.root(led * 8);
+        let minus: int = this.root(led * 8 + 1);
+        let high: double = 0.0;
+        let grounded: bool = false;
+        for (let i: int = 0; i < (this.parts.len as int); i = i + 1) {
+            let k: int = this.parts.data[i].kind;
+            if (k == GND && this.root(i * 8) == minus) { grounded = true; }
+            if (k == UNO) {
+                if (this.root(i * 8 + 4) == minus) { grounded = true; }
+                if (this.sim.running) {
+                    for (let p: int = 0; p < 4; p = p + 1) {
+                        if (this.root(i * 8 + p) == plus && this.sim.level[p] > high) { high = this.sim.level[p]; }
+                    }
+                    if (this.root(i * 8 + 5) == plus) { high = 1.0; }
+                }
+            }
+        }
+        if (!grounded || plus == minus) { high = 0.0; }
+        return high;
+    }
+
+    // ---- input ----
+    add(kind: int, win: C.Win*) => void {
+        this.snapshot();
+        let p: Part;
+        p.kind = kind;
+        p.x = ((win.width() as float) * 0.5 - this.panX) / this.zoom;
+        p.y = ((win.height() as float) * 0.5 - this.panY) / this.zoom;
+        this.parts.push(p);
+        this.reset();
+        this.sel = (this.parts.len as int) - 1;
+    }
+
+    erase() => void {
+        if (this.selWire >= 0) {
+            this.snapshot();
+            for (let i: u64 = this.selWire as u64; i + 1 < this.wires.len; i = i + 1) { this.wires.data[i] = this.wires.data[i + 1]; }
+            this.wires.len = this.wires.len - 1;
+        } else if (this.sel >= 0) {
+            this.snapshot();
+            let kept: u64 = 0;
+            for (let i: u64 = 0; i < this.wires.len; i = i + 1) {
+                let w: Wire = this.wires.data[i];
+                if (w.a != this.sel && w.b != this.sel) {
+                    if (w.a > this.sel) { w.a = w.a - 1; }
+                    if (w.b > this.sel) { w.b = w.b - 1; }
+                    this.wires.data[kept] = w;
+                    kept = kept + 1;
+                }
+            }
+            this.wires.len = kept;
+            for (let i: u64 = this.sel as u64; i + 1 < this.parts.len; i = i + 1) { this.parts.data[i] = this.parts.data[i + 1]; }
+            this.parts.len = this.parts.len - 1;
+        }
+        this.reset();
+    }
+
+    press(mx: float, my: float) => void {
+        let pin: int = -1;
+        let part: int = -1;
+        for (let i: int = 0; i < (this.parts.len as int); i = i + 1) {
+            for (let p: int = 0; p < pins(this.parts.data[i].kind); p = p + 1) {
+                if (near(mx, my, this.pinX(i * 8 + p, false), this.pinX(i * 8 + p, true), 8.0)) { pin = i * 8 + p; }
+            }
+            let dx: float = mx - this.sx(this.parts.data[i].x);
+            let dy: float = my - this.sy(this.parts.data[i].y);
+            let w: float = this.halfW(i) * this.zoom;
+            let h: float = this.halfH(i) * this.zoom;
+            if (dx >= -w && dx <= w && dy >= -h && dy <= h) { part = i; }
+        }
+        this.sel = -1;
+        this.selWire = -1;
+        if (pin >= 0) {
+            if (this.wireFrom < 0) { this.wireFrom = pin; }
+            else if (this.wireFrom != pin) {
+                this.snapshot();
+                let w: Wire;
+                w.a = this.wireFrom / 8; w.ap = this.wireFrom % 8;
+                w.b = pin / 8; w.bp = pin % 8;
+                this.wires.push(w);
+                this.wireFrom = -1;
+            }
+        } else if (part >= 0) {
+            this.wireFrom = -1;
+            this.sel = part;
+            this.drag = true;
+            this.moved = false;
+            this.grabX = (mx - this.panX) / this.zoom - this.parts.data[part].x;
+            this.grabY = (my - this.panY) / this.zoom - this.parts.data[part].y;
+        } else {
+            this.wireFrom = -1;
+            // a wire is hit when the click is near one of 33 points along it
+            for (let i: int = 0; i < (this.wires.len as int); i = i + 1) {
+                let a: int = this.wires.data[i].a * 8 + this.wires.data[i].ap;
+                let b: int = this.wires.data[i].b * 8 + this.wires.data[i].bp;
+                for (let s: int = 0; s <= 32; s = s + 1) {
+                    let t: float = (s as float) / 32.0;
+                    let x: float = this.pinX(a, false) + (this.pinX(b, false) - this.pinX(a, false)) * t;
+                    let y: float = this.pinX(a, true) + (this.pinX(b, true) - this.pinX(a, true)) * t;
+                    if (near(mx, my, x, y, 7.0)) { this.selWire = i; }
+                }
+            }
+        }
+    }
+
+    input(win: C.Win*) => void {
+        let mx: float = win.mx;
+        let my: float = win.my;
+        if (win.rightDown() && !win.rightPressed()) {
+            this.panX = this.panX + (mx - this.lastX);
+            this.panY = this.panY + (my - this.lastY);
+        }
+        this.lastX = mx;
+        this.lastY = my;
+        let turn: float = win.wheelY();
+        if (turn != 0.0) {
+            let f: float = 1.1;
+            if (turn < 0.0) { f = 1.0 / 1.1; }
+            let z: float = this.zoom * f;
+            if (z >= 0.25 && z <= 4.0) {
+                this.panX = mx - (mx - this.panX) * f;
+                this.panY = my - (my - this.panY) * f;
+                this.zoom = z;
+            }
+        }
+        if (win.mousePressed() && mx > 130.0 && my > 48.0) { this.press(mx, my); }
+        if (this.drag && win.mouseDown() && this.sel >= 0) {
+            let nx: float = (mx - this.panX) / this.zoom - this.grabX;
+            let ny: float = (my - this.panY) / this.zoom - this.grabY;
+            let dx: float = nx - this.parts.data[this.sel].x;
+            let dy: float = ny - this.parts.data[this.sel].y;
+            if (dx * dx + dy * dy > 4.0 || this.moved) {
+                if (!this.moved) { this.snapshot(); this.moved = true; }
+                this.parts.data[this.sel].x = nx;
+                this.parts.data[this.sel].y = ny;
+            }
+        }
+        if (!win.mouseDown()) { this.drag = false; }
+        if (win.keyPressed(82) && this.sel >= 0) {                 // R
+            this.snapshot();
+            this.parts.data[this.sel].rot = (this.parts.data[this.sel].rot + 1) % 4;
+        }
+        if (win.keyPressed(261) || win.backspace()) { this.erase(); }
+        if (win.ctrlDown() && win.keyPressed(90)) { this.undo(); }
+        if (win.keyPressed(256)) { this.reset(); }
+        if (win.keyPressed(32)) { this.toggle(); }
+    }
+
+    toggle() => void {
+        if (this.sim.running) { this.sim.stop(); }
+        else { this.sim.start(nullptr); }
+    }
+
+    // ---- one frame: input, simulate, draw ----
+    frame(win: C.Win*, pen: C.Pen2D*) => void {
+        this.input(win);
+        let now: i64 = Time.monotonicNs() as i64;
+        let dt: i64 = now - this.last;
+        this.last = now;
+        if (dt > 50000000) { dt = 50000000; }
+        this.sim.tick(dt);
+        this.connect();
+
+        let z: float = this.zoom;
+        for (let i: int = 0; i < (this.parts.len as int); i = i + 1) {
+            let k: int = this.parts.data[i].kind;
+            let w: float = this.halfW(i) * z;
+            let h: float = this.halfH(i) * z;
+            let x: float = this.sx(this.parts.data[i].x);
+            let y: float = this.sy(this.parts.data[i].y);
+            if (i == this.sel) { pen.fillRoundRect(x - w - 3.0, y - h - 3.0, w * 2.0 + 6.0, h * 2.0 + 6.0, 6.0, 0xFFD54FFF); }
+            let col: u32 = 0x3A3F50FF;
+            let label: char* = "GND";
+            if (k == UNO) { col = 0x0B6E4FFF; label = "UNO"; }
+            if (k == RES) { col = 0x8D6E45FF; label = "R"; }
+            if (k == LED) {
+                label = "LED";
+                let red: u32 = (80.0 + 175.0 * this.brightness(i)) as u32;
+                col = (red << 24) | 0x002020FF;
+            }
+            pen.fillRoundRect(x - w, y - h, w * 2.0, h * 2.0, 5.0, col);
+            pen.text(x - 12.0, y - 6.0, label, 0xFFFFFFFF);
+            for (let p: int = 0; p < pins(k); p = p + 1) {
+                let px: float = this.pinX(i * 8 + p, false);
+                let py: float = this.pinX(i * 8 + p, true);
+                let pc: u32 = 0xD4AF37FF;
+                if (this.wireFrom == i * 8 + p) { pc = 0xFFFFFFFF; }
+                pen.circle(px, py, 5.0, pc);
+                pen.text(px + 6.0, py - 14.0, pinName(k, p), 0xB0B4C8FF);
+            }
+        }
+        for (let i: int = 0; i < (this.wires.len as int); i = i + 1) {
+            let a: int = this.wires.data[i].a * 8 + this.wires.data[i].ap;
+            let b: int = this.wires.data[i].b * 8 + this.wires.data[i].bp;
+            let col: u32 = 0x5B7CFAFF;
+            if (i == this.selWire) { col = 0xFFD54FFF; }
+            pen.line(this.pinX(a, false), this.pinX(a, true), this.pinX(b, false), this.pinX(b, true), 3.0, col);
+        }
+        if (this.wireFrom >= 0) { pen.line(this.pinX(this.wireFrom, false), this.pinX(this.wireFrom, true), win.mx, win.my, 2.0, 0xFFFFFF99); }
+
+        pen.fillRect(0.0, 0.0, win.width() as float, 48.0, 0x1B1D26FF);
+        pen.fillRect(0.0, 48.0, 130.0, (win.height() as float) - 48.0, 0x171922FF);
+        if (button(win, pen, 10.0, 60.0, 110.0, "Uno")) { this.add(UNO, win); }
+        if (button(win, pen, 10.0, 100.0, 110.0, "LED")) { this.add(LED, win); }
+        if (button(win, pen, 10.0, 140.0, 110.0, "Resistor")) { this.add(RES, win); }
+        if (button(win, pen, 10.0, 180.0, 110.0, "Ground")) { this.add(GND, win); }
+        let run: char* = "Run blink";
+        if (this.sim.running) { run = "Stop"; }
+        if (button(win, pen, 10.0, 240.0, 110.0, run)) { this.toggle(); }
+        if (button(win, pen, 10.0, 280.0, 110.0, "Undo")) { this.undo(); }
+        pen.text(300.0, 17.0, "Click pin, then pin: wire   R: rotate   Del: delete   Space: run", 0x9A9AB0FF);
+        pen.text(140.0, (win.height() as float) - 24.0, &this.sim.shown as char*, 0x7CFC9AFF);
+    }
+}

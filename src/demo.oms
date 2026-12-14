@@ -1,0 +1,279 @@
+// src/demo.os -- old demos (os src/main.os --demo)
+// S0 window: runs a HEX image on the AVR core in real time and draws a board, wire and LED on pin 13.
+// Run:   os src/main.os                 (built-in demo, blinks every 0.5 s)
+//        os src/main.os path\to\blink.hex
+// Keys:  1 = 1x speed, 2 = 10x, 3 = 100x, Space = pause.   B = button, Z/X = pot, S = send text.
+module C = import "standard/1/Canvas.os";
+module Time = import "standard/1/Time.os";
+module Io = import "standard/1/c/console.os";
+module Cpu = import "avr/cpu.os";
+module Hex = import "avr/hex.os";
+module P = import "parts.os";
+module S = import "spice.os";
+module O = import "oled.os";
+
+function demoHex() => char* { return ":100000000C9434000C9449000C9449000C94490061\n:100010000C9449000C9449000C9449000C9449003C\n:100020000C9449000C9449000C9449000C9449002C\n:100030000C9449000C9449000C9449000C9449001C\n:100040000C9449000C9449000C9449000C9449000C\n:100050000C9449000C9449000C9449000C944900FC\n:100060000C9449000C94490011241FBECFEFD8E036\n:10007000DEBFCDBF11E0A0E0B1E0E6E1F2E002C0FA\n:1000800005900D92A432B107D9F70E945E000C943E\n:1000900009010C9400009091C00095FFFCCF809363\n:1000A000C6000895CF93DF93EC018991811103C0BD\n:1000B000DF91CF9108950E944B00F7CFCF93DF934C\n:1000C00000D000D01F92CDB7DEB780E284B984E0C3\n:1000D0008BB982E08093C0008FEC90E09093C500D4\n:1000E0008093C40088E18093C10080E480937C0009\n:1000F00087E880937A0088E191E00E94520090E0C6\n:10010000D12CC12C10E000E030E2632E9E012F5F65\n:100110003F4F59014AE0842E912C80917A008064EF\n:1001200080937A0080917A0086FDFCCFE090780081\n:10013000F090790089B177247394382F3470532E5E\n:1001400082FD712C971541F08DE091E0511002C0B5\n:1001500080E091E00E9452008091C00087FF04C0BF\n:100160008091C6000E944B008FEFC81AD80AC701C1\n:1001700024E0969587952A95E1F70596C816D90645\n:1001800018F063B8D12CC12C511001C02D9A0F5F0B\n:100190001F4F0436110508F18FE191E00E945200D3\n:1001A000F5018701F12CE12C9FEFE91AF90AC8014A\n:1001B000B4010E94F500805D81938B01672BA1F74C\n:1001C000EA0CFB1CF70182917F010E944B00AE14E8\n:1001D000BF04C1F78AE00E944B008FE39CE90197BE\n:1001E000F1F700C00000972D98CFAA1BBB1B51E16F\n:1001F00007C0AA1FBB1FA617B70710F0A61BB70B97\n:10020000881F991F5A95A9F780959095BC01CD013B\n:060210000895F894FFCFF1\n:10021600627574746F6E20646F776E0A006275740F\n:10022600746F6E2075700A0072656164790A004108\n:04023600303D000057\n:00000001FF\n"; }
+
+function nowNs() => i64 { return Time.monotonicNs() as i64; }
+
+function run(argc: int, argv: char**) => int {
+    Cpu.buildTable();
+    let cpu: Cpu.Avr;
+    cpu.reset();
+    cpu.clearFlash();
+    let loaded: int = 0;
+    if (argc > 1) { loaded = Hex.loadHexFile(&cpu, argv[1]); }
+    else { loaded = Hex.loadHexString(&cpu, demoHex()); }
+    if (loaded <= 0) { return 3; }
+
+    let app: C.Canvas;
+    if (!app.init()) { return 1; }
+    let win: C.Win* = app.createWindow("Omni Sim   (M = next demo)", 900, 520);
+    if (win == nullptr) { return 2; }
+    let pen: C.Pen2D* = win.context2d();
+
+    let speed: i64 = 1;
+    let pressed: bool = false;
+    let pot: int = 512;
+    let lines: [512]char;                // 8 serial lines of 64
+    for (let i: int = 0; i < 512; i = i + 1) { lines[i] = 0 as char; }
+    let col: int = 0;
+    let seen: i64 = 0;
+    let trace: [300]int;                 // D13 level per frame, 0..40 pixels
+    for (let i: int = 0; i < 300; i = i + 1) { trace[i] = 0; }
+    let head: int = 0;
+    let paused: bool = false;
+    let last: i64 = nowNs();
+    let lastHi: i64 = 0;                 // PB5 high time at the previous frame
+    let frameC: i64 = 0;
+    let bright: double = 0.0;            // 0..1 average level over the last frame (PWM shows as dimmer light)
+
+    let mode: int = 0;                   // 0 board, 1 PWM/servo/buzzer, 2 RC circuit, 3 OLED
+    let servo: P.Meter; servo.init(0, 1);
+    let buzz: P.Meter; buzz.init(2, 3);
+    let d: O.Oled; d.init();
+    let ckt: S.Circuit; ckt.init(2);
+    let src: int = ckt.add(1, 1, 0, 0.0);
+    let res: int = ckt.add(0, 1, 2, 1000.0);
+    ckt.add(2, 2, 0, 0.0001);
+    let ohms: double = 1000.0;
+    let volts: [300]double;
+    for (let i: int = 0; i < 300; i = i + 1) { volts[i] = 0.0; }
+    let vhead: int = 0;
+
+    while (app.frame()) {
+        let now: i64 = nowNs();
+        let dt: i64 = now - last;
+        last = now;
+        if (dt > 50000000) { dt = 50000000; }                      // after a stall, do not try to catch up
+
+        if (win.keyPressed(49)) { speed = 1; }
+        if (win.keyPressed(50)) { speed = 10; }
+        if (win.keyPressed(51)) { speed = 100; }
+        if (win.keyPressed(32)) { paused = !paused; }
+
+        let restart: bool = win.keyPressed(82);
+        if (win.keyPressed(77)) {                                           // M switches demo
+            mode = (mode + 1) % 4;
+            restart = true;
+            cpu.reset();
+            cpu.clearFlash();
+            if (mode == 1) { Hex.loadHexString(&cpu, P.firmware()); }
+            else if (mode == 3) { Hex.loadHexString(&cpu, O.firmware()); }
+            else { Hex.loadHexString(&cpu, demoHex()); }
+        }
+        if (restart) {
+            servo.init(0, 1); buzz.init(2, 3); d.init();
+            ckt.mem[2] = 0.0;
+            for (let i: int = 0; i < 300; i = i + 1) { volts[i] = 0.0; }                                           // R resets the board
+            cpu.reset();
+            lastHi = 0; frameC = 0; seen = 0; col = 0; pressed = false;
+            for (let i: int = 0; i < 512; i = i + 1) { lines[i] = 0 as char; }
+            for (let i: int = 0; i < 300; i = i + 1) { trace[i] = 0; }
+        }
+        if (win.keyPressed(66)) { pressed = !pressed; }                    // B
+        if (win.keyPressed(90)) { pot = pot - 64; if (pot < 0) { pot = 0; } }          // Z
+        if (win.keyPressed(88)) { pot = pot + 64; if (pot > 1023) { pot = 1023; } }    // X
+        if (win.keyPressed(83)) { cpu.serialSend(104); cpu.serialSend(105); cpu.serialSend(10); }   // S sends "hi"
+        if (pressed) { cpu.drivePin(2, 2, false); } else { cpu.releasePin(2, 2); }
+        if (mode != 2) { cpu.setAnalog(0, pot); }
+        if (mode == 2) {
+            if (win.keyPressed(72) && ohms > 250.0) { ohms = ohms * 0.5; }     // H lower R
+            if (win.keyPressed(74) && ohms < 8000.0) { ohms = ohms * 2.0; }    // J higher R
+            ckt.val[res] = ohms;
+        }
+
+        if (!paused && cpu.fault == 0) {
+            let want: i64 = (dt * 16 * speed) / 1000;               // 16 cycles per microsecond at 16 MHz
+            if (mode != 2) { cpu.run(cpu.cycles + want); }
+            else {
+                let slice: i64 = cpu.highTime(0, 5);
+                for (let i: i64 = 0; i < want / 16000; i = i + 1) {
+                    let t0: i64 = cpu.cycles;
+                    cpu.run(t0 + 16000);
+                    let h: i64 = cpu.highTime(0, 5);
+                    ckt.val[src] = 5.0 * ((h - slice) as double) / ((cpu.cycles - t0) as double);
+                    slice = h;
+                    ckt.step(0.001);
+                    cpu.setAnalog(0, (ckt.volt(2) * 1023.0 / 5.0) as int);
+                }
+                volts[vhead] = ckt.volt(2);
+                vhead = (vhead + 1) % 300;
+            }
+        }
+        if (cpu.serialCount() - seen > 4096) { seen = cpu.serialCount() - 4096; }
+        while (seen < cpu.serialCount()) {
+            let ch: int = cpu.serialByte(seen);
+            seen = seen + 1;
+            if (ch == 10) {                                          // scroll up one line
+                for (let i: int = 0; i < 448; i = i + 1) { lines[i] = lines[i + 64]; }
+                for (let i: int = 448; i < 512; i = i + 1) { lines[i] = 0 as char; }
+                col = 0;
+            } else if (ch >= 32 && col < 63) {
+                lines[448 + col] = ch as char;
+                col = col + 1;
+            }
+        }
+        servo.update(&cpu);
+        buzz.update(&cpu);
+        d.update(&cpu);
+        let lp: int = 0;
+        let lb: int = 5;
+        if (mode == 1) { lp = 2; lb = 6; }
+        let hi: i64 = cpu.highTime(lp, lb);
+        let span: i64 = cpu.cycles - frameC;
+        if (span > 0) { bright = ((hi - lastHi) as double) / (span as double); }
+        else if (cpu.pinHigh(lp, lb)) { bright = 1.0; } else { bright = 0.0; }
+        lastHi = hi;
+        frameC = cpu.cycles;
+        if (!paused) { trace[head] = (bright * 40.0) as int; head = (head + 1) % 300; }
+        let ledOn: bool = bright > 0.5;
+        let ga: u32 = ((bright * 102.0) as int) as u32;               // glow strength
+        let rr: u32 = (74.0 + 181.0 * bright) as u32;
+        let gg: u32 = (26.0 + 38.0 * bright) as u32;
+        let ledCol: u32 = (rr << 24) | (gg << 16) | (gg << 8) | 0xFF;
+        let glow1: u32 = 0xFF2A2A00;
+        let glow2: u32 = 0xFF2A2A00;
+
+        if (win.isOpen) {
+            let w: float = win.width() as float;
+            let h: float = win.height() as float;
+            pen.fillRect(0.0, 0.0, w, h, 0x111118FF);
+            if (mode == 0) {
+
+            // board
+            pen.fillRect(60.0, 120.0, 520.0, 300.0, 0x0B6E4FFF);
+            pen.fillRect(60.0, 120.0, 520.0, 24.0, 0x08543CFF);
+            pen.text(76.0, 126.0, "ARDUINO UNO (ATmega328P @ 16 MHz)", 0xE8F5EEFF);
+            pen.fillRect(360.0, 200.0, 120.0, 120.0, 0x1B1B27FF);
+            pen.text(372.0, 252.0, "ATmega328P", 0x9A9AB0FF);
+
+            // pin 13 header on the board edge, then a wire to a resistor and the LED
+            pen.fillRect(520.0, 150.0, 40.0, 14.0, 0xD4AF37FF);
+            pen.text(480.0, 152.0, "D13", 0xE8F5EEFF);
+            let wire: u32 = 0x5B7CFAFF;
+            if (ledOn) { wire = 0x8FA8FFFF; }
+            pen.fillRect(560.0, 155.0, 120.0, 4.0, wire);
+            pen.fillRect(676.0, 155.0, 4.0, 70.0, wire);
+            pen.fillRect(660.0, 225.0, 36.0, 14.0, 0xC8A165FF);       // resistor body
+            pen.fillRect(676.0, 239.0, 4.0, 40.0, wire);
+
+            // LED: glow when the pin is high
+            if (bright > 0.02) {
+                pen.circle(678.0, 310.0, 52.0, glow1 | (ga / 2));
+                pen.circle(678.0, 310.0, 38.0, glow2 | ga);
+            }
+            pen.circle(678.0, 310.0, 26.0, ledCol);
+            pen.fillRect(676.0, 340.0, 4.0, 70.0, 0x888899FF);        // return to GND
+            pen.text(640.0, 424.0, "GND", 0x9A9AB0FF);
+
+            // status line
+            let buf: [200]char;
+            let secs: double = (cpu.cycles as double) / 16000000.0;
+            Io.snprintf(&buf as char*, 200, "emulated %.3f s   cycles %lld   speed %lldx   pin13 %.0f%%", secs, cpu.cycles, speed, bright * 100.0);
+            pen.text(24.0, 24.0, &buf as char*, 0xE8E8F0FF);
+            pen.text(24.0, 48.0, "1 / 2 / 3 = 1x / 10x / 100x     Space = pause", 0x9A9AB0FF);
+            pen.text(24.0, 72.0, "B = button on D2     Z / X = potentiometer on A0     S = send hi     R = reset", 0x9A9AB0FF);
+            let info: [64]char;
+            let word: char* = "up";
+            if (pressed) { word = "DOWN"; }
+            Io.snprintf(&info as char*, 64, "button %s    A0 = %d", word, pot);
+            pen.text(76.0, 160.0, &info as char*, 0xFFFFFFFF);
+            pen.fillRect(76.0, 184.0, 200.0, 8.0, 0x08543CFF);
+            pen.fillRect(76.0, 184.0, (pot as float) * 200.0 / 1023.0, 8.0, 0xD4AF37FF);
+            pen.fillRect(76.0, 204.0, 270.0, 204.0, 0x000000FF);
+            pen.text(84.0, 212.0, "SERIAL 9600", 0x9A9AB0FF);
+            for (let i: int = 0; i < 8; i = i + 1) { pen.text(84.0, 234.0 + (i as float) * 21.0, (&lines as char*) + i * 64, 0x7CFC9AFF); }
+            pen.fillRect(60.0, 444.0, 600.0, 56.0, 0x000000FF);
+            pen.text(668.0, 464.0, "D13 scope", 0x9A9AB0FF);
+            for (let i: int = 0; i < 300; i = i + 1) {
+                let v: int = trace[(head + i) % 300];
+                pen.fillRect(60.0 + (i as float) * 2.0, 492.0 - (v as float), 2.0, 2.0, 0x7CFC9AFF);
+            }
+            if (cpu.fault != 0) { pen.text(24.0, 96.0, "CPU stopped: unknown opcode", 0xFF6B6BFF); }
+            } else if (mode == 1) {
+            let buf: [128]char;
+            pen.text(24.0, 24.0, "B = buzzer     Z / X = potentiometer     1 / 2 / 3 = speed", 0x9A9AB0FF);
+            Io.snprintf(&buf as char*, 128, "A0 = %d", pot);
+            pen.text(24.0, 52.0, &buf as char*, 0xE8E8F0FF);
+
+            // LED: brightness follows duty
+            let red: u32 = (60.0 + 195.0 * bright) as u32;
+            pen.circle(150.0, 230.0, 60.0, (red << 24) | 0x002020FF);
+            Io.snprintf(&buf as char*, 128, "D6 PWM %.0f%%", bright * 100.0);
+            pen.text(100.0, 320.0, &buf as char*, 0xE8E8F0FF);
+
+            // servo: the arm is a row of dots from 180 (left) to 0 degrees (right)
+            let ang: int = servo.angle();
+            let ux: double = 1.0;                // unit vector, stepped 1 degree at a time
+            let uy: double = 0.0;
+            for (let i: int = 0; i < ang; i = i + 1) {
+                let nx: double = ux * 0.9998477 - uy * 0.0174524;
+                uy = ux * 0.0174524 + uy * 0.9998477;
+                ux = nx;
+            }
+            for (let i: int = 0; i < 24; i = i + 1) {
+                let r: double = (i as double) * 4.0;
+                pen.circle((450.0 + ux * r) as float, (250.0 - uy * r) as float, 5.0, 0x5B7CFAFF);
+            }
+            Io.snprintf(&buf as char*, 128, "D9 servo %d deg", ang);
+            pen.text(390.0, 320.0, &buf as char*, 0xE8E8F0FF);
+
+            // buzzer (silent: shows the tone only)
+            let hz: int = buzz.hertz(&cpu);
+            let bcol: u32 = 0x333344FF;
+            if (hz > 0) { bcol = 0xD4AF37FF; }
+            pen.circle(740.0, 230.0, 60.0, bcol);
+            Io.snprintf(&buf as char*, 128, "D3 buzzer %d Hz", hz);
+            pen.text(680.0, 320.0, &buf as char*, 0xE8E8F0FF);
+            } else if (mode == 2) {
+            pen.text(24.0, 24.0, "D13 - R - C (100 uF) - GND, capacitor wired to A0     H / J = change R", 0x9A9AB0FF);
+            let buf: [128]char;
+            Io.snprintf(&buf as char*, 128, "R = %.0f ohm     capacitor = %.2f V", ohms, ckt.volt(2));
+            pen.text(24.0, 52.0, &buf as char*, 0xE8E8F0FF);
+            pen.fillRect(60.0, 90.0, 600.0, 280.0, 0x000000FF);
+            pen.text(24.0, 90.0, "5V", 0x9A9AB0FF);
+            pen.text(24.0, 356.0, "0V", 0x9A9AB0FF);
+            for (let i: int = 0; i < 300; i = i + 1) {
+                let v: double = volts[(vhead + i) % 300];
+                pen.fillRect(60.0 + (i as float) * 2.0, (368.0 - v * 55.0) as float, 2.0, 2.0, 0x7CFC9AFF);
+            }
+            } else {
+            pen.text(24.0, 16.0, "SSD1306 over I2C     Z / X = potentiometer on A0", 0x9A9AB0FF);
+            pen.fillRect(24.0, 56.0, 640.0, 320.0, 0x000000FF);
+            for (let p: int = 0; p < 8; p = p + 1) {
+                for (let x: int = 0; x < 128; x = x + 1) {
+                    let v: int = d.fb[p * 128 + x];
+                    for (let b: int = 0; b < 8; b = b + 1) {
+                        if ((v & (1 << b)) != 0) { pen.fillRect(24.0 + (x as float) * 5.0, 56.0 + ((p * 8 + b) as float) * 5.0, 5.0, 5.0, 0x7CD8FFFF); }
+                    }
+                }
+            }
+            }
+            pen.text(24.0, 4.0, "M = next demo     R = reset     Space = pause", 0xD4AF37FF);
+        }
+        app.present();
+    }
+    app.quit();
+    return 0;
+}

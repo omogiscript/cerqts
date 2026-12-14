@@ -1,0 +1,162 @@
+// src/app.os -- started by src/main.os
+// Omni Sim shell: home menu, projects, and the workspace (see board.os). Windows only (standard/1/fs.os).
+// No `return` inside loop bodies (compiler quirk).
+module C = import "standard/1/Canvas.os";
+module Fs = import "standard/1/fs.os";
+module L = import "standard/1/List.os";
+module Io = import "standard/1/c/console.os";
+module B = import "board.os";
+
+
+const MAX_PROJECTS: int = 12;
+const NAME_LEN: int = 48;
+
+struct App {
+    names: char[576];            // MAX_PROJECTS * NAME_LEN
+    count: int = 0;
+    typed: char[48];             // new project name
+    len: int = 0;
+    current: char[48];           // open project, "" = home screen
+    isOpen: bool = false;
+    confirm: int = -1;           // project waiting for a second Delete click
+    board: B.Board;
+    message: char* = "";
+
+    name(i: int) => char* { return (&this.names as char*) + i * NAME_LEN; }
+
+    path(name: char*, out: char*) => void { Io.snprintf(out, 128, "projects/%s.omni", name); }
+
+    refresh() => void {
+        this.count = 0;
+        this.confirm = -1;
+        let es: L.List<Fs.Entry>;
+        if (Fs.scan("projects", &es)) {
+            for (let i: u64 = 0; i < es.len; i = i + 1) {
+                let s: char* = es.data[i].name.cstr();
+                let n: int = 0;
+                while (s[n] != 0 as char) { n = n + 1; }
+                let isProject: bool = n > 5 && n - 5 < NAME_LEN && s[n-5] == 46 as char && s[n-4] == 111 as char && s[n-3] == 109 as char && s[n-2] == 110 as char && s[n-1] == 105 as char;
+                if (!es.data[i].isDir && isProject && this.count < MAX_PROJECTS) {
+                    let d: char* = this.name(this.count);
+                    for (let k: int = 0; k < n - 5; k = k + 1) { d[k] = s[k]; }
+                    d[n - 5] = 0 as char;
+                    this.count = this.count + 1;
+                }
+            }
+            Fs.freeEntries(&es);
+        }
+    }
+
+    save() => bool {
+        let p: char[128];
+        this.path(&this.current as char*, &p as char*);
+        return this.board.save(&p as char*);
+    }
+
+    open(name: char*) => void {
+        Io.snprintf(&this.current as char*, NAME_LEN, "%s", name);
+        let p: char[128];
+        this.path(name, &p as char*);
+        if (this.board.load(&p as char*)) { this.isOpen = true; this.message = ""; }
+        else { this.message = "Could not read that project (old or damaged format)"; }
+    }
+
+    create() => void {
+        let p: char[128];
+        this.path(&this.typed as char*, &p as char*);
+        if (this.len == 0) { this.message = "Type a project name first"; }
+        else if (Fs.exists(&p as char*)) { this.message = "A project with that name already exists"; }
+        else {
+            Fs.createDirAll("projects");
+            Io.snprintf(&this.current as char*, NAME_LEN, "%s", &this.typed as char*);
+            this.board.clear();
+            if (this.save()) {
+                this.isOpen = true;
+                this.len = 0; this.typed[0] = 0 as char;
+                this.message = "";
+            } else { this.message = "Could not write the project file"; }
+        }
+    }
+
+    // draws a button and reports a click on it
+    button(win: C.Win*, pen: C.Pen2D*, x: float, y: float, w: float, label: char*) => bool {
+        let over: bool = win.mx >= x && win.mx < x + w && win.my >= y && win.my < y + 32.0;
+        let col: u32 = 0x2C2F3AFF;
+        if (over) { col = 0x3D4254FF; }
+        pen.fillRoundRect(x, y, w, 32.0, 6.0, col);
+        pen.text(x + 12.0, y + 9.0, label, 0xE8E8F0FF);
+        return over && win.mousePressed();
+    }
+
+    home(win: C.Win*, pen: C.Pen2D*) => void {
+        pen.textScaled(40.0, 32.0, "Omni Sim", 0xE8E8F0FF, 2.0);
+        pen.text(40.0, 96.0, "New project: type a name, then press Enter", 0x9A9AB0FF);
+        let t: char* = win.typedText();
+        let i: int = 0;
+        while (t[i] != 0 as char) {
+            let c: int = t[i] as int;
+            let ok: bool = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 32 || c == 45 || c == 95;
+            if (ok && this.len < NAME_LEN - 1) { this.typed[this.len] = t[i]; this.len = this.len + 1; }
+            i = i + 1;
+        }
+        if (win.backspace() && this.len > 0) { this.len = this.len - 1; }
+        this.typed[this.len] = 0 as char;
+        pen.fillRoundRect(40.0, 120.0, 360.0, 32.0, 6.0, 0x1B1D26FF);
+        pen.text(52.0, 129.0, &this.typed as char*, 0xFFFFFFFF);
+        if (this.button(win, pen, 412.0, 120.0, 100.0, "Create") || win.keyPressed(257)) { this.create(); }
+        pen.text(40.0, 164.0, this.message, 0xFF8A80FF);
+
+        pen.text(40.0, 192.0, "Your projects", 0x9A9AB0FF);
+        if (this.count == 0) { pen.text(40.0, 220.0, "None yet", 0x666A7AFF); }
+        let chosen: int = -1;
+        let remove: int = -1;
+        for (let k: int = 0; k < this.count; k = k + 1) {
+            let y: float = 216.0 + (k as float) * 40.0;
+            if (this.button(win, pen, 40.0, y, 360.0, this.name(k))) { chosen = k; }
+            let label: char* = "Delete";
+            if (this.confirm == k) { label = "Sure?"; }
+            if (this.button(win, pen, 412.0, y, 100.0, label)) { remove = k; }
+        }
+        if (chosen >= 0) { this.open(this.name(chosen)); }
+        else if (remove >= 0 && remove != this.confirm) { this.confirm = remove; }
+        else if (remove >= 0) {
+            let p: char[128];
+            this.path(this.name(remove), &p as char*);
+            Fs.removeFile(&p as char*);
+            this.refresh();
+        }
+    }
+
+    workspace(win: C.Win*, pen: C.Pen2D*) => void {
+        this.board.frame(win, pen);
+        pen.text(116.0, 17.0, &this.current as char*, 0xE8E8F0FF);
+        if (this.button(win, pen, 8.0, 8.0, 90.0, "< Home")) {
+            if (this.save()) { this.isOpen = false; this.message = ""; this.refresh(); }
+        }
+        if (win.ctrlDown() && win.keyPressed(83)) { this.save(); }
+    }
+}
+
+function run() => int {
+    let canvas: C.Canvas;
+    if (!canvas.init()) { return 1; }
+    let win: C.Win* = canvas.createWindow("Omni Sim", 1000, 700);
+    if (win == nullptr) { return 2; }
+    let pen: C.Pen2D* = win.context2d();
+    let app: App;
+    app.typed[0] = 0 as char;
+    app.current[0] = 0 as char;
+    app.refresh();
+
+    while (canvas.frame()) {
+        if (win.isOpen) {
+            pen.fillRect(0.0, 0.0, win.width() as float, win.height() as float, 0x111118FF);
+            if (app.isOpen) { app.workspace(win, pen); }
+            else { app.home(win, pen); }
+        }
+        canvas.present();
+    }
+    if (app.isOpen) { app.save(); }
+    canvas.quit();
+    return 0;
+}

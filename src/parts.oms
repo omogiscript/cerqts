@@ -1,0 +1,54 @@
+// Parts that watch MCU pins: a pulse meter (used by the servo and buzzer) and the S2 demo firmware.
+module Cpu = import "avr/cpu.os";
+
+struct Meter {
+    port: int = 0;
+    bit: int = 0;
+    seen: i64 = 0;
+    rise: i64 = -1;
+    width: i64 = 0;              // cycles high, last pulse
+    period: i64 = 0;             // cycles between rising edges
+    level: bool = false;
+
+    init(port: int, bit: int) => void {
+        this.port = port; this.bit = bit;
+        this.seen = 0; this.rise = -1; this.width = 0; this.period = 0; this.level = false;
+    }
+
+    update(c: Cpu.Avr*) => void {
+        if (c.evCount - this.seen > 4096) { this.seen = c.evCount - 4096; this.rise = -1; }
+        while (this.seen < c.evCount) {
+            let i: i64 = this.seen;
+            this.seen = this.seen + 1;
+            if (c.evPort(i) != this.port) { continue; }
+            let high: bool = (c.evLevel(i) & (1 << this.bit)) != 0;
+            if (high == this.level) { continue; }
+            this.level = high;
+            let t: i64 = c.evTime(i);
+            if (high) {
+                if (this.rise >= 0) { this.period = t - this.rise; }
+                this.rise = t;
+            } else if (this.rise >= 0) { this.width = t - this.rise; }
+        }
+    }
+
+    active(c: Cpu.Avr*) => bool { return this.rise >= 0 && c.cycles - this.rise < 1600000; }
+
+    hertz(c: Cpu.Avr*) => int {
+        if (!this.active(c) || this.period <= 0) { return 0; }
+        return (16000000 / this.period) as int;
+    }
+
+    // hobby servo: 1000 us = 0 degrees, 2000 us = 180 degrees
+    angle() => int {
+        let us: int = (this.width / 16) as int;
+        let a: int = (us - 1000) * 180 / 1000;
+        if (a < 0) { return 0; }
+        if (a > 180) { return 180; }
+        return a;
+    }
+}
+
+function firmware() => char* {
+    return ":100000000C9434000C943E000C943E000C943E0082\n:100010000C943E000C943E000C943E000C943E0068\n:100020000C943E000C943E000C943E000C943E0058\n:100030000C943E000C943E000C943E000C943E0048\n:100040000C943E000C943E000C943E000C943E0038\n:100050000C943E000C943E000C943E000C943E0028\n:100060000C943E000C943E0011241FBECFEFD8E04C\n:10007000DEBFCDBF0E9440000C9498000C9400009D\n:1000800088E48AB982E084B984E08BB993E894BDAE\n:1000900093E095BD92E8909380009AE1909381005F\n:1000A0002FE33CE9309387002093860028EB3BE068\n:1000B00030938900209388008093B10080E480937E\n:1000C0007C0087E880937A0049EF80917A00806411\n:1000D00080937A0080917A0086FDFCCF8091780031\n:1000E000909179009C01369527953695279527BDE7\n:1000F0009C0128513C4F220F331F309389002093DD\n:10010000880073E0969587957A95E1F7242F281B50\n:100110002093B3004A990AC082E18093B0008FE334\n:100120009CE90197F1F700C00000CFCF82E0F5CF46\n:04013000F894FFCF71\n:00000001FF\n";
+}

@@ -1,0 +1,67 @@
+// SSD1306 128x64 on I2C address 0x3C, plus the demo firmware that draws on it.
+module Cpu = import "avr/cpu.os";
+
+struct Oled {
+    fb: u8[1024];
+    seen: i64 = 0;
+    phase: int = 0;              // 0 address, 1 control byte, 2 payload
+    isData: bool = false;
+    cmd: int = 0;
+    need: int = 0;               // command arguments still expected
+    col: int = 0;
+    page: int = 0;
+    c0: int = 0;
+    c1: int = 127;
+    p0: int = 0;
+    p1: int = 7;
+
+    init() => void {
+        for (let i: int = 0; i < 1024; i = i + 1) { this.fb[i] = 0 as u8; }
+        this.seen = 0; this.phase = 0; this.need = 0;
+        this.col = 0; this.page = 0; this.c0 = 0; this.c1 = 127; this.p0 = 0; this.p1 = 7;
+    }
+
+    command(v: int) => void {
+        if (this.need > 0) {
+            this.need = this.need - 1;
+            if (this.cmd == 0x21) {
+                if (this.need == 1) { this.c0 = v & 127; this.col = this.c0; } else { this.c1 = v & 127; }
+            }
+            if (this.cmd == 0x22) {
+                if (this.need == 1) { this.p0 = v & 7; this.page = this.p0; } else { this.p1 = v & 7; }
+            }
+        } else {
+            this.cmd = v;
+            if (v == 0x21 || v == 0x22) { this.need = 2; }
+            else if (v == 0x20 || v == 0x81 || v == 0x8D || v == 0xA8 || v == 0xD3 || v == 0xD5 || v == 0xD9 || v == 0xDA || v == 0xDB) { this.need = 1; }
+            else if (v >= 0xB0 && v <= 0xB7) { this.page = v & 7; }
+            else if (v < 0x10) { this.col = (this.col & 0xF0) | v; }
+            else if (v < 0x20) { this.col = (this.col & 0x0F) | ((v & 7) << 4); }
+        }
+    }
+
+    // horizontal addressing mode only
+    data(v: int) => void {
+        this.fb[this.page * 128 + this.col] = v as u8;
+        if (this.col >= this.c1) {
+            this.col = this.c0;
+            if (this.page >= this.p1) { this.page = this.p0; } else { this.page = this.page + 1; }
+        } else { this.col = this.col + 1; }
+    }
+
+    update(c: Cpu.Avr*) => void {
+        if (c.i2cN - this.seen > 4096) { this.seen = c.i2cN - 4096; this.phase = 3; }
+        while (this.seen < c.i2cN) {
+            let v: int = c.i2cAt(this.seen);
+            this.seen = this.seen + 1;
+            if (v >= 256) { this.phase = 0; }
+            else if (this.phase == 0) { this.phase = 3; if (v == 0x78) { this.phase = 1; } }
+            else if (this.phase == 1) { this.isData = (v & 0x40) != 0; this.phase = 2; }
+            else if (this.phase == 2) { if (this.isData) { this.data(v); } else { this.command(v); } }
+        }
+    }
+}
+
+function firmware() => char* {
+    return ":100000000C9434000C9449000C9449000C94490061\n:100010000C9449000C9449000C9449000C9449003C\n:100020000C9449000C9449000C9449000C9449002C\n:100030000C9449000C9449000C9449000C9449001C\n:100040000C9449000C9449000C9449000C9449000C\n:100050000C9449000C9449000C9449000C944900FC\n:100060000C9449000C94490011241FBECFEFD8E036\n:10007000DEBFCDBF11E0A0E0B1E0E0E0F3E002C000\n:1000800005900D92AE31B107D9F70E9465000C942E\n:100090007E010C9400008093BB0084E88093BC0038\n:1000A0008091BC0087FFFCCF0895CF93C82F84EACE\n:1000B0008093BC008091BC0087FFFCCF88E70E9442\n:1000C0004B008C2FCF910C944B00CF93DF9300D03B\n:1000D00000D0CDB7DEB788E48093B80080E4809389\n:1000E0007C0087E880937A0080E00E9455008EEAC9\n:1000F0000E944B0080E20E944B0080E00E944B0077\n:100100008DE80E944B0084E10E944B008FEA0E9420\n:100110004B0084E98093BC00212C94E0692E712C63\n:1001200023E0A22EB12C80917A00806480937A0023\n:1001300080917A0086FDFCCF0091780010917900C3\n:10014000C80168EE73E00E946A016983C80164E631\n:1001500070E00E946A01CB012AE030E0B9010E9400\n:100160006A018A83C801B9010E946A01482FCB0144\n:10017000B9010E946A018B834C83CC24C394083E4E\n:1001800023E0120708F0C12C80E00E94550081E2B4\n:100190000E944B0080E00E944B008FE70E944B00C2\n:1001A00082E20E944B0080E00E944B0087E00E94A8\n:1001B0004B0084E98093BC0080E40E945500B3E0CA\n:1001C00016950795BA95E1F733243A948CEF482EAB\n:1001D000512CD12C43018C189D08F12CE12C5BC0D3\n:1001E00041E0431508F474C08E2F82958F7090E023\n:1001F000881599050CF06CC02E2F26952695237036\n:10020000233009F465C0A1E0B0E0AC0FBD1F8A0F38\n:100210009B1FDC01AC0DBD1D8C91482F50E0CA0125\n:10022000880F991F840F951F80509F4F280F392FDB\n:10023000311DD9014C9130E020E090E080E050E0A9\n:10024000BA01022E02C0759567950A94E2F760FF25\n:100250000CC0B901660F771FD50102C0AA0FBB1FE2\n:100260006A95E2F7BD018A2B972B2F5F3F4F253010\n:10027000310531F7B1E05B1619F1892F41E04415E2\n:1002800010F557E0551202C02E1601F10E944B00E6\n:100290008FEFE81AF80AEE2D90E8E916F10409F05C\n:1002A0009FCF539443943394A8E05A1296CF84E995\n:1002B0008093BC0084E0820D282EE89427F833CF89\n:1002C00021E0241518F3E016F10600F78FEFDECFDA\n:1002D00080E0D4CFAA1BBB1B51E107C0AA1FBB1FE4\n:1002E000A617B70710F0A61BB70B881F991F5A95C2\n:1002F000A9F780959095BC01CD010895F894FFCFA2\n:100300001F111F121F101D151715151F07041F178A\n:0E031000151D1F151D01011F1F151F17151F9D\n:00000001FF\n";
+}

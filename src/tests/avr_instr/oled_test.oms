@@ -1,0 +1,22 @@
+// I2C writes reach the SSD1306 framebuffer.
+module Cpu = import "../../avr/cpu.os";
+module Hex = import "../../avr/hex.os";
+module O = import "../../oled.os";
+module T = import "standard/1/Test.os";
+
+function main() => int {
+    Cpu.buildTable();
+    let c: Cpu.Avr;
+    c.reset();
+    c.clearFlash();
+    T.check(Hex.loadHexString(&c, O.firmware()) > 0, "oled", "firmware loads");
+    c.setAnalog(0, 512);
+    let d: O.Oled; d.init();
+    for (let i: int = 1; i <= 40; i = i + 1) { c.run((i as i64) * 100000); d.update(&c); }
+    T.eqI64(c.fault as i64, 0, "oled", "no fault");
+    T.eqI64(d.fb[128] as i64, 0x3F, "oled", "digit 5 top");
+    T.eqI64(d.fb[256] as i64, 0x03, "oled", "digit 5 bottom");
+    T.eqI64(d.fb[575] as i64, 0xFF, "oled", "bar lit up to 63");
+    T.eqI64(d.fb[576] as i64, 0, "oled", "bar ends at 64");
+    return T.summary();
+}
