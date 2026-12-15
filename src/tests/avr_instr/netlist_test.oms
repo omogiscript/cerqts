@@ -1,0 +1,68 @@
+// Netlist: which pins end up on the same net, and the warnings. Headless.
+// Run:  os src/tests/avr_instr/netlist_test.oms      NOT compiled or run yet.
+module M = import "../../model.oms";
+module N = import "../../netlist.oms";
+module L = import "standard/1/List.oms";
+module T = import "standard/1/Test.oms";
+
+function addPart(parts: L.List<M.Part>*, kind: int) => int {
+    let p: M.Part;
+    p.kind = kind;
+    p.val = M.defaultVal(kind);
+    parts.push(p);
+    return (parts.len as int) - 1;
+}
+
+function wire(wires: L.List<M.Wire>*, a: int, ap: int, b: int, bp: int) => void {
+    let w: M.Wire;
+    w.a = a; w.ap = ap; w.b = b; w.bp = bp;
+    wires.push(w);
+}
+
+function main() => int {
+    // D13 -> R -> LED -> GND part
+    let parts: L.List<M.Part>;
+    let wires: L.List<M.Wire>;
+    let uno: int = addPart(&parts, M.UNO);
+    let res: int = addPart(&parts, M.RES);
+    let led: int = addPart(&parts, M.LED);
+    let gnd: int = addPart(&parts, M.GND);
+    wire(&wires, uno, 0, res, 0);
+    wire(&wires, res, 1, led, 0);
+    wire(&wires, led, 1, gnd, 0);
+    let nl: N.Netlist;
+    nl.build(&parts, &wires);
+    T.eqI64(nl.warn as i64, 0, "netlist", "no warnings on a good circuit");
+    T.eqI64(nl.nodeOf(led * 16 + 1) as i64, 0, "netlist", "LED cathode is ground");
+    T.eqI64(nl.nodeOf(uno * 16 + 4) as i64, 0, "netlist", "Uno GND pin is ground");
+    let a: int = nl.nodeOf(uno * 16);
+    let b: int = nl.nodeOf(res * 16);
+    T.check(a > 0, "netlist", "D13 net is not ground");
+    T.eqI64(a as i64, b as i64, "netlist", "D13 and resistor pin 0 share a net");
+    T.eqI64(nl.nodeOf(res * 16 + 1) as i64, nl.nodeOf(led * 16) as i64, "netlist", "resistor pin 1 and LED anode share a net");
+    T.check(nl.nodeOf(res * 16 + 1) != a, "netlist", "resistor ends are different nets");
+    T.eqI64(nl.nodes as i64, 2, "netlist", "two non-ground nets");
+    T.check(nl.isWired(uno * 16), "netlist", "D13 is wired");
+    T.check(!nl.isWired(uno * 16 + 7), "netlist", "A0 is not wired");
+
+    // 5V joined to GND
+    wire(&wires, uno, 5, uno, 4);
+    nl.build(&parts, &wires);
+    T.check((nl.warn & N.W_SHORT) != 0, "short", "5V to GND is reported");
+
+    // no ground anywhere
+    let p2: L.List<M.Part>;
+    let w2: L.List<M.Wire>;
+    let r1: int = addPart(&p2, M.RES);
+    let r2: int = addPart(&p2, M.RES);
+    wire(&w2, r1, 1, r2, 0);
+    nl.build(&p2, &w2);
+    T.check((nl.warn & N.W_NOGROUND) != 0, "ground", "missing ground is reported");
+
+    // wires that point at parts or pins that do not exist are ignored
+    wire(&w2, 9, 0, r1, 0);
+    wire(&w2, r1, 99, r2, 1);
+    nl.build(&p2, &w2);
+    T.eqI64(nl.nodeOf(r1 * 16) as i64, nl.nodeOf(r1 * 16) as i64, "robust", "bad wires do not crash");
+    return T.summary();
+}

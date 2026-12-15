@@ -9,10 +9,12 @@ struct Session {
     ready: bool = false;
     running: bool = false;
     lastHi: i64[4];
-    level: double[4];        // average level of D13, D12, D9, D8 over the last tick
+    level: double[4];        // average level of D13, D12, D9, D8 over the last tick (used by the old demo path only)
     seen: i64 = 0;
     line: char[64];          // serial line being received
     shown: char[64];         // last complete serial line
+    lines: char[512];        // the last 8 complete serial lines, 64 chars each; line n is at (n % 8) * 64
+    lineN: int = 0;          // complete lines received since start
     col: int = 0;
 
     bitOf(i: int) => int {
@@ -28,7 +30,7 @@ struct Session {
         for (let i: int = 0; i < 4; i = i + 1) { this.level[i] = 0.0; }
     }
 
-    // hex == nullptr loads the built-in blink
+    // hex == nullptr loads the built-in demo
     start(path: char*) => bool {
         if (!this.ready) { Cpu.buildTable(); this.ready = true; }
         this.stop();
@@ -38,12 +40,34 @@ struct Session {
         if (path == nullptr) { n = Hex.loadHexString(&this.cpu, demoHex()); }
         else { n = Hex.loadHexFile(&this.cpu, path); }
         for (let i: int = 0; i < 4; i = i + 1) { this.lastHi[i] = 0; }
-        this.seen = 0; this.col = 0;
+        this.seen = 0; this.col = 0; this.lineN = 0;
         this.line[0] = 0 as char; this.shown[0] = 0 as char;
+        for (let k: int = 0; k < 512; k = k + 1) { this.lines[k] = 0 as char; }
         this.running = n > 0;
         return this.running;
     }
 
+    // collect what the chip has sent on its serial port since the last call
+    pumpSerial() => void {
+        if (this.cpu.serialCount() - this.seen > 4096) { this.seen = this.cpu.serialCount() - 4096; }
+        while (this.seen < this.cpu.serialCount()) {
+            let ch: int = this.cpu.serialByte(this.seen);
+            this.seen = this.seen + 1;
+            if (ch == 10) {
+                let base: int = (this.lineN % 8) * 64;
+                for (let k: int = 0; k < 64; k = k + 1) { this.shown[k] = this.line[k]; this.lines[base + k] = this.line[k]; }
+                this.lineN = this.lineN + 1;
+                this.col = 0;
+                this.line[0] = 0 as char;
+            } else if (ch >= 32 && this.col < 63) {
+                this.line[this.col] = ch as char;
+                this.col = this.col + 1;
+                this.line[this.col] = 0 as char;
+            }
+        }
+    }
+
+    // old path: the chip alone, no circuit
     tick(dt: i64) => void {
         if (this.running && this.cpu.fault == 0) {
             let before: i64 = this.cpu.cycles;
@@ -54,20 +78,7 @@ struct Session {
                 if (span > 0) { this.level[i] = ((hi - this.lastHi[i]) as double) / (span as double); }
                 this.lastHi[i] = hi;
             }
-            if (this.cpu.serialCount() - this.seen > 4096) { this.seen = this.cpu.serialCount() - 4096; }
-            while (this.seen < this.cpu.serialCount()) {
-                let ch: int = this.cpu.serialByte(this.seen);
-                this.seen = this.seen + 1;
-                if (ch == 10) {
-                    for (let k: int = 0; k < 64; k = k + 1) { this.shown[k] = this.line[k]; }
-                    this.col = 0;
-                    this.line[0] = 0 as char;
-                } else if (ch >= 32 && this.col < 63) {
-                    this.line[this.col] = ch as char;
-                    this.col = this.col + 1;
-                    this.line[this.col] = 0 as char;
-                }
-            }
+            this.pumpSerial();
         }
     }
 }

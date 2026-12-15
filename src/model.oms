@@ -1,0 +1,71 @@
+// src/model.oms -- what a project contains: part kinds, pin tables, Part and Wire. No drawing, no solver.
+// NOT compiled or run yet.
+
+const UNO: int = 0;      // kinds 0-3 keep their numbers: older .omni files stay valid
+const LED: int = 1;
+const RES: int = 2;
+const GND: int = 3;
+const BTN: int = 4;
+const POT: int = 5;
+const CAP: int = 6;
+
+const SLOTS: int = 16;          // pin slots per part: node id = part * SLOTS + pin
+const MAX_PARTS: int = 128;
+
+// val: ohms (RES, POT end to end) or farads (CAP).  pos: pot wiper, 0..1.  down: button held (not saved).
+struct Part { kind: int = 0; x: float = 0.0; y: float = 0.0; rot: int = 0; val: float = 0.0; pos: float = 0.5; down: bool = false; }
+struct Wire { a: int = 0; ap: int = 0; b: int = 0; bp: int = 0; }
+
+function pins(kind: int) => int {
+    let n: int = 2;
+    if (kind == UNO) { n = 9; }
+    if (kind == GND) { n = 1; }
+    if (kind == POT) { n = 3; }
+    return n;
+}
+
+// Uno pins: 0 D13, 1 D12, 2 D9, 3 D8, 4 GND, 5 5V, 6 D2, 7 A0, 8 A1
+// Pot pins: 0 A, 1 W (wiper), 2 B.   LED: 0 anode, 1 cathode.
+function pinName(kind: int, i: int) => char* {
+    let s: char* = "";
+    if (kind == LED) { s = "+"; if (i == 1) { s = "-"; } }
+    if (kind == POT) { s = "A"; if (i == 1) { s = "W"; } if (i == 2) { s = "B"; } }
+    if (kind == UNO) {
+        s = "D13";
+        if (i == 1) { s = "D12"; }
+        if (i == 2) { s = "D9"; }
+        if (i == 3) { s = "D8"; }
+        if (i == 4) { s = "GND"; }
+        if (i == 5) { s = "5V"; }
+        if (i == 6) { s = "D2"; }
+        if (i == 7) { s = "A0"; }
+        if (i == 8) { s = "A1"; }
+    }
+    return s;
+}
+
+function defaultVal(kind: int) => float {
+    let v: float = 0.0;
+    if (kind == RES) { v = 1000.0; }
+    if (kind == CAP) { v = 0.0001; }       // 100 uF
+    if (kind == POT) { v = 10000.0; }
+    return v;
+}
+
+// AVR port index (0 = B, 1 = C, 2 = D) and bit of an Uno digital pin; -1 for pins that are not digital
+function unoPort(p: int) => int {
+    let r: int = -1;
+    if (p >= 0 && p <= 3) { r = 0; }
+    if (p == 6) { r = 2; }
+    return r;
+}
+
+function unoBit(p: int) => int {
+    let b: int = -1;
+    if (p == 0) { b = 5; }
+    if (p == 1) { b = 4; }
+    if (p == 2) { b = 1; }
+    if (p == 3) { b = 0; }
+    if (p == 6) { b = 2; }
+    return b;
+}

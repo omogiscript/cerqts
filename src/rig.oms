@@ -1,0 +1,255 @@
+// src/rig.oms -- the chip and the circuit running together. No drawing code.
+// Every 1 ms of simulated time: run the chip, turn its pin duty into sources, solve the circuit,
+// then feed the pin voltages back (digital inputs, ADC). LED current is averaged over the frame.
+// Chip outputs are modelled as a Norton source (current + resistor to ground), so they need no extra
+// node or branch row in the solver: D pins 25 ohm, 5V rail 1 ohm, input pull-up 30 kohm.
+// NOT compiled or run yet.
+module Cpu = import "avr/cpu.oms";
+module Sess = import "session.oms";
+module S = import "spice.oms";
+module N = import "netlist.oms";
+module M = import "model.oms";
+module L = import "standard/1/List.oms";
+
+const SLICE_CYCLES: int = 16000;         // 1 ms at 16 MHz
+const SCOPE_N: int = 300;
+
+struct Rig {
+    sess: Sess.Session;
+    ckt: S.Circuit;
+    nl: N.Netlist;
+    kind: int[128];              // copy of each part's kind, so slices need no part list
+    elem: int[128];              // solver element of a part (first resistor for a pot), -1 = none
+    elem2: int[128];             // second resistor of a pot
+    drvI: int[16];               // per Uno pin slot: Norton current source, -1 = pin not in the circuit
+    drvR: int[16];               // per Uno pin slot: its resistor to ground
+    pinNode: int[16];            // per Uno pin slot: solver node, -1 = pin not wired
+    hiPrev: i64[16];
+    lastIn: int[16];
+    ledAcc: double[128];
+    ledLvl: double[128];         // 0..1 brightness over the last frame
+    nparts: int = 0;
+    topo: i64 = -1;              // hash of kinds and wires; a change rebuilds the circuit
+    carry: i64 = 0;
+    hot: bool = false;           // some LED saw more than 40 mA
+    solveFail: int = 0;
+    probeSlot: int = -1;         // part * SLOTS + pin, -1 = none
+    probeNode: int = -1;
+    scope: double[300];
+    scopeHead: int = 0;
+
+    running() => bool { return this.sess.running; }
+
+    start(path: char*) => bool {
+        let ok: bool = this.sess.start(path);
+        this.topo = -1;
+        this.carry = 0;
+        this.solveFail = 0;
+        this.hot = false;
+        return ok;
+    }
+
+    stop() => void {
+        this.sess.stop();
+        for (let i: int = 0; i < 128; i = i + 1) { this.ledLvl[i] = 0.0; this.ledAcc[i] = 0.0; }
+    }
+
+    setProbe(slot: int) => void {
+        this.probeSlot = slot;
+        this.probeNode = -1;
+        for (let i: int = 0; i < SCOPE_N; i = i + 1) { this.scope[i] = 0.0; }
+    }
+
+    hashOf(parts: L.List<M.Part>*, wires: L.List<M.Wire>*) => i64 {
+        let h: i64 = 7;
+        for (let i: u64 = 0; i < parts.len; i = i + 1) { h = (h * 31 + (parts.data[i].kind as i64) + 1) & 2147483647; }
+        for (let i: u64 = 0; i < wires.len; i = i + 1) {
+            h = (h * 31 + (wires.data[i].a as i64) + 1) & 2147483647;
+            h = (h * 31 + (wires.data[i].ap as i64) + 1) & 2147483647;
+            h = (h * 31 + (wires.data[i].b as i64) + 1) & 2147483647;
+            h = (h * 31 + (wires.data[i].bp as i64) + 1) & 2147483647;
+        }
+        return h;
+    }
+
+    // build the solver circuit from the netlist; capacitors start empty
+    rebuild(parts: L.List<M.Part>*, wires: L.List<M.Wire>*) => void {
+        this.nl.build(parts, wires);
+        let np: int = this.nl.parts;
+        this.nparts = np;
+        for (let p: int = 0; p < 16; p = p + 1) { this.drvI[p] = -1; this.drvR[p] = -1; this.pinNode[p] = -1; this.lastIn[p] = -1; this.hiPrev[p] = 0; }
+        for (let i: int = 0; i < 128; i = i + 1) { this.elem[i] = -1; this.elem2[i] = -1; this.kind[i] = -1; this.ledAcc[i] = 0.0; }
+
+        // give every net that matters a node number before the circuit is sized
+        for (let i: int = 0; i < np; i = i + 1) {
+            let k: int = parts.data[i].kind;
+            this.kind[i] = k;
+            for (let p: int = 0; p < M.pins(k); p = p + 1) {
+                if (k != M.UNO || this.nl.isWired(i * M.SLOTS + p)) { this.nl.nodeOf(i * M.SLOTS + p); }
+            }
+        }
+        if (this.probeSlot >= 0 && this.probeSlot / M.SLOTS < np) { this.nl.nodeOf(this.probeSlot); }
+
+        this.ckt.init(this.nl.nodes);
+        let full: bool = false;
+        for (let i: int = 0; i < np; i = i + 1) {
+            let k: int = this.kind[i];
+            let b: int = i * M.SLOTS;
+            if (k == M.RES) { this.elem[i] = this.ckt.add(0, this.nl.nodeOf(b), this.nl.nodeOf(b + 1), 1000.0); }
+            else if (k == M.LED) { this.elem[i] = this.ckt.add(7, this.nl.nodeOf(b), this.nl.nodeOf(b + 1), 0.0); }
+            else if (k == M.CAP) { this.elem[i] = this.ckt.add(2, this.nl.nodeOf(b), this.nl.nodeOf(b + 1), 0.0001); }
+            else if (k == M.BTN) { this.elem[i] = this.ckt.add(6, this.nl.nodeOf(b), this.nl.nodeOf(b + 1), 0.0); }
+            else if (k == M.POT) {
+                this.elem[i] = this.ckt.add(0, this.nl.nodeOf(b), this.nl.nodeOf(b + 1), 5000.0);
+                this.elem2[i] = this.ckt.add(0, this.nl.nodeOf(b + 1), this.nl.nodeOf(b + 2), 5000.0);
+                if (this.elem2[i] < 0) { full = true; }
+            } else if (k == M.UNO) {
+                for (let p: int = 0; p < M.pins(k); p = p + 1) {
+                    if (p != 4 && this.nl.isWired(b + p)) { this.pinNode[p] = this.nl.nodeOf(b + p); }
+                }
+                // 5V rail and the digital pins: current source + resistor to ground at the pin's net
+                for (let p: int = 0; p < M.pins(k); p = p + 1) {
+                    let isRail: bool = p == 5;
+                    let isDigital: bool = M.unoPort(p) >= 0;
+                    let node: int = this.pinNode[p];
+                    if ((isRail || isDigital) && node > 0) {
+                        let ci: int = this.ckt.add(4, node, 0, 0.0);
+                        let cr: int = this.ckt.add(0, node, 0, 1000000000.0);
+                        if (ci >= 0 && cr >= 0) {
+                            this.drvI[p] = ci; this.drvR[p] = cr;
+                            if (isRail) { this.ckt.val[ci] = 5.0; this.ckt.val[cr] = 1.0; }
+                        } else { full = true; }
+                    }
+                }
+            }
+            if (k != M.UNO && k != M.GND && this.elem[i] < 0) { full = true; }
+        }
+        if (full) { this.nl.warn = this.nl.warn | N.W_FULL; }
+        this.ckt.resetState();
+        this.refresh(parts);
+
+        // start counting pin duty from now
+        let c: Cpu.Avr* = &this.sess.cpu;
+        for (let p: int = 0; p < 16; p = p + 1) {
+            if (M.unoPort(p) >= 0) { this.hiPrev[p] = c.highTime(M.unoPort(p), M.unoBit(p)); }
+        }
+        this.topo = this.hashOf(parts, wires);
+    }
+
+    // property values that change without changing the wiring
+    refresh(parts: L.List<M.Part>*) => void {
+        for (let i: int = 0; i < this.nparts; i = i + 1) {
+            let k: int = this.kind[i];
+            let e: int = this.elem[i];
+            if (e >= 0) {
+                let v: double = parts.data[i].val as double;
+                if (k == M.RES) { if (v < 1.0) { v = 1.0; } this.ckt.val[e] = v; }
+                else if (k == M.CAP) { if (v < 0.000000000001) { v = 0.000000000001; } this.ckt.val[e] = v; }
+                else if (k == M.BTN) { this.ckt.val[e] = 0.0; if (parts.data[i].down) { this.ckt.val[e] = 1.0; } }
+                else if (k == M.POT && this.elem2[i] >= 0) {
+                    let pos: double = parts.data[i].pos as double;
+                    let ra: double = v * pos;
+                    let rb: double = v * (1.0 - pos);
+                    if (ra < 1.0) { ra = 1.0; }
+                    if (rb < 1.0) { rb = 1.0; }
+                    this.ckt.val[e] = ra;
+                    this.ckt.val[this.elem2[i]] = rb;
+                }
+            }
+        }
+    }
+
+    // one millisecond of chip time, then one solve
+    slice() => void {
+        let c: Cpu.Avr* = &this.sess.cpu;
+        let before: i64 = c.cycles;
+        c.run(before + SLICE_CYCLES);
+        let span: i64 = c.cycles - before;
+
+        // chip outputs and pull-ups become sources
+        for (let p: int = 0; p < 16; p = p + 1) {
+            let e: int = this.drvI[p];
+            let port: int = M.unoPort(p);
+            if (e >= 0 && port >= 0) {
+                let bit: int = M.unoBit(p);
+                let ddr: int = c.DATA[0x24 + 3 * port] as int;
+                let prt: int = c.DATA[0x25 + 3 * port] as int;
+                let hi: i64 = c.highTime(port, bit);
+                if ((ddr & (1 << bit)) != 0) {
+                    let duty: double = 0.0;
+                    if (span > 0) { duty = ((hi - this.hiPrev[p]) as double) / (span as double); }
+                    this.ckt.val[e] = 5.0 * duty / 25.0;
+                    this.ckt.val[this.drvR[p]] = 25.0;
+                } else if ((prt & (1 << bit)) != 0) {
+                    this.ckt.val[e] = 5.0 / 30000.0;
+                    this.ckt.val[this.drvR[p]] = 30000.0;
+                } else {
+                    this.ckt.val[e] = 0.0;
+                    this.ckt.val[this.drvR[p]] = 1000000000.0;
+                }
+                this.hiPrev[p] = hi;
+            }
+        }
+
+        if (!this.ckt.step(0.001)) { this.solveFail = this.solveFail + 1; }
+
+        for (let i: int = 0; i < this.nparts; i = i + 1) {
+            if (this.kind[i] == M.LED && this.elem[i] >= 0) {
+                let a: double = this.ckt.amp[this.elem[i]];
+                if (a > 0.0) { this.ledAcc[i] = this.ledAcc[i] + a; }
+                if (a > 0.04) { this.hot = true; }
+            }
+        }
+
+        // pin voltages back into the chip
+        for (let p: int = 0; p < 16; p = p + 1) {
+            let port: int = M.unoPort(p);
+            if (port >= 0 && this.pinNode[p] >= 0) {
+                let hv: int = 0;
+                if (this.ckt.volt(this.pinNode[p]) > 2.5) { hv = 1; }
+                if (hv != this.lastIn[p]) { c.drivePin(port, M.unoBit(p), hv == 1); this.lastIn[p] = hv; }
+            }
+        }
+        for (let ch: int = 0; ch < 2; ch = ch + 1) {
+            let node: int = this.pinNode[7 + ch];
+            let code: int = 0;
+            if (node >= 0) {
+                code = (this.ckt.volt(node) * 1023.0 / 5.0) as int;
+                if (code < 0) { code = 0; }
+                if (code > 1023) { code = 1023; }
+            }
+            c.setAnalog(ch, code);
+        }
+
+        if (this.probeNode >= 0) {
+            this.scope[this.scopeHead] = this.ckt.volt(this.probeNode);
+            this.scopeHead = (this.scopeHead + 1) % SCOPE_N;
+        }
+    }
+
+    // advance dt nanoseconds of wall time; the circuit is rebuilt first if the wiring changed
+    tick(dt: i64, parts: L.List<M.Part>*, wires: L.List<M.Wire>*) => void {
+        if (this.hashOf(parts, wires) != this.topo) { this.rebuild(parts, wires); }
+        else { this.refresh(parts); }
+        if (this.probeSlot >= 0 && this.probeSlot / M.SLOTS < this.nparts) { this.probeNode = this.nl.peek(this.probeSlot); }
+        else { this.probeNode = -1; }
+
+        if (this.sess.running && this.sess.cpu.fault == 0) {
+            this.carry = this.carry + dt;
+            let n: int = (this.carry / 1000000) as int;
+            this.carry = this.carry - (n as i64) * 1000000;
+            if (n > 50) { n = 50; }
+            this.hot = false;
+            for (let s: int = 0; s < n; s = s + 1) { this.slice(); }
+            if (n > 0) {
+                for (let i: int = 0; i < 128; i = i + 1) {
+                    let lvl: double = this.ledAcc[i] / (n as double) / 0.015;     // full brightness at 15 mA
+                    if (lvl > 1.0) { lvl = 1.0; }
+                    this.ledLvl[i] = lvl;
+                    this.ledAcc[i] = 0.0;
+                }
+            }
+            this.sess.pumpSerial();
+        }
+    }
+}

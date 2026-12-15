@@ -1,0 +1,93 @@
+// src/netlist.oms -- which pins are joined by wires. No drawing code and no solver: it only groups pins into nets.
+// Ground is one virtual slot (GROUND) that every Ground part and every Uno GND pin is joined to.
+// NOT compiled or run yet.
+module M = import "model.oms";
+module L = import "standard/1/List.oms";
+
+const GROUND: int = 2048;        // MAX_PARTS * SLOTS
+const MAX_NODES: int = 40;       // spice.oms allows 48 unknowns in total; the rest are branch currents
+
+const W_NOGROUND: int = 1;       // parts but no Ground part and no Uno
+const W_SHORT: int = 2;          // an Uno 5V pin is on the ground net
+const W_TOOBIG: int = 4;         // more nets than MAX_NODES
+const W_FULL: int = 8;           // more parts than MAX_PARTS, or the solver ran out of elements
+
+struct Netlist {
+    uf: int[2049];
+    cnt: int[2049];              // pins in each net, counted at its root
+    num: int[2049];              // solver node number of a net, -1 = not given one yet
+    nodes: int = 0;              // non-ground nodes handed out
+    parts: int = 0;
+    warn: int = 0;
+
+    root(n: int) => int {
+        let r: int = n;
+        while (this.uf[r] != r) { r = this.uf[r]; }
+        return r;
+    }
+
+    join(a: int, b: int) => void {
+        let ra: int = this.root(a);
+        let rb: int = this.root(b);
+        if (ra != rb) { this.uf[ra] = rb; }
+    }
+
+    build(parts: L.List<M.Part>*, wires: L.List<M.Wire>*) => void {
+        this.warn = 0;
+        this.nodes = 0;
+        let np: int = parts.len as int;
+        if (np > M.MAX_PARTS) { np = M.MAX_PARTS; this.warn = this.warn | W_FULL; }
+        this.parts = np;
+        for (let i: int = 0; i <= GROUND; i = i + 1) { this.uf[i] = i; this.cnt[i] = 0; this.num[i] = -1; }
+
+        for (let i: u64 = 0; i < wires.len; i = i + 1) {
+            let w: M.Wire = wires.data[i];
+            let okA: bool = w.a >= 0 && w.a < np && w.ap >= 0 && w.ap < M.SLOTS;
+            let okB: bool = w.b >= 0 && w.b < np && w.bp >= 0 && w.bp < M.SLOTS;
+            if (okA && okB) { this.join(w.a * M.SLOTS + w.ap, w.b * M.SLOTS + w.bp); }
+        }
+
+        let hasGround: bool = false;
+        for (let i: int = 0; i < np; i = i + 1) {
+            let k: int = parts.data[i].kind;
+            if (k == M.GND) { this.join(i * M.SLOTS, GROUND); hasGround = true; }
+            if (k == M.UNO) { this.join(i * M.SLOTS + 4, GROUND); hasGround = true; }
+        }
+        for (let i: int = 0; i < np; i = i + 1) {
+            let k: int = parts.data[i].kind;
+            for (let p: int = 0; p < M.pins(k); p = p + 1) {
+                let r: int = this.root(i * M.SLOTS + p);
+                this.cnt[r] = this.cnt[r] + 1;
+            }
+        }
+        if (np > 0 && !hasGround) { this.warn = this.warn | W_NOGROUND; }
+        for (let i: int = 0; i < np; i = i + 1) {
+            if (parts.data[i].kind == M.UNO && this.root(i * M.SLOTS + 5) == this.root(GROUND)) { this.warn = this.warn | W_SHORT; }
+        }
+    }
+
+    // true when a wire (or another pin) shares this pin's net
+    isWired(slot: int) => bool { return this.cnt[this.root(slot)] > 1; }
+
+    // solver node of a pin's net, giving it the next free number the first time it is asked; ground is 0
+    nodeOf(slot: int) => int {
+        let r: int = this.root(slot);
+        let n: int = 0;
+        if (r != this.root(GROUND)) {
+            n = this.num[r];
+            if (n < 0) {
+                if (this.nodes >= MAX_NODES) { this.warn = this.warn | W_TOOBIG; n = 0; }
+                else { this.nodes = this.nodes + 1; n = this.nodes; this.num[r] = n; }
+            }
+        }
+        return n;
+    }
+
+    // the node a pin's net already has, without handing one out: 0 ground, -1 none yet
+    peek(slot: int) => int {
+        let r: int = this.root(slot);
+        let n: int = 0;
+        if (r != this.root(GROUND)) { n = this.num[r]; }
+        return n;
+    }
+}
