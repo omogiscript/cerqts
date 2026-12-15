@@ -1,10 +1,10 @@
-// src/tests/avr_instr/blink_test.os -- loads a HEX image, runs it, checks the pin events and their timing.
-// Run:  os src/tests/avr_instr/blink_test.os      NOT compiled or run yet.
+// src/tests/avr_instr/blink_test.oms -- loads a HEX image, runs it, checks the pin events and their timing.
+// Run:  os src/tests/avr_instr/blink_test.oms      NOT compiled or run yet.
 // The program (13 words) toggles PB5 through in/eor/out, then waits 40 x (50000 x sbiw+brne) cycles.
 // Expected spacing between PORTB writes: 8,000,165 cycles = 0.50001 s at 16 MHz (checked by hand and by a Python model).
-module Cpu = import "../../avr/cpu.os";
-module Hex = import "../../avr/hex.os";
-module T = import "standard/1/Test.os";
+module Cpu = import "../../avr/cpu.oms";
+module Hex = import "../../avr/hex.oms";
+module T = import "standard/1/Test.oms";
 
 function main() => int {
     Cpu.buildTable();

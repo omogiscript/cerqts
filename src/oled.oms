@@ -1,5 +1,5 @@
 // SSD1306 128x64 on I2C address 0x3C, plus the demo firmware that draws on it.
-module Cpu = import "avr/cpu.os";
+module Cpu = import "avr/cpu.oms";
 
 struct Oled {
     fb: u8[1024];

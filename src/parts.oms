@@ -1,5 +1,5 @@
 // Parts that watch MCU pins: a pulse meter (used by the servo and buzzer) and the S2 demo firmware.
-module Cpu = import "avr/cpu.os";
+module Cpu = import "avr/cpu.oms";
 
 struct Meter {
     port: int = 0;

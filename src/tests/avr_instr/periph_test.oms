@@ -1,6 +1,6 @@
-// USART, ADC, pins and interrupt flags. Run: os src/tests/avr_instr/periph_test.os
-module Cpu = import "../../avr/cpu.os";
-module T = import "standard/1/Test.os";
+// USART, ADC, pins and interrupt flags. Run: os src/tests/avr_instr/periph_test.oms
+module Cpu = import "../../avr/cpu.oms";
+module T = import "standard/1/Test.oms";
 
 function fresh(c: Cpu.Avr*) => void {
     c.reset();

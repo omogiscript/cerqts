@@ -1,8 +1,8 @@
 // I2C writes reach the SSD1306 framebuffer.
-module Cpu = import "../../avr/cpu.os";
-module Hex = import "../../avr/hex.os";
-module O = import "../../oled.os";
-module T = import "standard/1/Test.os";
+module Cpu = import "../../avr/cpu.oms";
+module Hex = import "../../avr/hex.oms";
+module O = import "../../oled.oms";
+module T = import "standard/1/Test.oms";
 
 function main() => int {
     Cpu.buildTable();

@@ -1,7 +1,7 @@
-// src/tests/avr_instr/timer_test.os -- Timer0 overflow interrupt and fast PWM output. NOT compiled or run yet.
-// Run:  os src/tests/avr_instr/timer_test.os
-module Cpu = import "../../avr/cpu.os";
-module T = import "standard/1/Test.os";
+// src/tests/avr_instr/timer_test.oms -- Timer0 overflow interrupt and fast PWM output. NOT compiled or run yet.
+// Run:  os src/tests/avr_instr/timer_test.oms
+module Cpu = import "../../avr/cpu.oms";
+module T = import "standard/1/Test.oms";
 
 // total cycles the pin spent high in [t0, t1), from the event log (level of port/bit after each event)
 function highCycles(c: Cpu.Avr*, port: int, bit: int, t0: i64, t1: i64) => i64 {

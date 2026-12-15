@@ -1,6 +1,6 @@
 // Analog solver against closed-form answers.
-module S = import "../../spice.os";
-module T = import "standard/1/Test.os";
+module S = import "../../spice.oms";
+module T = import "standard/1/Test.oms";
 
 function main() => int {
     let c: S.Circuit;

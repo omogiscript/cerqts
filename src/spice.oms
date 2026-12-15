@@ -1,4 +1,4 @@
-// src/spice.os -- modified nodal analysis for the schematic simulator.
+// src/spice.oms -- modified nodal analysis for the schematic simulator.
 // Part kinds (the `kind` argument of add / addq):
 //   0 resistor        p, n          val = ohms
 //   1 voltage source  p (+), n (-)  val = volts            (one branch current)

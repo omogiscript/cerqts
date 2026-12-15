@@ -1,11 +1,11 @@
-// src/app.os -- started by src/main.os
-// Omni Sim shell: home menu, projects, and the workspace (see board.os). Windows only (standard/1/fs.os).
+// src/app.oms -- started by src/main.oms
+// Omni Sim shell: home menu, projects, and the workspace (see board.oms). Windows only (standard/1/fs.oms).
 // No `return` inside loop bodies (compiler quirk).
-module C = import "standard/1/Canvas.os";
-module Fs = import "standard/1/fs.os";
-module L = import "standard/1/List.os";
-module Io = import "standard/1/c/console.os";
-module B = import "board.os";
+module C = import "standard/1/Canvas.oms";
+module Fs = import "standard/1/fs.oms";
+module L = import "standard/1/List.oms";
+module Io = import "standard/1/c/console.oms";
+module B = import "board.oms";
 
 
 const MAX_PROJECTS: int = 12;

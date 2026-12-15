@@ -1,12 +1,12 @@
-// src/board.os -- parts, wires, editing, save/load and LED wiring check. Not compiled yet.
-module C = import "standard/1/Canvas.os";
-module J = import "standard/1/Json.os";
-module L = import "standard/1/List.os";
-module Str = import "standard/1/String.os";
-module Time = import "standard/1/Time.os";
-module CIO = import "standard/1/c/stdio_extra.os";
-module CMem = import "standard/1/c/mem.os";
-module Sim = import "session.os";
+// src/board.oms -- parts, wires, editing, save/load and LED wiring check. Not compiled yet.
+module C = import "standard/1/Canvas.oms";
+module J = import "standard/1/Json.oms";
+module L = import "standard/1/List.oms";
+module Str = import "standard/1/String.oms";
+module Time = import "standard/1/Time.oms";
+module CIO = import "standard/1/c/stdio_extra.oms";
+module CMem = import "standard/1/c/mem.oms";
+module Sim = import "session.oms";
 
 const UNO: int = 0;
 const LED: int = 1;

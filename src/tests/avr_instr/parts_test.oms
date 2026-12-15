@@ -1,8 +1,8 @@
 // PWM, servo and buzzer timing from the S2 firmware.
-module Cpu = import "../../avr/cpu.os";
-module Hex = import "../../avr/hex.os";
-module P = import "../../parts.os";
-module T = import "standard/1/Test.os";
+module Cpu = import "../../avr/cpu.oms";
+module Hex = import "../../avr/hex.oms";
+module P = import "../../parts.oms";
+module T = import "standard/1/Test.oms";
 
 function main() => int {
     Cpu.buildTable();

@@ -10,7 +10,7 @@
 - (none logged yet)
 
 ## Simulator (not a language gap)
-- cpu.os changes and periph_test.os have not been compiled or run.
+- cpu.oms changes and periph_test.oms have not been compiled or run.
 - Missing: TWI, SPI, watchdog, EEPROM, input capture, ADC auto-trigger, RX overrun, sleep.
 - USART timing assumes 8N1.
-- main.os does not yet show serial output, a button or a potentiometer.
+- main.oms does not yet show serial output, a button or a potentiometer.

@@ -1,9 +1,9 @@
 // OLED window. Z / X turn the potentiometer.
-module C = import "standard/1/Canvas.os";
-module Time = import "standard/1/Time.os";
-module Cpu = import "avr/cpu.os";
-module Hex = import "avr/hex.os";
-module O = import "oled.os";
+module C = import "standard/1/Canvas.oms";
+module Time = import "standard/1/Time.oms";
+module Cpu = import "avr/cpu.oms";
+module Hex = import "avr/hex.oms";
+module O = import "oled.oms";
 
 function main() => int {
     Cpu.buildTable();

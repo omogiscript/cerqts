@@ -1,4 +1,4 @@
-// src/avr/cpu.os -- ATmega328P core (S0): table-driven decode, classic instruction set, cycle counts,
+// src/avr/cpu.oms -- ATmega328P core (S0): table-driven decode, classic instruction set, cycle counts,
 // GPIO port events with timestamps. Knows nothing about screens or parts: it only emits pin events.
 //
 // NOT compiled or run yet (written without access to the engine). Send compile errors back.

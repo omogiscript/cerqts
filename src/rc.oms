@@ -1,9 +1,9 @@
 // S3 window: D13 drives R into C, and the capacitor voltage is wired back to A0. Z/X change R.
-module C = import "standard/1/Canvas.os";
-module Io = import "standard/1/c/console.os";
-module Cpu = import "avr/cpu.os";
-module Hex = import "avr/hex.os";
-module S = import "spice.os";
+module C = import "standard/1/Canvas.oms";
+module Io = import "standard/1/c/console.oms";
+module Cpu = import "avr/cpu.oms";
+module Hex = import "avr/hex.oms";
+module S = import "spice.oms";
 
 function main() => int {
     Cpu.buildTable();

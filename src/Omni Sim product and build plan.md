@@ -22,8 +22,8 @@ This comes from reading your files and a 14 December copy of `0m0g1/omniscript`.
 
 | Area | State | What happens to it |
 | --- | --- | --- |
-| AVR core (`cpu.os`) | Broad. SPI, TWI receive, EEPROM and watchdog are missing | Keep, add tests, fill gaps as parts need them |
-| Circuit solver (`spice.os`) | Many part types, fixed limits of 160 parts and 48 unknowns | Keep the maths, make it dynamic, test it |
+| AVR core (`cpu.oms`) | Broad. SPI, TWI receive, EEPROM and watchdog are missing | Keep, add tests, fill gaps as parts need them |
+| Circuit solver (`spice.oms`) | Many part types, fixed limits of 160 parts and 48 unknowns | Keep the maths, make it dynamic, test it |
 | HEX loader | Present | Keep |
 | Servo, buzzer and OLED logic | Tied to demo wiring | Turn into parts |
 | Demo windows | Hand-drawn, fixed connections | Delete once the app replaces them |
@@ -93,4 +93,4 @@ SPI and SPI displays, such as the screen in your SimulIDE picture, follow versio
 
 ## Next step
 
-Milestone 0: create the app layout, move `cpu.os`, `hex.os` and `spice.os` into `src/sim/`, and build the empty shell with pan and zoom. You compile it and send back any errors.
+Milestone 0: create the app layout, move `cpu.oms`, `hex.oms` and `spice.oms` into `src/sim/`, and build the empty shell with pan and zoom. You compile it and send back any errors.

@@ -1,9 +1,9 @@
-// src/tests/avr_instr/instr_test.os -- first instruction checks: opcode words, expected registers, SREG and cycles.
-// Run:  os src/tests/avr_instr/instr_test.os     NOT compiled or run yet. Expected values worked out by hand from the
+// src/tests/avr_instr/instr_test.oms -- first instruction checks: opcode words, expected registers, SREG and cycles.
+// Run:  os src/tests/avr_instr/instr_test.oms     NOT compiled or run yet. Expected values worked out by hand from the
 // AVR instruction set manual (flag rules in comments). This grows into a data table; see the README plan.
 // SREG bits: C=1 Z=2 N=4 V=8 S=16 H=32 T=64 I=128
-module Cpu = import "../../avr/cpu.os";
-module T = import "standard/1/Test.os";
+module Cpu = import "../../avr/cpu.oms";
+module T = import "standard/1/Test.oms";
 
 function fresh(c: Cpu.Avr*) => void {
     c.reset();

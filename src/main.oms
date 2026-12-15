@@ -1,8 +1,8 @@
-// src/main.os -- entry point.   os src/main.os            the app
-//                               os src/main.os --demo [file.hex]
-module Shell = import "app.os";
-module Demo = import "demo.os";
-module CStr = import "standard/1/c/string.os";
+// src/main.oms -- entry point.   os src/main.oms            the app
+//                               os src/main.oms --demo [file.hex]
+module Shell = import "app.oms";
+module Demo = import "demo.oms";
+module CStr = import "standard/1/c/string.oms";
 
 function main(argc: int, argv: char**) => int {
     let code: int = 0;
