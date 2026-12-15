@@ -66,7 +66,14 @@ struct Rig {
 
     clockHz: i64 = 16000000;     // chip clock; one slice is 1 ms of it
 
-    sliceCycles() => i64 { return this.clockHz / 1000; }
+    // a Rig inside a Board may not get its field defaults, so a clock of 0 falls back to the Uno's 16 MHz
+    // (with 0 the CPU would be asked to run 0 cycles per slice and never move)
+    hz() => i64 {
+        if (this.clockHz <= 0) { this.clockHz = DEFAULT_CLOCK; }
+        return this.clockHz;
+    }
+
+    sliceCycles() => i64 { return this.hz() / 1000; }
 
     running() => bool { return this.sess.running; }
 
@@ -216,7 +223,7 @@ struct Rig {
                     if (free && M.unoPort(p) >= 0 && this.nl.root(u * M.SLOTS + p) == sig) {
                         let m: P.Meter* = &this.meter[this.meters];
                         m.init(M.unoPort(p), M.unoBit(p));
-                        m.clock = this.clockHz;
+                        m.clock = this.hz();
                         m.seen = this.sess.cpu.evCount;
                         this.meterOf[part] = this.meters;
                         this.meters = this.meters + 1;
@@ -329,7 +336,8 @@ struct Rig {
                     this.powered[i] = this.ckt.volt(this.nl.peek(b + 1)) > 4.0 && this.nl.root(b + 2) == this.nl.root(N.GROUND);
                 } else {
                     let v: double = this.ckt.volt(this.nl.peek(b)) - this.ckt.volt(this.nl.peek(b + 1));
-                    this.powered[i] = v > 2.5;
+                    // a pin toggling at 50% duty averages about 2.5 V in the solver, so "has voltage" must be well below that
+                    this.powered[i] = v > 0.5;
                     this.hz[i] = hertz;
                     this.snd.update(n, this.powered[i], hertz);
                 }

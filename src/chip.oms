@@ -1,0 +1,27 @@
+// src/chip.oms -- when a bare ATmega328P runs, and at what clock. Pure functions: no solver, no drawing.
+// NOT compiled or run yet. Voltages are in volts, measured between the chip's own pins.
+const MIN_VCC: double = 4.0;
+const MAX_VCC: double = 5.5;
+const INTERNAL_HZ: i64 = 8000000;     // internal RC oscillator (CKSEL factory default); the Uno bootloader fuses use the crystal
+
+// VCC (DIP 7) and GND (DIP 8) must be separate nets with a sensible voltage across them
+function chipPowered(vcc: double, gnd: double) => bool {
+    let v: double = vcc - gnd;
+    return v >= MIN_VCC && v <= MAX_VCC;
+}
+
+// RESET (DIP 1) pulled below 20% of VCC holds the chip halted
+function chipInReset(vReset: double, vcc: double) => bool {
+    return vReset < 0.2 * vcc;
+}
+
+// a crystal across XTAL1 and XTAL2 sets the clock; nothing attached means the internal oscillator
+function chipClock(hasCrystal: bool, crystalHz: i64) => i64 {
+    if (hasCrystal && crystalHz > 0) { return crystalHz; }
+    return INTERNAL_HZ;
+}
+
+// the chip executes only when powered, out of reset, and clocked
+function chipRuns(vcc: double, gnd: double, vReset: double, clock: i64) => bool {
+    return chipPowered(vcc, gnd) && !chipInReset(vReset, vcc - gnd) && clock > 0;
+}

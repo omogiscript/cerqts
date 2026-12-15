@@ -1,10 +1,15 @@
 // src/buzzer.oms -- sound for the buzzer part. One generated square-wave Tone per pulse meter (so at most 16),
-// created the first time that buzzer is powered and toggling, retuned when its frequency changes, stopped when not.
-// NOT compiled or run yet. Needs standard/1/Audio.oms with Tone (see GAPS.md).
+// created the first time that buzzer is powered and toggling, retuned when its frequency changes, faded out when not.
+// Needs standard/1/Audio.oms with Tone (see GAPS.md).
+// Clicks are avoided two ways: the volume is ramped a little each update instead of jumping, and a tone only starts
+// fading out after the pin has been silent for several updates (tone() leaves short gaps between notes).
 module A = import "standard/1/Audio.oms";
 
 const MAX_TONES: int = 16;
 const TONE_VOLUME: float = 0.15;
+const RAMP: float = 0.03;            // volume change per update (about 5 updates from silent to full)
+const HOLD: int = 8;                 // updates of silence before a tone fades out (~130 ms at 60 fps)
+const RETUNE_HZ: int = 2;            // smaller frequency changes are measurement jitter, not a new note
 
 struct Buzzers {
     eng: A.Engine;
@@ -14,6 +19,9 @@ struct Buzzers {
     made: bool[16];
     playing: bool[16];
     cur: int[16];                // frequency last given to the tone
+    gain: float[16];             // volume now
+    want: float[16];             // volume it is ramping toward
+    quiet: int[16];              // updates in a row with nothing to play
 
     // the audio device is opened on first use; if that fails the buzzer stays silent
     ensure() => bool {
@@ -24,10 +32,30 @@ struct Buzzers {
         return this.engOk;
     }
 
+    // immediate stop (Stop pressed, or meter numbers changed); volume goes to 0 first so the cut is quiet
     mute(n: int) => void {
         if (n < 0 || n >= MAX_TONES) { return; }
         if (this.playing[n]) {
             let t: A.Tone* = &this.tone[n];
+            t.setVolume(0.0);
+            t.stop();
+            this.playing[n] = false;
+        }
+        this.gain[n] = 0.0;
+        this.want[n] = 0.0;
+        this.quiet[n] = 0;
+    }
+
+    // move the volume one step toward its target; stop the tone once it has faded to nothing
+    ramp(n: int) => void {
+        if (!this.playing[n]) { return; }
+        let t: A.Tone* = &this.tone[n];
+        let g: float = this.gain[n];
+        if (g < this.want[n]) { g = g + RAMP; if (g > this.want[n]) { g = this.want[n]; } }
+        if (g > this.want[n]) { g = g - RAMP; if (g < this.want[n]) { g = this.want[n]; } }
+        this.gain[n] = g;
+        t.setVolume(g);
+        if (g <= 0.0 && this.want[n] <= 0.0) {
             t.stop();
             this.playing[n] = false;
         }
@@ -36,23 +64,35 @@ struct Buzzers {
     // n = the buzzer's meter, active = powered and toggling, hz = measured frequency
     update(n: int, active: bool, hz: int) => void {
         if (n < 0 || n >= MAX_TONES) { return; }
-        if (!active || hz < 20 || hz > 20000) { this.mute(n); return; }
+        if (!active || hz < 20 || hz > 20000) {
+            this.quiet[n] = this.quiet[n] + 1;
+            if (this.quiet[n] >= HOLD) { this.want[n] = 0.0; }
+            this.ramp(n);
+            return;
+        }
+        this.quiet[n] = 0;
         if (!this.ensure()) { return; }
         let t: A.Tone* = &this.tone[n];
         if (!this.made[n]) {
             if (!t.init(&this.eng, hz as double, 1)) { return; }
-            t.setVolume(TONE_VOLUME);
+            t.setVolume(0.0);
             this.made[n] = true;
             this.cur[n] = hz;
         }
-        if (hz != this.cur[n]) {
+        let d: int = hz - this.cur[n];
+        if (d < 0) { d = 0 - d; }
+        if (d >= RETUNE_HZ) {
             t.setFrequency(hz as double);
             this.cur[n] = hz;
         }
+        this.want[n] = TONE_VOLUME;
         if (!this.playing[n]) {
+            this.gain[n] = 0.0;
+            t.setVolume(0.0);
             t.start();
             this.playing[n] = true;
         }
+        this.ramp(n);
     }
 
     // every buzzer off (Stop, or the circuit was rebuilt so meter numbers changed)
