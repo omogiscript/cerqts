@@ -1,3 +1,4 @@
 .oscache/
 .vscode
 .omogiscript
+*.log
