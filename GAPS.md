@@ -21,6 +21,10 @@
 - `examples/` holds seven circuits with their sketches (blink, button_serial, pot_dimmer, servo_sweep, counter_7seg, led_strip, oled_checker). The home screen copies one into `projects/`; nothing is compiled for you, so open it, press Code, Build, then Run. Parts are placed by hand-written coordinates, so expect to nudge them.
 - The sketches were not compiled. `servo_sweep` needs the Servo library (a separate download; the installer now runs `arduino-cli lib install Servo`, older installs need it run by hand) and `oled_checker` needs Wire (part of the AVR core). Whether cpu.oms runs their interrupt-driven code is untested (GAPS above: TWI is incomplete). `led_strip` is tuned to the simulator, not to a real strip.
 
+- Safe save, autosave and crash recovery (board.oms `writeFile`/`save`/`dirty`, app.oms `autosave`/`recoverPath`) were added without an engine. APIs used: `Fs.rename`, `Time.monotonicMs`, `CIO.snprintf` into a `char[160]`.
+
+- UI restyle, the custom title bar (`App.chrome`: window buttons, drag, edge resize, `setDecorated(false)`), fitted buttons and the board grid were added without an engine. APIs used: `Pen2D.textWidth/textHeight/strokeRoundRect/pushClip/popClip`, `Win.cursorScreen/posX/posY/screenW/screenH/setPos/setSize/minimize/maximize/restore/isMaximized/doubleClicked`.
+
 ## Sketch build
 - `host.oms` finds the OS at run time (OS variable = Windows, /system/bin/sh = Android, else Linux/macOS). It needs `Process.oms` to work on the target: the Linux and Android overlays are in the engine repo, not applied here.
 - arduino-cli is looked up in `tools/<windows|posix>/`, then `OMNISIM_ARDUINO_CLI`, then PATH. If none is found the Build button becomes "Install Arduino tools", which downloads it from downloads.arduino.cc (needs internet) and installs the AVR core into Arduino's default per-user folder. The download addresses were not checked. Nothing is bundled.

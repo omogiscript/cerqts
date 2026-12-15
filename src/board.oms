@@ -18,13 +18,22 @@ function near(ax: float, ay: float, bx: float, by: float, r: float) => bool {
     return (ax - bx) * (ax - bx) + (ay - by) * (ay - by) <= r * r;
 }
 
-function button(win: C.Win*, pen: C.Pen2D*, x: float, y: float, w: float, label: char*) => bool {
-    let over: bool = win.mx >= x && win.mx < x + w && win.my >= y && win.my < y + 32.0;
-    let col: u32 = 0x2C2F3AFF;
-    if (over) { col = 0x3D4254FF; }
-    pen.fillRoundRect(x, y, w, 32.0, 6.0, col);
-    pen.text(x + 10.0, y + 9.0, label, 0xE8E8F0FF);
+// a button that grows to fit its label (so text is never clipped); base/hov are the idle and hover fills
+function buttonC(win: C.Win*, pen: C.Pen2D*, x: float, y: float, w: float, label: char*, base: u32, hov: u32) => bool {
+    let bw: float = w;
+    let tw: float = pen.textWidth(label, 1.0) + 20.0;
+    if (tw > bw) { bw = tw; }
+    let over: bool = win.mx >= x && win.mx < x + bw && win.my >= y && win.my < y + 32.0;
+    let col: u32 = base;
+    if (over) { col = hov; }
+    pen.fillRoundRect(x, y, bw, 32.0, 7.0, col);
+    pen.strokeRoundRect(x, y, bw, 32.0, 7.0, 1.0, 0xFFFFFF14);
+    pen.text(x + 10.0, y + (32.0 - pen.textHeight(1.0)) / 2.0, label, 0xE8ECF8FF);
     return over && win.mousePressed();
+}
+
+function button(win: C.Win*, pen: C.Pen2D*, x: float, y: float, w: float, label: char*) => bool {
+    return buttonC(win, pen, x, y, w, label, 0x1E2230FF, 0x2B3148FF);
 }
 
 // sine of an angle in radians, -pi..pi (series; enough for drawing)
@@ -230,6 +239,7 @@ struct Board {
     hexPath: char[128];          // projects/<name>.hex, set by the app; used by Run when the file exists
     fw: char* = "built-in demo"; // what the last Run loaded
     note: char* = "";
+    dirty: bool = false;         // edited since the last successful save
     panX: float = 0.0;
     panY: float = 0.0;
     zoom: float = 1.0;
@@ -357,7 +367,8 @@ struct Board {
         return ok;
     }
 
-    save(path: char*) => bool {
+    // writes the project text to path with no other side effect
+    writeFile(path: char*) => bool {
         let s: Str.String;
         this.toText(&s);
         let f: void* = CIO.fopen(path, "wb");
@@ -366,6 +377,17 @@ struct Board {
             ok = CIO.fwrite(s.cstr() as void*, 1, s.length(), f) == s.length();
             CIO.fclose(f);
         }
+        return ok;
+    }
+
+    // crash-safe save: write path.tmp completely, then rename it over path, so a crash mid-write never leaves a half file
+    save(path: char*) => bool {
+        let tmp: char[160];
+        CIO.snprintf(&tmp as char*, 160, "%s.tmp", path);
+        let ok: bool = this.writeFile(&tmp as char*);
+        if (ok) { ok = Fs.rename(&tmp as char*, path); }
+        if (!ok) { Fs.removeFile(&tmp as char*); }
+        if (ok) { this.dirty = false; }
         return ok;
     }
 
@@ -378,6 +400,7 @@ struct Board {
             CIO.fclose(f);
             this.clear();
             ok = this.fromText(buf);
+            this.dirty = false;
             CMem.free(buf as void*);
         }
         return ok;
@@ -395,6 +418,7 @@ struct Board {
 
     // call before every edit; a new edit ends the redo chain
     snapshot() => void {
+        this.dirty = true;
         this.history.push(this.capture());
         this.dropList(&this.future);
     }
@@ -414,6 +438,7 @@ struct Board {
             this.future.push(this.capture());
             this.history.len = this.history.len - 1;
             this.restore(this.history.data[this.history.len]);
+            this.dirty = true;
         }
     }
 
@@ -422,6 +447,7 @@ struct Board {
             this.history.push(this.capture());
             this.future.len = this.future.len - 1;
             this.restore(this.future.data[this.future.len]);
+            this.dirty = true;
         }
     }
 
@@ -732,6 +758,21 @@ struct Board {
         this.rig.tick(dt, &this.parts, &this.wires);
 
         let z: float = this.zoom;
+        // dotted grid that pans and zooms with the circuit
+        if (z >= 0.4) {
+            let g: float = 24.0 * z;
+            let gx: float = this.panX;
+            while (gx > 130.0 + g) { gx = gx - g; }
+            while (gx < 130.0) { gx = gx + g; }
+            let gy: float = this.panY;
+            while (gy > 48.0 + g) { gy = gy - g; }
+            while (gy < 48.0) { gy = gy + g; }
+            let gw: float = win.width() as float;
+            let gh: float = win.height() as float;
+            for (let xx: float = gx; xx < gw; xx = xx + g) {
+                for (let yy: float = gy; yy < gh; yy = yy + g) { pen.fillRect(xx, yy, 2.0, 2.0, 0x23283AFF); }
+            }
+        }
         for (let i: int = 0; i < (this.parts.len as int); i = i + 1) {
             let k: int = this.parts.data[i].kind;
             let w: float = this.halfW(i) * z;
@@ -842,7 +883,7 @@ struct Board {
                 if (this.wireFrom == i * M.SLOTS + p) { pc = 0xFFFFFFFF; }
                 if (this.rig.probeSlot == i * M.SLOTS + p) { pc = 0x7CFC9AFF; }
                 pen.circle(px, py, 5.0, pc);
-                pen.text(px + 6.0, py - 14.0, M.pinName(k, p), 0xB0B4C8FF);
+                if (this.zoom >= 0.7) { pen.text(px + 6.0, py - 14.0, M.pinName(k, p), 0xB0B4C8FF); }
             }
         }
         for (let i: int = 0; i < (this.wires.len as int); i = i + 1) {
@@ -860,8 +901,10 @@ struct Board {
     panels(win: C.Win*, pen: C.Pen2D*) => void {
         let W: float = win.width() as float;
         let H: float = win.height() as float;
-        pen.fillRect(0.0, 0.0, W, 48.0, 0x1B1D26FF);
-        pen.fillRect(0.0, 48.0, 130.0, H - 48.0, 0x171922FF);
+        pen.fillRect(0.0, 0.0, W, 48.0, 0x161923FF);
+        pen.fillRect(0.0, 47.0, W, 1.0, 0x262B3CFF);
+        pen.fillRect(0.0, 48.0, 130.0, H - 48.0, 0x12141CFF);
+        pen.fillRect(129.0, 48.0, 1.0, H - 48.0, 0x262B3CFF);
         if (button(win, pen, 10.0, 56.0, 110.0, "Uno")) { this.add(M.UNO, win); }
         if (button(win, pen, 10.0, 92.0, 110.0, "LED")) { this.add(M.LED, win); }
         if (button(win, pen, 10.0, 128.0, 110.0, "Resistor")) { this.add(M.RES, win); }
@@ -877,15 +920,23 @@ struct Board {
         if (button(win, pen, 10.0, 488.0, 110.0, "74HC595")) { this.add(M.HC595, win); }
         let run: char* = "Run";
         if (this.rig.running()) { run = "Stop"; }
-        if (button(win, pen, 10.0, 532.0, 110.0, run)) { this.toggle(); }
+        let runBase: u32 = 0x2E7D4FFF;
+        let runHov: u32 = 0x3A9962FF;
+        if (this.rig.running()) { runBase = 0xB23B3BFF; runHov = 0xCC4A4AFF; }
+        if (buttonC(win, pen, 10.0, 532.0, 110.0, run, runBase, runHov)) { this.toggle(); }
         if (button(win, pen, 10.0, 568.0, 110.0, "Undo")) { this.undo(); }
         if (button(win, pen, 10.0, 604.0, 110.0, "Redo")) { this.redo(); }
         let probe: char* = "Probe";
         if (this.probeMode) { probe = "Pick a pin"; }
         if (button(win, pen, 10.0, 640.0, 110.0, probe)) { this.probeMode = !this.probeMode; }
 
-        pen.text(300.0, 8.0, "Click pin, then pin: wire   R: rotate   Del: delete   Space: run   P: probe   Up/Down: value   Ctrl+Z/Y: undo/redo", 0x9A9AB0FF);
-        pen.text(300.0, 28.0, "Enter: type a R/C value.   Running: click a button, drag a pot, T: send serial text", 0x666A7AFF);
+        let hintW: int = (W - 146.0 - 300.0) as int;
+        if (hintW > 0) {
+            pen.pushClip(300, 0, hintW, 46);
+            pen.text(300.0, 8.0, "Click pin, then pin: wire   R: rotate   Del: delete   Space: run   P: probe   Up/Down: value   Ctrl+Z/Y: undo/redo", 0x9A9AB0FF);
+            pen.text(300.0, 28.0, "Enter: type a R/C value.   Running: click a button, drag a pot, T: send serial text", 0x666A7AFF);
+            pen.popClip();
+        }
 
         // warnings, most important first
         let wy: float = H - 22.0;

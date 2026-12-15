@@ -1,5 +1,5 @@
 // src/editor.oms -- the sketch text editor. NOT compiled or run yet.
-// The cursor is drawn as a '|' inside the line, so no text measuring is needed. There is no mouse positioning,
+// The caret is a thin bar placed by character width (monospace font). There is no mouse positioning,
 // selection or clipboard; "Open in editor" opens the same file for that, and "Reload" reads it back.
 module C = import "standard/1/Canvas.oms";
 module Io = import "standard/1/c/console.oms";
@@ -184,9 +184,8 @@ struct Editor {
             let m: int = 0;
             let skip: int = 0;
             if (n == curLine) { skip = shift; }
-            for (let i: int = at + skip; i <= end && m < 120; i = i + 1) {
-                if (i == this.cur) { out[m] = '|'; m = m + 1; }
-                if (i < end) { out[m] = this.buf[i]; m = m + 1; }
+            for (let i: int = at + skip; i < end && m < 120; i = i + 1) {
+                out[m] = this.buf[i]; m = m + 1;
             }
             out[m] = 0 as char;
             let ly: float = y + (row as float) * 16.0;
@@ -195,7 +194,13 @@ struct Editor {
             let nc: u32 = 0x666A7AFF;
             if (n + 1 == errorLine) { nc = 0xFF8A80FF; }
             pen.text(x, ly, &num as char*, nc);
+            if (n + 1 == errorLine) { pen.fillRect(x + 40.0, ly - 1.0, 1800.0, 16.0, 0xFF8A8020); }
             pen.text(x + 44.0, ly, &out as char*, 0xE8E8F0FF);
+            if (n == curLine) {
+                // monospace font: the caret sits a whole number of character widths into the line
+                let cw: float = pen.textWidth("M", 1.0);
+                pen.fillRect(x + 44.0 + ((this.cur - at - skip) as float) * cw, ly, 2.0, 14.0, 0x8FA8FFFF);
+            }
             at = end + 1;
             n = n + 1;
         }
