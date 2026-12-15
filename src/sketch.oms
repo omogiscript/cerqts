@@ -1,0 +1,156 @@
+// src/sketch.oms -- a project's Arduino sketch on disk, and building it with arduino-cli. No drawing code.
+// NOT compiled or run yet.
+// Layout: projects/sketches/s_<name>/s_<name>.ino, built into build/, then copied to projects/<name>.hex.
+// arduino-cli is taken from PATH, or from the OMNISIM_ARDUINO_CLI environment variable.
+module Proc = import "standard/1/Process.oms";
+module Fs = import "standard/1/fs.oms";
+module Io = import "standard/1/c/console.oms";
+module CIO = import "standard/1/c/stdio_extra.oms";
+module CMem = import "standard/1/c/mem.oms";
+
+const LOG_MAX: int = 16384;
+
+function copyFile(from: char*, to: char*) => bool {
+    let ok: bool = false;
+    let a: void* = CIO.fopen(from, "rb");
+    if (a != nullptr) {
+        let b: void* = CIO.fopen(to, "wb");
+        if (b != nullptr) {
+            let chunk: char[4096];
+            ok = true;
+            let more: bool = true;
+            while (more) {
+                let n: u64 = CIO.fread(&chunk as void*, 1, 4096, a) as u64;
+                if (n > 0) { ok = ok && (CIO.fwrite(&chunk as void*, 1, n, b) as u64) == n; }
+                more = n == 4096;
+            }
+            CIO.fclose(b);
+        }
+        CIO.fclose(a);
+    }
+    return ok;
+}
+
+struct Builder {
+    child: Proc.Child;
+    busy: bool = false;
+    failed: bool = false;
+    finished: bool = false;      // true once after a build ends, until the caller clears it
+    errorLine: int = 0;          // line of the first compiler error in the sketch, 0 = none
+    stem: char[64];              // s_<name>, with spaces made into underscores
+    ino: char[192];
+    outDir: char[192];
+    log: char[192];
+    built: char[256];
+    target: char[128];
+    report: char[16384];         // compiler output to show
+
+    setProject(name: char*) => void {
+        this.report[0] = 0 as char; this.errorLine = 0; this.failed = false;
+        let n: int = 0;
+        this.stem[0] = 's'; this.stem[1] = '_';
+        while (name[n] != 0 as char && n < 60) {
+            let c: char = name[n];
+            if (c == ' ') { c = '_'; }
+            this.stem[n + 2] = c;
+            n = n + 1;
+        }
+        this.stem[n + 2] = 0 as char;
+        let s: char* = &this.stem as char*;
+        Io.snprintf(&this.ino as char*, 192, "projects/sketches/%s/%s.ino", s, s);
+        Io.snprintf(&this.outDir as char*, 192, "projects/sketches/%s/build", s);
+        Io.snprintf(&this.log as char*, 192, "projects/sketches/%s/build.log", s);
+        Io.snprintf(&this.built as char*, 256, "projects/sketches/%s/build/%s.ino.hex", s, s);
+        Io.snprintf(&this.target as char*, 128, "projects/%s.hex", name);
+    }
+
+    // makes the folder and, the first time, a blink sketch
+    ensureSketch() => bool {
+        let dir: char[192];
+        Io.snprintf(&dir as char*, 192, "projects/sketches/%s", &this.stem as char*);
+        Fs.createDirAll(&dir as char*);
+        let ok: bool = Fs.exists(&this.ino as char*);
+        if (!ok) {
+            let f: void* = CIO.fopen(&this.ino as char*, "wb");
+            if (f != nullptr) {
+                let text: char* = "void setup() {\n  pinMode(13, OUTPUT);\n}\n\nvoid loop() {\n  digitalWrite(13, HIGH);\n  delay(500);\n  digitalWrite(13, LOW);\n  delay(500);\n}\n";
+                let n: u64 = 0;
+                while (text[n] != 0 as char) { n = n + 1; }
+                ok = (CIO.fwrite(text as void*, 1, n, f) as u64) == n;
+                CIO.fclose(f);
+            }
+        }
+        return ok;
+    }
+
+    start() => void {
+        if (!this.busy) {
+            this.errorLine = 0;
+            this.failed = false;
+            this.finished = false;
+            if (Fs.exists(&this.built as char*)) { Fs.removeFile(&this.built as char*); }
+            let cli: char* = Proc.getEnv("OMNISIM_ARDUINO_CLI");
+            if (cli == nullptr) { cli = "arduino-cli"; }
+            let dir: char[192];
+            Io.snprintf(&dir as char*, 192, "projects/sketches/%s", &this.stem as char*);
+            let cmd: char[1024];
+            // output goes to a file, so a chatty compiler can never block on a full pipe while the window runs
+            Io.snprintf(&cmd as char*, 1024, "cmd /c \"\"%s\" compile --no-color --fqbn arduino:avr:uno --output-dir \"%s\" \"%s\" > \"%s\" 2>&1\"",
+                        cli, &this.outDir as char*, &dir as char*, &this.log as char*);
+            this.busy = Proc.spawn(&cmd as char*, Proc.SPAWN_NO_WINDOW, &this.child);
+            if (this.busy) { Io.snprintf(&this.report as char*, LOG_MAX, "%s", "Compiling..."); }
+            else { this.failed = true; Io.snprintf(&this.report as char*, LOG_MAX, "%s", "Could not start the compiler"); }
+        }
+    }
+
+    // keeps the log from its first "error" line and picks out the sketch line number
+    readLog() => void {
+        let all: char* = CMem.calloc(65536, 1) as char*;
+        let f: void* = CIO.fopen(&this.log as char*, "rb");
+        if (f != nullptr) {
+            CIO.fread(all as void*, 1, 65535, f);
+            CIO.fclose(f);
+        }
+        let from: int = 0;
+        let lineAt: int = 0;
+        let found: bool = false;
+        let i: int = 0;
+        while (all[i] != 0 as char) {
+            if (all[i] == '\n') { lineAt = i + 1; }
+            if (!found && all[i] == 'e' && all[i+1] == 'r' && all[i+2] == 'r' && all[i+3] == 'o' && all[i+4] == 'r' && all[i+5] == ':') { from = lineAt; found = true; }
+            i = i + 1;
+        }
+        // "<sketch>.ino:12:5: error:" on the line that was found
+        let k: int = from;
+        while (found && this.errorLine == 0 && all[k] != 0 as char && all[k] != '\n') {
+            if (all[k] == '.' && all[k+1] == 'i' && all[k+2] == 'n' && all[k+3] == 'o' && all[k+4] == ':') {
+                let d: int = k + 5;
+                while ((all[d] as int) >= 48 && (all[d] as int) <= 57) {
+                    this.errorLine = this.errorLine * 10 + (all[d] as int) - 48;
+                    d = d + 1;
+                }
+            }
+            k = k + 1;
+        }
+        let out: int = 0;
+        while (all[from + out] != 0 as char && out < LOG_MAX - 1) { this.report[out] = all[from + out]; out = out + 1; }
+        this.report[out] = 0 as char;
+        CMem.free(all as void*);
+    }
+
+    // call once a frame
+    poll() => void {
+        if (this.busy) {
+            let code: int = -1;
+            if (this.child.waitMs(0, &code)) {
+                this.child.close();
+                this.busy = false;
+                this.finished = true;
+                this.failed = code != 0 || !Fs.exists(&this.built as char*);
+                if (!this.failed) { this.failed = !copyFile(&this.built as char*, &this.target as char*); }
+                if (this.failed) { this.readLog(); }
+                else { Io.snprintf(&this.report as char*, LOG_MAX, "%s", "Build succeeded. Go back to the circuit and press Run."); }
+            }
+        }
+    }
+}

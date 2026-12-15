@@ -27,10 +27,46 @@ function button(win: C.Win*, pen: C.Pen2D*, x: float, y: float, w: float, label:
     return over && win.mousePressed();
 }
 
+// sine of an angle in radians, -pi..pi (series; enough for drawing)
+function sine(x: double) => double {
+    let term: double = x;
+    let sum: double = x;
+    for (let i: int = 1; i < 10; i = i + 1) {
+        term = -term * x * x / ((2 * i) as double) / ((2 * i + 1) as double);
+        sum = sum + term;
+    }
+    return sum;
+}
+
+// one bar of a seven-segment digit centred on (x, y); s = 0..7 is a..g, dp
+function drawSegment(pen: C.Pen2D*, x: float, y: float, z: float, s: int, lvl: double) => void {
+    let red: u32 = (50.0 + 205.0 * lvl) as u32;
+    let col: u32 = (red << 24) | 0x001818FF;
+    let l: float = x - 11.0 * z;
+    let r: float = x + 11.0 * z;
+    let t: float = y - 22.0 * z;
+    let b: float = y + 22.0 * z;
+    let w: float = 4.0 * z;
+    if (s == 0) { pen.line(l, t, r, t, w, col); }
+    if (s == 1) { pen.line(r, t, r, y, w, col); }
+    if (s == 2) { pen.line(r, y, r, b, w, col); }
+    if (s == 3) { pen.line(l, b, r, b, w, col); }
+    if (s == 4) { pen.line(l, y, l, b, w, col); }
+    if (s == 5) { pen.line(l, t, l, y, w, col); }
+    if (s == 6) { pen.line(l, y, r, y, w, col); }
+    if (s == 7) { pen.circle(r + 8.0 * z, b, 3.0 * z, col); }
+}
+
 // ---- part shapes (unrotated, relative to the part centre) ----
 function baseHalfW(k: int) => float {
     let w: float = 30.0;
     if (k == M.UNO) { w = 80.0; }
+    if (k == M.SERVO) { w = 30.0; }
+    if (k == M.BUZZ) { w = 22.0; }
+    if (k == M.SEG7) { w = 40.0; }
+    if (k == M.OLED) { w = 72.0; }
+    if (k == M.STRIP) { w = 80.0; }
+    if (k == M.HC595) { w = 32.0; }
     if (k == M.LED) { w = 20.0; }
     if (k == M.GND) { w = 16.0; }
     if (k == M.POT) { w = 36.0; }
@@ -38,7 +74,13 @@ function baseHalfW(k: int) => float {
 }
 function baseHalfH(k: int) => float {
     let h: float = 12.0;
-    if (k == M.UNO) { h = 60.0; }
+    if (k == M.UNO) { h = 135.0; }
+    if (k == M.SERVO) { h = 26.0; }
+    if (k == M.BUZZ) { h = 22.0; }
+    if (k == M.SEG7) { h = 52.0; }
+    if (k == M.OLED) { h = 48.0; }
+    if (k == M.STRIP) { h = 22.0; }
+    if (k == M.HC595) { h = 74.0; }
     if (k == M.LED) { h = 16.0; }
     if (k == M.GND) { h = 16.0; }
     if (k == M.POT) { h = 16.0; }
@@ -51,7 +93,13 @@ function pinDx(k: int, n: int) => float {
     if (k == M.LED) { dx = -20.0; if (n != 0) { dx = 20.0; } }
     if (k == M.GND) { dx = 0.0; }
     if (k == M.POT) { dx = -36.0; if (n == 1) { dx = 0.0; } if (n == 2) { dx = 36.0; } }
-    if (k == M.UNO) { dx = 80.0; if (n >= 7) { dx = -80.0; } }
+    if (k == M.UNO) { dx = 80.0; if (M.unoDigital(n) < 0 || M.unoAnalog(n) >= 0) { dx = -80.0; } }
+    if (k == M.SERVO) { dx = -30.0; }
+    if (k == M.BUZZ) { dx = -22.0; if (n != 0) { dx = 22.0; } }
+    if (k == M.SEG7) { dx = -40.0; if (n >= 5) { dx = 40.0; } }
+    if (k == M.OLED) { dx = -45.0 + (n as float) * 30.0; }
+    if (k == M.STRIP) { dx = -80.0; }
+    if (k == M.HC595) { dx = -32.0; if (n >= 3 && n <= 10) { dx = 32.0; } }
     return dx;
 }
 function pinDy(k: int, n: int) => float {
@@ -59,9 +107,26 @@ function pinDy(k: int, n: int) => float {
     if (k == M.GND) { dy = -16.0; }
     if (k == M.POT && n == 1) { dy = -16.0; }
     if (k == M.UNO) {
-        dy = -45.0 + (n as float) * 15.0;
-        if (n == 7) { dy = -15.0; }
-        if (n == 8) { dy = 15.0; }
+        // right side: D13 at the top down to D0.  left side: 5V, 3V3, GND, then A0..A5
+        let d: int = M.unoDigital(n);
+        if (d >= 0 && d < 14) { dy = -117.0 + ((13 - d) as float) * 18.0; }
+        if (d >= 14) { dy = -9.0 + ((d - 14) as float) * 18.0; }
+        if (n == 5) { dy = -99.0; }
+        if (n == 22) { dy = -81.0; }
+        if (n == 4) { dy = -63.0; }
+    }
+    if (k == M.SERVO) { dy = -16.0 + (n as float) * 16.0; }
+    if (k == M.SEG7) {
+        dy = -40.0 + (n as float) * 20.0;
+        if (n >= 5) { dy = -30.0 + ((n - 5) as float) * 20.0; }
+    }
+    if (k == M.OLED) { dy = -48.0; }
+    if (k == M.STRIP) { dy = -16.0 + (n as float) * 16.0; }
+    if (k == M.HC595) {
+        dy = -36.0 + (n as float) * 18.0;                                  // SER, SRCLK, RCLK
+        if (n >= 3 && n <= 10) { dy = -63.0 + ((n - 3) as float) * 18.0; }  // Q0..Q7
+        if (n == 11) { dy = 18.0; }
+        if (n == 12) { dy = 36.0; }
     }
     return dy;
 }
@@ -110,10 +175,57 @@ function fmtVal(k: int, v: double, out: char*) => void {
     }
 }
 
+// "4700", "4.7k", "1M" for a resistor; "100u", "10n", "22p" for a capacitor. 0 if it is not a value.
+function parseValue(k: int, s: char*) => double {
+    let v: double = 0.0;
+    let place: double = 0.0;             // 0 before the point, then 0.1, 0.01, ...
+    let scale: double = 1.0;
+    let digits: int = 0;
+    let ok: bool = true;
+    let ended: bool = false;             // a suffix must be the last character
+    let i: int = 0;
+    while (s[i] != 0 as char) {
+        let c: int = s[i] as int;
+        if (ended) { ok = false; }
+        else if (c >= 48 && c <= 57) {
+            let d: double = (c - 48) as double;
+            if (place == 0.0) { v = v * 10.0 + d; }
+            else { v = v + d * place; place = place / 10.0; }
+            digits = digits + 1;
+        } else if (c == 46 && place == 0.0) { place = 0.1; }
+        else {
+            ended = true;
+            if (k == M.RES && (c == 107 || c == 75)) { scale = 1000.0; }              // k K
+            else if (k == M.RES && (c == 77 || c == 109)) { scale = 1000000.0; }      // M m
+            else if (k == M.CAP && c == 117) { scale = 0.000001; }                    // u
+            else if (k == M.CAP && c == 110) { scale = 0.000000001; }                 // n
+            else if (k == M.CAP && c == 112) { scale = 0.000000000001; }              // p
+            else { ok = false; }
+        }
+        i = i + 1;
+    }
+    let out: double = 0.0;
+    if (ok && digits > 0) { out = v * scale; }
+    return out;
+}
+
+// keeps a resistor or capacitor inside what the solver is used with
+function clampValue(k: int, v: double) => double {
+    let out: double = v;
+    if (k == M.RES) { if (out < 1.0) { out = 1.0; } if (out > 10000000.0) { out = 10000000.0; } }
+    if (k == M.CAP) { if (out < 0.000000000001) { out = 0.000000000001; } if (out > 0.01) { out = 0.01; } }
+    return out;
+}
+
+const TYPE_NONE: int = 0;
+const TYPE_VALUE: int = 1;       // typing the value of the selected part
+const TYPE_SERIAL: int = 2;      // typing a line to send to the chip
+
 struct Board {
     parts: L.List<M.Part>;
     wires: L.List<M.Wire>;
     history: L.List<char*>;      // JSON snapshots for undo
+    future: L.List<char*>;       // snapshots taken back by undo, for redo
     rig: R.Rig;
     hexPath: char[128];          // projects/<name>.hex, set by the app; used by Run when the file exists
     fw: char* = "built-in demo"; // what the last Run loaded
@@ -133,20 +245,24 @@ struct Board {
     held: int = -1;              // button held down by the mouse (run mode)
     potDrag: int = -1;           // pot being turned by the mouse (run mode)
     probeMode: bool = false;
+    typing: int = 0;             // TYPE_*; while not 0 the keyboard goes to the text box, not to shortcuts
+    text: char[64];
+    textLen: int = 0;
     last: i64 = 0;
 
     reset() => void {
         this.sel = -1; this.selWire = -1; this.wireFrom = -1; this.drag = false; this.held = -1; this.potDrag = -1;
+        this.typing = TYPE_NONE; this.textLen = 0; this.text[0] = 0 as char;
     }
 
-    dropHistory() => void {
+    dropList(list: L.List<char*>*) => void {
         let i: u64 = 0;
-        while (i < this.history.len) { CMem.free(this.history.data[i] as void*); i = i + 1; }
-        this.history.clear();
+        while (i < list.len) { CMem.free(list.data[i] as void*); i = i + 1; }
+        list.clear();
     }
 
     clear() => void {
-        this.parts.clear(); this.wires.clear(); this.dropHistory(); this.reset();
+        this.parts.clear(); this.wires.clear(); this.dropList(&this.history); this.dropList(&this.future); this.reset();
         this.rig.stop();
         this.rig.setProbe(-1);
         this.probeMode = false;
@@ -267,25 +383,45 @@ struct Board {
         return ok;
     }
 
-    snapshot() => void {
+    // the project as a heap string; the caller frees it
+    capture() => char* {
         let s: Str.String;
         this.toText(&s);
         let n: u64 = s.length() + 1;
         let copy: char* = CMem.calloc(n, 1) as char*;
         CIO.snprintf(copy, n, "%s", s.cstr());
-        this.history.push(copy);
+        return copy;
+    }
+
+    // call before every edit; a new edit ends the redo chain
+    snapshot() => void {
+        this.history.push(this.capture());
+        this.dropList(&this.future);
+    }
+
+    // replace the project with a snapshot, keeping the view and the probe
+    restore(text: char*) => void {
+        let px: float = this.panX;
+        let py: float = this.panY;
+        let z: float = this.zoom;
+        this.fromText(text);
+        this.panX = px; this.panY = py; this.zoom = z;
+        CMem.free(text as void*);
     }
 
     undo() => void {
         if (this.history.len > 0) {
+            this.future.push(this.capture());
             this.history.len = this.history.len - 1;
-            let text: char* = this.history.data[this.history.len];
-            let px: float = this.panX;
-            let py: float = this.panY;
-            let z: float = this.zoom;
-            this.fromText(text);
-            this.panX = px; this.panY = py; this.zoom = z;
-            CMem.free(text as void*);
+            this.restore(this.history.data[this.history.len]);
+        }
+    }
+
+    redo() => void {
+        if (this.future.len > 0) {
+            this.history.push(this.capture());
+            this.future.len = this.future.len - 1;
+            this.restore(this.future.data[this.future.len]);
         }
     }
 
@@ -375,9 +511,7 @@ struct Board {
             if (k == M.RES || k == M.CAP) {
                 this.snapshot();
                 let v: double = stepE12(this.parts.data[this.sel].val as double, dir);
-                if (k == M.RES) { if (v < 1.0) { v = 1.0; } if (v > 10000000.0) { v = 10000000.0; } }
-                if (k == M.CAP) { if (v < 0.000000000001) { v = 0.000000000001; } if (v > 0.01) { v = 0.01; } }
-                this.parts.data[this.sel].val = v as float;
+                this.parts.data[this.sel].val = clampValue(k, v) as float;
             } else if (k == M.POT) {
                 let p: float = this.parts.data[this.sel].pos + (dir as float) * 0.05;
                 if (p < 0.0) { p = 0.0; }
@@ -465,6 +599,48 @@ struct Board {
         }
     }
 
+    startTyping(what: int) => void {
+        this.typing = what;
+        this.textLen = 0;
+        this.text[0] = 0 as char;
+        this.note = "";
+    }
+
+    // Enter applies, Esc cancels
+    typeInput(win: C.Win*) => void {
+        let t: char* = win.typedText();
+        let i: int = 0;
+        while (t[i] != 0 as char) {
+            let c: int = t[i] as int;
+            if (c >= 32 && c < 127 && this.textLen < 63) { this.text[this.textLen] = t[i]; this.textLen = this.textLen + 1; }
+            i = i + 1;
+        }
+        if (win.backspace() && this.textLen > 0) { this.textLen = this.textLen - 1; }
+        this.text[this.textLen] = 0 as char;
+        if (win.keyPressed(256)) { this.typing = TYPE_NONE; }
+        else if (win.keyPressed(257)) {
+            if (this.typing == TYPE_VALUE && this.sel >= 0) {
+                let k: int = this.parts.data[this.sel].kind;
+                let v: double = parseValue(k, &this.text as char*);
+                if (v > 0.0) {
+                    this.snapshot();
+                    this.parts.data[this.sel].val = clampValue(k, v) as float;
+                    this.note = "";
+                } else { this.note = "Not a value. Try 4.7k, 1M, 100u or 10n"; }
+            }
+            if (this.typing == TYPE_SERIAL && this.rig.running()) {
+                let sent: bool = true;
+                for (let n: int = 0; n <= this.textLen; n = n + 1) {
+                    let b: int = 10;                               // the line ends with a newline
+                    if (n < this.textLen) { b = this.text[n] as int; }
+                    if (sent) { sent = this.rig.sess.cpu.serialSend(b); }
+                }
+                if (!sent) { this.note = "The chip's receive buffer is full"; }
+            }
+            this.typing = TYPE_NONE;
+        }
+    }
+
     input(win: C.Win*) => void {
         let mx: float = win.mx;
         let my: float = win.my;
@@ -484,6 +660,10 @@ struct Board {
                 this.panY = my - (my - this.panY) * f;
                 this.zoom = z;
             }
+        }
+        if (this.typing != TYPE_NONE) {
+            if (!win.mousePressed()) { this.typeInput(win); return; }
+            this.typing = TYPE_NONE;                                 // a click cancels, then acts as usual
         }
         if (win.mousePressed() && mx > 130.0 && my > 48.0) { this.press(mx, my); }
         if (this.drag && win.mouseDown() && this.sel >= 0) {
@@ -515,8 +695,14 @@ struct Board {
         if (win.keyPressed(80)) { this.probeMode = !this.probeMode; }   // P
         if (win.keyPressed(261) || win.backspace()) { this.erase(); }
         if (win.ctrlDown() && win.keyPressed(90)) { this.undo(); }
+        if (win.ctrlDown() && win.keyPressed(89)) { this.redo(); }    // Ctrl+Y
         if (win.keyPressed(256)) { this.reset(); this.probeMode = false; }
         if (win.keyPressed(32)) { this.toggle(); }
+        if (win.keyPressed(257) && this.sel >= 0) {                  // Enter: type a value
+            let k: int = this.parts.data[this.sel].kind;
+            if (k == M.RES || k == M.CAP) { this.startTyping(TYPE_VALUE); }
+        }
+        if (win.keyPressed(84) && this.rig.running()) { this.startTyping(TYPE_SERIAL); }   // T
     }
 
     // Run loads projects/<name>.hex when it exists, else the built-in demo
@@ -565,6 +751,15 @@ struct Board {
                 let red: u32 = (80.0 + 175.0 * this.brightness(i)) as u32;
                 col = (red << 24) | 0x002020FF;
             }
+            if (k == M.SERVO) { col = 0x1F5FA8FF; label = ""; }
+            if (k == M.BUZZ) {
+                col = 0x2A2A2AFF; label = "BZ";
+                if (this.rig.running() && (this.rig.powered[i] || this.rig.hz[i] > 0)) { col = 0xB8860BFF; }
+            }
+            if (k == M.SEG7) { col = 0x15161CFF; label = ""; }
+            if (k == M.OLED) { col = 0x123A6BFF; label = ""; }
+            if (k == M.STRIP) { col = 0x20222AFF; label = ""; }
+            if (k == M.HC595) { col = 0x222222FF; label = "595"; }
             pen.fillRoundRect(x - w, y - h, w * 2.0, h * 2.0, 5.0, col);
             if (k == M.BTN) {
                 let cap: u32 = 0xB0B4C8FF;
@@ -578,8 +773,62 @@ struct Board {
                 if (this.parts.data[i].rot % 2 == 0) { kx = x + (2.0 * p - 1.0) * (w - 8.0 * z); ky = y + h * 0.45; }
                 else { ky = y + (2.0 * p - 1.0) * (h - 8.0 * z); kx = x + w * 0.45; }
                 pen.circle(kx, ky, 5.0 * z, 0xFFD54FFF);
+            } else if (k == M.SERVO) {
+                // horn: 0 degrees points left, 90 up, 180 right
+                let a: int = 90;
+                if (this.rig.running()) { a = this.rig.angle[i]; }
+                let rad: double = ((a - 90) as double) * 0.0174532925;
+                let ex: float = x + (sine(rad) as float) * 20.0 * z;
+                let ey: float = y - (sine(1.5707963268 - rad) as float) * 20.0 * z;
+                pen.line(x, y, ex, ey, 4.0 * z, 0xFFFFFFFF);
+                pen.circle(x, y, 6.0 * z, 0xD0D4E0FF);
+                let t: char[24];
+                Io.snprintf(&t as char*, 24, "%d deg", a);
+                pen.text(x - w, y + h + 4.0, &t as char*, 0xB0B4C8FF);
+            } else if (k == M.OLED) {
+                // the screen is always upright, one rectangle per run of lit pixels in a row
+                let s: float = z;
+                if (this.parts.data[i].rot % 2 == 1) { s = z * 0.6; }
+                let ox: float = x - 64.0 * s;
+                let oy: float = y - 32.0 * s;
+                pen.fillRect(ox, oy, 128.0 * s, 64.0 * s, 0x000000FF);
+                let d: int = this.rig.dev[i];
+                if (this.rig.running() && d >= 0 && this.rig.powered[i]) {
+                    for (let row: int = 0; row < 64; row = row + 1) {
+                        let start: int = -1;
+                        for (let cx: int = 0; cx <= 128; cx = cx + 1) {
+                            let lit: bool = false;
+                            if (cx < 128) { lit = ((this.rig.oled[d].fb[(row / 8) * 128 + cx] as int) & (1 << (row % 8))) != 0; }
+                            if (lit && start < 0) { start = cx; }
+                            if (!lit && start >= 0) {
+                                pen.fillRect(ox + (start as float) * s, oy + (row as float) * s, ((cx - start) as float) * s, s, 0x8FD8FFFF);
+                                start = -1;
+                            }
+                        }
+                    }
+                }
+            } else if (k == M.STRIP) {
+                let d: int = this.rig.dev[i];
+                for (let n: int = 0; n < 8; n = n + 1) {
+                    let col2: u32 = 0x3A3A3AFF;
+                    if (this.rig.running() && d >= 0 && this.rig.powered[i]) { col2 = this.rig.strip[d].rgb[n]; }
+                    let off: float = (-56.0 + (n as float) * 16.0) * z;
+                    if (this.parts.data[i].rot % 2 == 0) { pen.circle(x + off, y, 6.0 * z, col2); }
+                    else { pen.circle(x, y + off, 6.0 * z, col2); }
+                }
+            } else if (k == M.SEG7) {
+                for (let s: int = 0; s < 8; s = s + 1) {
+                    let lvl: double = 0.0;
+                    if (this.rig.running()) { lvl = this.rig.segLvl[i * 8 + s]; }
+                    drawSegment(pen, x, y, z, s, lvl);
+                }
             } else {
                 pen.text(x - 12.0, y - 6.0, label, 0xFFFFFFFF);
+                if (k == M.BUZZ && this.rig.running() && this.rig.hz[i] > 0) {
+                    let t: char[24];
+                    Io.snprintf(&t as char*, 24, "%d Hz", this.rig.hz[i]);
+                    pen.text(x - w, y + h + 4.0, &t as char*, 0xB0B4C8FF);
+                }
             }
             if (k == M.RES || k == M.CAP) {
                 let t: char[24];
@@ -620,24 +869,31 @@ struct Board {
         if (button(win, pen, 10.0, 200.0, 110.0, "Button")) { this.add(M.BTN, win); }
         if (button(win, pen, 10.0, 236.0, 110.0, "Pot")) { this.add(M.POT, win); }
         if (button(win, pen, 10.0, 272.0, 110.0, "Ground")) { this.add(M.GND, win); }
+        if (button(win, pen, 10.0, 308.0, 110.0, "Servo")) { this.add(M.SERVO, win); }
+        if (button(win, pen, 10.0, 344.0, 110.0, "Buzzer")) { this.add(M.BUZZ, win); }
+        if (button(win, pen, 10.0, 380.0, 110.0, "7-segment")) { this.add(M.SEG7, win); }
+        if (button(win, pen, 10.0, 416.0, 110.0, "OLED")) { this.add(M.OLED, win); }
+        if (button(win, pen, 10.0, 452.0, 110.0, "LED strip")) { this.add(M.STRIP, win); }
+        if (button(win, pen, 10.0, 488.0, 110.0, "74HC595")) { this.add(M.HC595, win); }
         let run: char* = "Run";
         if (this.rig.running()) { run = "Stop"; }
-        if (button(win, pen, 10.0, 324.0, 110.0, run)) { this.toggle(); }
-        if (button(win, pen, 10.0, 360.0, 110.0, "Undo")) { this.undo(); }
+        if (button(win, pen, 10.0, 532.0, 110.0, run)) { this.toggle(); }
+        if (button(win, pen, 10.0, 568.0, 110.0, "Undo")) { this.undo(); }
+        if (button(win, pen, 10.0, 604.0, 110.0, "Redo")) { this.redo(); }
         let probe: char* = "Probe";
         if (this.probeMode) { probe = "Pick a pin"; }
-        if (button(win, pen, 10.0, 396.0, 110.0, probe)) { this.probeMode = !this.probeMode; }
+        if (button(win, pen, 10.0, 640.0, 110.0, probe)) { this.probeMode = !this.probeMode; }
 
-        pen.text(300.0, 8.0, "Click pin, then pin: wire   R: rotate   Del: delete   Space: run   P: probe   Up/Down: value", 0x9A9AB0FF);
-        pen.text(300.0, 28.0, "Running: click a button to press it, drag on a pot to turn it", 0x666A7AFF);
+        pen.text(300.0, 8.0, "Click pin, then pin: wire   R: rotate   Del: delete   Space: run   P: probe   Up/Down: value   Ctrl+Z/Y: undo/redo", 0x9A9AB0FF);
+        pen.text(300.0, 28.0, "Enter: type a R/C value.   Running: click a button, drag a pot, T: send serial text", 0x666A7AFF);
 
         // warnings, most important first
         let wy: float = H - 22.0;
-        if ((this.rig.nl.warn & N.W_SHORT) != 0) { pen.text(140.0, wy, "Short circuit: the Uno 5V pin is joined to ground", 0xFF8A80FF); wy = wy - 16.0; }
+        if ((this.rig.nl.warn & N.W_SHORT) != 0) { pen.text(140.0, wy, "Short circuit: an Uno power pin is joined to ground", 0xFF8A80FF); wy = wy - 16.0; }
         if ((this.rig.nl.warn & N.W_NOGROUND) != 0) { pen.text(140.0, wy, "No ground: add a Ground part or an Uno", 0xFFB74DFF); wy = wy - 16.0; }
         if ((this.rig.nl.warn & N.W_TOOBIG) != 0) { pen.text(140.0, wy, "Too many nets for the solver", 0xFFB74DFF); wy = wy - 16.0; }
         if ((this.rig.nl.warn & N.W_FULL) != 0) { pen.text(140.0, wy, "Too many parts for the solver", 0xFFB74DFF); wy = wy - 16.0; }
-        if (this.rig.hot) { pen.text(140.0, wy, "An LED is carrying over 40 mA: add a resistor", 0xFFB74DFF); wy = wy - 16.0; }
+        if (this.rig.hot) { pen.text(140.0, wy, "An LED or segment is carrying over 40 mA: add a resistor", 0xFFB74DFF); wy = wy - 16.0; }
         if (this.rig.solveFail > 0) { pen.text(140.0, wy, "The solver did not converge for some steps", 0xFFB74DFF); wy = wy - 16.0; }
         if (this.note[0] != 0 as char) { pen.text(140.0, wy, this.note, 0xFF8A80FF); wy = wy - 16.0; }
 
@@ -658,6 +914,14 @@ struct Board {
         let status: char[160];
         Io.snprintf(&status as char*, 160, "Firmware: %s", this.fw);
         pen.text(140.0, 56.0, &status as char*, 0x9A9AB0FF);
+
+        if (this.typing != TYPE_NONE) {
+            let prompt: char* = "Value (Enter to set, Esc to cancel)";
+            if (this.typing == TYPE_SERIAL) { prompt = "Send to serial (Enter to send, Esc to cancel)"; }
+            pen.fillRoundRect(140.0, 80.0, 420.0, 52.0, 6.0, 0x1B1D26FF);
+            pen.text(150.0, 88.0, prompt, 0x9A9AB0FF);
+            pen.text(150.0, 110.0, &this.text as char*, 0xFFFFFFFF);
+        }
 
         // scope for the probed pin
         if (this.rig.probeSlot >= 0) {

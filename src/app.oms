@@ -6,6 +6,9 @@ module Fs = import "standard/1/fs.oms";
 module L = import "standard/1/List.oms";
 module Io = import "standard/1/c/console.oms";
 module B = import "board.oms";
+module Sk = import "sketch.oms";
+module Ed = import "editor.oms";
+module Proc = import "standard/1/Process.oms";
 
 
 const MAX_PROJECTS: int = 12;
@@ -21,6 +24,9 @@ struct App {
     confirm: int = -1;           // project waiting for a second Delete click
     board: B.Board;
     message: char* = "";
+    build: Sk.Builder;
+    editor: Ed.Editor;
+    coding: bool = false;        // the sketch editor is showing instead of the circuit
 
     name(i: int) => char* { return (&this.names as char*) + i * NAME_LEN; }
 
@@ -129,13 +135,91 @@ struct App {
         }
     }
 
-    workspace(win: C.Win*, pen: C.Pen2D*) => void {
-        this.board.frame(win, pen);
-        pen.text(116.0, 17.0, &this.current as char*, 0xE8E8F0FF);
-        if (this.button(win, pen, 8.0, 8.0, 90.0, "< Home")) {
-            if (this.save()) { this.isOpen = false; this.message = ""; this.refresh(); }
+    openCode() => void {
+        if (!this.build.busy) { this.build.setProject(&this.current as char*); }
+        if (this.build.ensureSketch()) {
+            this.editor.load(&this.build.ino as char*);
+            this.coding = true;
         }
-        if (win.ctrlDown() && win.keyPressed(83)) { this.save(); }
+    }
+
+    // saves edits, or picks up changes made outside, then compiles
+    compile() => void {
+        if (!this.build.busy) {
+            let ready: bool = true;
+            if (this.editor.dirty) { ready = this.editor.save(&this.build.ino as char*); }
+            else { this.editor.load(&this.build.ino as char*); }
+            if (ready) { this.build.start(); }
+        }
+    }
+
+    code(win: C.Win*, pen: C.Pen2D*) => void {
+        let W: float = win.width() as float;
+        let H: float = win.height() as float;
+        this.editor.input(win);
+        this.editor.draw(pen, 16.0, 56.0, H - 56.0 - 150.0, this.build.errorLine);
+
+        // compiler output: the first lines of the report
+        let top: float = H - 142.0;
+        pen.fillRect(0.0, top - 4.0, W, 146.0, 0x1B1D26FF);
+        let color: u32 = 0x9A9AB0FF;
+        if (this.build.failed) { color = 0xFF8A80FF; }
+        let i: int = 0;
+        for (let row: int = 0; row < 8 && this.build.report[i] != 0 as char; row = row + 1) {
+            let line: char[160];
+            let m: int = 0;
+            while (this.build.report[i] != 0 as char && this.build.report[i] != '\n') {
+                if (m < 159 && this.build.report[i] != '\r') { line[m] = this.build.report[i]; m = m + 1; }
+                i = i + 1;
+            }
+            if (this.build.report[i] == '\n') { i = i + 1; }
+            line[m] = 0 as char;
+            pen.text(16.0, top + (row as float) * 16.0, &line as char*, color);
+        }
+
+        if (!this.editor.ok) { pen.text(120.0, 17.0, "Sketch not loaded (missing or over 32 KB). Use Notepad.", 0xFF8A80FF); }
+        else if (this.editor.dirty) { pen.text(120.0, 17.0, "unsaved", 0xFFB74DFF); }
+
+        let label: char* = "Build";
+        if (this.build.busy) { label = "Building"; }
+        if (this.button(win, pen, W - 320.0, 8.0, 100.0, label) || (win.ctrlDown() && win.keyPressed(66))) { this.compile(); }
+        if (this.button(win, pen, W - 212.0, 8.0, 100.0, "Notepad")) {
+            this.editor.save(&this.build.ino as char*);
+            let cmd: char[256];
+            Io.snprintf(&cmd as char*, 256, "notepad \"%s\"", &this.build.ino as char*);
+            let child: Proc.Child;
+            if (Proc.spawn(&cmd as char*, 0, &child)) { child.close(); }
+        }
+        if (this.button(win, pen, W - 104.0, 8.0, 96.0, "Reload")) { this.editor.load(&this.build.ino as char*); }
+    }
+
+    workspace(win: C.Win*, pen: C.Pen2D*) => void {
+        let ran: bool = this.build.busy;
+        this.build.poll();
+        if (ran && this.build.finished) {
+            if (!this.build.failed) { this.board.rig.stop(); }              // so the next Run loads the new HEX
+            else if (this.build.errorLine > 0) { this.editor.goTo(this.build.errorLine); }
+            this.build.finished = false;
+        }
+        if (this.coding) { this.code(win, pen); }
+        else {
+            this.board.frame(win, pen);
+            if (this.button(win, pen, (win.width() as float) - 104.0, 56.0, 96.0, "Code")) { this.openCode(); }
+        }
+        pen.text(116.0, 34.0, &this.current as char*, 0xE8E8F0FF);
+        let back: char* = "< Home";
+        if (this.coding) { back = "< Circuit"; }
+        if (this.button(win, pen, 8.0, 8.0, 100.0, back)) {
+            if (this.coding) {
+                if (this.editor.save(&this.build.ino as char*)) { this.coding = false; }
+            }
+            else if (this.build.busy) { this.board.note = "Wait for the build to finish"; }
+            else if (this.save()) { this.isOpen = false; this.message = ""; this.refresh(); }
+        }
+        if (win.ctrlDown() && win.keyPressed(83)) {
+            this.save();
+            if (this.coding) { this.editor.save(&this.build.ino as char*); }
+        }
     }
 }
 
@@ -158,6 +242,7 @@ function run() => int {
         }
         canvas.present();
     }
+    if (app.coding) { app.editor.save(&app.build.ino as char*); }
     if (app.isOpen) { app.save(); }
     canvas.quit();
     return 0;

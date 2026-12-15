@@ -4,18 +4,18 @@
 module M = import "model.oms";
 module L = import "standard/1/List.oms";
 
-const GROUND: int = 2048;        // MAX_PARTS * SLOTS
+const GROUND: int = 4096;        // MAX_PARTS * SLOTS
 const MAX_NODES: int = 40;       // spice.oms allows 48 unknowns in total; the rest are branch currents
 
 const W_NOGROUND: int = 1;       // parts but no Ground part and no Uno
-const W_SHORT: int = 2;          // an Uno 5V pin is on the ground net
+const W_SHORT: int = 2;          // an Uno 5V or 3V3 pin is on the ground net
 const W_TOOBIG: int = 4;         // more nets than MAX_NODES
 const W_FULL: int = 8;           // more parts than MAX_PARTS, or the solver ran out of elements
 
 struct Netlist {
-    uf: int[2049];
-    cnt: int[2049];              // pins in each net, counted at its root
-    num: int[2049];              // solver node number of a net, -1 = not given one yet
+    uf: int[4097];
+    cnt: int[4097];              // pins in each net, counted at its root
+    num: int[4097];              // solver node number of a net, -1 = not given one yet
     nodes: int = 0;              // non-ground nodes handed out
     parts: int = 0;
     warn: int = 0;
@@ -62,7 +62,7 @@ struct Netlist {
         }
         if (np > 0 && !hasGround) { this.warn = this.warn | W_NOGROUND; }
         for (let i: int = 0; i < np; i = i + 1) {
-            if (parts.data[i].kind == M.UNO && this.root(i * M.SLOTS + 5) == this.root(GROUND)) { this.warn = this.warn | W_SHORT; }
+            if (parts.data[i].kind == M.UNO && (this.root(i * M.SLOTS + 5) == this.root(GROUND) || this.root(i * M.SLOTS + 22) == this.root(GROUND))) { this.warn = this.warn | W_SHORT; }
         }
     }
 

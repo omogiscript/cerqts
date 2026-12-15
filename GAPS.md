@@ -12,18 +12,32 @@
 ## Unverified code (nothing below has been compiled or run)
 - `model.oms`, `netlist.oms`, `rig.oms`, the new `board.oms`, the `session.oms` serial history and `tests/avr_instr/netlist_test.oms` / `rig_test.oms` were written without an engine. Expect compile errors; send the first one and fix in small steps.
 - APIs used that no file in this repo proves: `Fs.exists`, `Win.keyPressed(264/265)`, `Pen2D.circle`, `Io.snprintf` with `double` arguments, `L.List<M.Part>*` as a parameter type (module-qualified type argument through a pointer).
+- Servo, buzzer, seven-segment, redo and the full Uno pin set were added without an engine. New forms to watch: `P.Meter[16]` (array of a struct from another module), `bool[128]`, `&this.meter[n]`, `&this.history` passed as `L.List<char*>*`.
 - cpu.oms changes and periph_test.oms have not been compiled or run (unchanged from before).
+
+- `sketch.oms`, `editor.oms` and the Code view in `app.oms` were added without an engine. They use `standard/1/Process.oms` (`spawn`, `Child.waitMs`, `getEnv`), character literals such as '\\n', and a 32 KB array local.
+
+## Sketch build
+- Needs arduino-cli with the arduino:avr core installed; neither is bundled. Windows only (`cmd /c`, Notepad).
+- Deleting a project leaves its sketch folder; a new project with the same name picks it up.
+- A failed build keeps the previous `projects/<name>.hex`, so Run uses the old program.
+- The editor has no mouse cursor placement, selection, clipboard, undo or highlighting. ASCII typing only.
 
 ## Simulator (not a language gap)
 - Chip and circuit run in 1 ms slices. A PWM pin is its duty over the slice, not its edges, so a fast PWM into an RC filter is averaged, and a PWM LED's current is the average of 1 ms solves.
 - LEDs, the scope and the ADC only work while Run is on; with the chip stopped the Uno 5V rail is not simulated.
 - Chip pin model: outputs 25 ohm, 5V rail 1 ohm, input pull-up 30 kohm, digital input threshold 2.5 V. A0 and A1 read a voltage and draw no current. The ADC reference is whatever cpu.oms uses (not rechecked).
 - Rebuilding the circuit (any wire or part kind change) empties the capacitors.
-- Only Uno pins D13, D12, D9, D8, D2, A0, A1, GND and 5V exist. D3-D7, D10, D11, A2-A5, 3V3 and VIN are not on the part yet.
-- Pot is fixed at 10 kohm, resistor and capacitor values step in E12 with the arrow keys; there is no text entry for a value yet.
+- The Uno part has D0-D13, A0-A5, 5V, 3V3 and GND; VIN is missing. D0/D1 as serial lines are not driven onto the circuit (not checked).
+- Servo and buzzer read their signal only when it is wired straight to an Uno pin (not through a resistor or transistor), and draw no current. At most 16 of them.
+- OLED, LED strip and 74HC595 were also added without an engine. More new forms: `D.Shift[4]`, `O.Oled[2]`, `&this.lv as int*`, reading `this.rig.oled[d].fb[..]`.
+- OLED works only with SDA on A4 and SCL on A5, address 0x3C, horizontal addressing (at most 2). Strip is 8 WS2812 pixels with no DOUT. 74HC595 has no OE, MR or QH' (so no chaining); its inputs must be wired straight to Uno pins. At most 4 strips and 4 chips; parts past a limit do nothing.
+- The strip and the display draw no current.
+- The buzzer is silent: it lights up and shows the tone frequency. Sound needs an audio API that nothing in this repo proves.
+- Pot is fixed at 10 kohm, resistor and capacitor values step in E12 with the arrow keys; Enter on a selected resistor or capacitor types a value.
 - A button is a plain switch. A mouse press only reaches it while Run is on.
-- HEX loading: Run uses `projects/<name>.hex` if it exists, else the built-in demo. There is no file picker and no in-app compile (milestone 4).
+- HEX loading: Run uses `projects/<name>.hex` if it exists, else the built-in demo. There is no file picker.
 - Missing in cpu.oms: TWI, SPI, watchdog, EEPROM, input capture, ADC auto-trigger, RX overrun, sleep.
 - USART timing assumes 8N1.
-- Serial monitor is read-only (no sending text to the chip).
+- Serial: T sends one typed line plus a newline (ASCII only); sent text is not echoed in the monitor.
 - The solver still has the fixed limits (160 elements, 48 unknowns); the editor allows 40 nets and 128 parts and warns past them.

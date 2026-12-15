@@ -8,8 +8,14 @@ const GND: int = 3;
 const BTN: int = 4;
 const POT: int = 5;
 const CAP: int = 6;
+const SERVO: int = 7;
+const BUZZ: int = 8;
+const SEG7: int = 9;     // one digit, common cathode
+const OLED: int = 10;    // SSD1306 128x64, I2C address 0x3C
+const STRIP: int = 11;   // 8 WS2812 pixels
+const HC595: int = 12;
 
-const SLOTS: int = 16;          // pin slots per part: node id = part * SLOTS + pin
+const SLOTS: int = 32;          // pin slots per part: node id = part * SLOTS + pin
 const MAX_PARTS: int = 128;
 
 // val: ohms (RES, POT end to end) or farads (CAP).  pos: pot wiper, 0..1.  down: button held (not saved).
@@ -18,29 +24,63 @@ struct Wire { a: int = 0; ap: int = 0; b: int = 0; bp: int = 0; }
 
 function pins(kind: int) => int {
     let n: int = 2;
-    if (kind == UNO) { n = 9; }
+    if (kind == UNO) { n = 23; }
     if (kind == GND) { n = 1; }
-    if (kind == POT) { n = 3; }
+    if (kind == POT || kind == SERVO) { n = 3; }
+    if (kind == SEG7) { n = 9; }
+    if (kind == OLED) { n = 4; }
+    if (kind == STRIP) { n = 3; }
+    if (kind == HC595) { n = 13; }
     return n;
 }
 
-// Uno pins: 0 D13, 1 D12, 2 D9, 3 D8, 4 GND, 5 5V, 6 D2, 7 A0, 8 A1
-// Pot pins: 0 A, 1 W (wiper), 2 B.   LED: 0 anode, 1 cathode.
+// Uno pins (the first nine keep their numbers so saved wires stay valid):
+//   0 D13, 1 D12, 2 D9, 3 D8, 4 GND, 5 5V, 6 D2, 7 A0, 8 A1,
+//   9 D11, 10 D10, 11 D7, 12 D6, 13 D5, 14 D4, 15 D3, 16 D1, 17 D0, 18..21 A2..A5, 22 3V3
+// Pot: 0 A, 1 W (wiper), 2 B.   LED, buzzer: 0 +, 1 -.   Servo: 0 SIG, 1 V+, 2 GND.
+// Seven segment: 0..6 a..g, 7 dp, 8 COM (cathode).
+// OLED: 0 VCC, 1 GND, 2 SCL, 3 SDA.   Strip: 0 DIN, 1 5V, 2 GND.
+// 74HC595: 0 SER, 1 SRCLK, 2 RCLK, 3..10 Q0..Q7, 11 VCC, 12 GND.
+function unoName(i: int) => char* {
+    let s: char* = "D13";
+    if (i == 1) { s = "D12"; } if (i == 2) { s = "D9"; }  if (i == 3) { s = "D8"; }
+    if (i == 4) { s = "GND"; } if (i == 5) { s = "5V"; }  if (i == 6) { s = "D2"; }
+    if (i == 7) { s = "A0"; }  if (i == 8) { s = "A1"; }  if (i == 9) { s = "D11"; }
+    if (i == 10) { s = "D10"; } if (i == 11) { s = "D7"; } if (i == 12) { s = "D6"; }
+    if (i == 13) { s = "D5"; } if (i == 14) { s = "D4"; } if (i == 15) { s = "D3"; }
+    if (i == 16) { s = "D1"; } if (i == 17) { s = "D0"; } if (i == 18) { s = "A2"; }
+    if (i == 19) { s = "A3"; } if (i == 20) { s = "A4"; } if (i == 21) { s = "A5"; }
+    if (i == 22) { s = "3V3"; }
+    return s;
+}
+
+function segName(i: int) => char* {
+    let s: char* = "a";
+    if (i == 1) { s = "b"; } if (i == 2) { s = "c"; } if (i == 3) { s = "d"; }
+    if (i == 4) { s = "e"; } if (i == 5) { s = "f"; } if (i == 6) { s = "g"; }
+    if (i == 7) { s = "dp"; } if (i == 8) { s = "COM"; }
+    return s;
+}
+
+function chipName(i: int) => char* {
+    let s: char* = "SER";
+    if (i == 1) { s = "SRCLK"; } if (i == 2) { s = "RCLK"; } if (i == 3) { s = "Q0"; }
+    if (i == 4) { s = "Q1"; }    if (i == 5) { s = "Q2"; }   if (i == 6) { s = "Q3"; }
+    if (i == 7) { s = "Q4"; }    if (i == 8) { s = "Q5"; }   if (i == 9) { s = "Q6"; }
+    if (i == 10) { s = "Q7"; }   if (i == 11) { s = "VCC"; } if (i == 12) { s = "GND"; }
+    return s;
+}
+
 function pinName(kind: int, i: int) => char* {
     let s: char* = "";
-    if (kind == LED) { s = "+"; if (i == 1) { s = "-"; } }
+    if (kind == LED || kind == BUZZ) { s = "+"; if (i == 1) { s = "-"; } }
     if (kind == POT) { s = "A"; if (i == 1) { s = "W"; } if (i == 2) { s = "B"; } }
-    if (kind == UNO) {
-        s = "D13";
-        if (i == 1) { s = "D12"; }
-        if (i == 2) { s = "D9"; }
-        if (i == 3) { s = "D8"; }
-        if (i == 4) { s = "GND"; }
-        if (i == 5) { s = "5V"; }
-        if (i == 6) { s = "D2"; }
-        if (i == 7) { s = "A0"; }
-        if (i == 8) { s = "A1"; }
-    }
+    if (kind == SERVO) { s = "SIG"; if (i == 1) { s = "V+"; } if (i == 2) { s = "GND"; } }
+    if (kind == SEG7) { s = segName(i); }
+    if (kind == OLED) { s = "VCC"; if (i == 1) { s = "GND"; } if (i == 2) { s = "SCL"; } if (i == 3) { s = "SDA"; } }
+    if (kind == STRIP) { s = "DIN"; if (i == 1) { s = "5V"; } if (i == 2) { s = "GND"; } }
+    if (kind == HC595) { s = chipName(i); }
+    if (kind == UNO) { s = unoName(i); }
     return s;
 }
 
@@ -52,20 +92,40 @@ function defaultVal(kind: int) => float {
     return v;
 }
 
-// AVR port index (0 = B, 1 = C, 2 = D) and bit of an Uno digital pin; -1 for pins that are not digital
+// Arduino digital number of an Uno pin slot (A0..A5 are 14..19); -1 for power pins
+function unoDigital(p: int) => int {
+    let d: int = -1;
+    if (p == 0) { d = 13; } if (p == 1) { d = 12; } if (p == 2) { d = 9; }  if (p == 3) { d = 8; }
+    if (p == 6) { d = 2; }  if (p == 7) { d = 14; } if (p == 8) { d = 15; } if (p == 9) { d = 11; }
+    if (p == 10) { d = 10; }
+    if (p >= 11 && p <= 15) { d = 18 - p; }          // D7..D3
+    if (p == 16) { d = 1; } if (p == 17) { d = 0; }
+    if (p >= 18 && p <= 21) { d = p - 2; }           // A2..A5
+    return d;
+}
+
+// AVR port index (0 = B, 1 = C, 2 = D) and bit of an Uno pin; -1 for power pins
 function unoPort(p: int) => int {
+    let d: int = unoDigital(p);
     let r: int = -1;
-    if (p >= 0 && p <= 3) { r = 0; }
-    if (p == 6) { r = 2; }
+    if (d >= 0) { r = 2; }
+    if (d >= 8) { r = 0; }
+    if (d >= 14) { r = 1; }
     return r;
 }
 
 function unoBit(p: int) => int {
-    let b: int = -1;
-    if (p == 0) { b = 5; }
-    if (p == 1) { b = 4; }
-    if (p == 2) { b = 1; }
-    if (p == 3) { b = 0; }
-    if (p == 6) { b = 2; }
+    let d: int = unoDigital(p);
+    let b: int = d;
+    if (d >= 8) { b = d - 8; }
+    if (d >= 14) { b = d - 14; }
     return b;
+}
+
+// ADC channel of an Uno pin, -1 if it is not an analog pin
+function unoAnalog(p: int) => int {
+    let d: int = unoDigital(p);
+    let c: int = -1;
+    if (d >= 14) { c = d - 14; }
+    return c;
 }
