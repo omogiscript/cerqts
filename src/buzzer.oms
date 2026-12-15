@@ -1,0 +1,75 @@
+// src/buzzer.oms -- sound for the buzzer part. One generated square-wave Tone per pulse meter (so at most 16),
+// created the first time that buzzer is powered and toggling, retuned when its frequency changes, stopped when not.
+// NOT compiled or run yet. Needs standard/1/Audio.oms with Tone (see GAPS.md).
+module A = import "standard/1/Audio.oms";
+
+const MAX_TONES: int = 16;
+const TONE_VOLUME: float = 0.15;
+
+struct Buzzers {
+    eng: A.Engine;
+    engOk: bool = false;
+    engTried: bool = false;
+    tone: A.Tone[16];
+    made: bool[16];
+    playing: bool[16];
+    cur: int[16];                // frequency last given to the tone
+
+    // the audio device is opened on first use; if that fails the buzzer stays silent
+    ensure() => bool {
+        if (!this.engTried) {
+            this.engTried = true;
+            this.engOk = this.eng.init();
+        }
+        return this.engOk;
+    }
+
+    mute(n: int) => void {
+        if (n < 0 || n >= MAX_TONES) { return; }
+        if (this.playing[n]) {
+            let t: A.Tone* = &this.tone[n];
+            t.stop();
+            this.playing[n] = false;
+        }
+    }
+
+    // n = the buzzer's meter, active = powered and toggling, hz = measured frequency
+    update(n: int, active: bool, hz: int) => void {
+        if (n < 0 || n >= MAX_TONES) { return; }
+        if (!active || hz < 20 || hz > 20000) { this.mute(n); return; }
+        if (!this.ensure()) { return; }
+        let t: A.Tone* = &this.tone[n];
+        if (!this.made[n]) {
+            if (!t.init(&this.eng, hz as double, 1)) { return; }
+            t.setVolume(TONE_VOLUME);
+            this.made[n] = true;
+            this.cur[n] = hz;
+        }
+        if (hz != this.cur[n]) {
+            t.setFrequency(hz as double);
+            this.cur[n] = hz;
+        }
+        if (!this.playing[n]) {
+            t.start();
+            this.playing[n] = true;
+        }
+    }
+
+    // every buzzer off (Stop, or the circuit was rebuilt so meter numbers changed)
+    silence() => void {
+        for (let n: int = 0; n < MAX_TONES; n = n + 1) { this.mute(n); }
+    }
+
+    free() => void {
+        for (let n: int = 0; n < MAX_TONES; n = n + 1) {
+            if (this.made[n]) {
+                let t: A.Tone* = &this.tone[n];
+                t.free();
+                this.made[n] = false;
+                this.playing[n] = false;
+            }
+        }
+        if (this.engOk) { this.eng.free(); this.engOk = false; }
+        this.engTried = false;
+    }
+}
