@@ -7,6 +7,7 @@ module Fs = import "standard/1/fs.oms";
 module Io = import "standard/1/c/console.oms";
 module CIO = import "standard/1/c/stdio_extra.oms";
 module CMem = import "standard/1/c/mem.oms";
+module H = import "host.oms";
 
 const LOG_MAX: int = 16384;
 
@@ -89,14 +90,10 @@ struct Builder {
             this.failed = false;
             this.finished = false;
             if (Fs.exists(&this.built as char*)) { Fs.removeFile(&this.built as char*); }
-            let cli: char* = Proc.getEnv("OMNISIM_ARDUINO_CLI");
-            if (cli == nullptr) { cli = "arduino-cli"; }
             let dir: char[192];
             Io.snprintf(&dir as char*, 192, "projects/sketches/%s", &this.stem as char*);
             let cmd: char[1024];
-            // output goes to a file, so a chatty compiler can never block on a full pipe while the window runs
-            Io.snprintf(&cmd as char*, 1024, "cmd /c \"\"%s\" compile --no-color --fqbn arduino:avr:uno --output-dir \"%s\" \"%s\" > \"%s\" 2>&1\"",
-                        cli, &this.outDir as char*, &dir as char*, &this.log as char*);
+            H.compileCommand(&cmd as char*, 1024, &dir as char*, &this.outDir as char*, &this.log as char*);
             this.busy = Proc.spawn(&cmd as char*, Proc.SPAWN_NO_WINDOW, &this.child);
             if (this.busy) { Io.snprintf(&this.report as char*, LOG_MAX, "%s", "Compiling..."); }
             else { this.failed = true; Io.snprintf(&this.report as char*, LOG_MAX, "%s", "Could not start the compiler"); }

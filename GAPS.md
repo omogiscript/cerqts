@@ -17,8 +17,16 @@
 
 - `sketch.oms`, `editor.oms` and the Code view in `app.oms` were added without an engine. They use `standard/1/Process.oms` (`spawn`, `Child.waitMs`, `getEnv`), character literals such as '\\n', and a 32 KB array local.
 
+## Examples
+- `examples/` holds seven circuits with their sketches (blink, button_serial, pot_dimmer, servo_sweep, counter_7seg, led_strip, oled_checker). The home screen copies one into `projects/`; nothing is compiled for you, so open it, press Code, Build, then Run. Parts are placed by hand-written coordinates, so expect to nudge them.
+- The sketches were not compiled. `servo_sweep` needs the Servo library (a separate download; the installer now runs `arduino-cli lib install Servo`, older installs need it run by hand) and `oled_checker` needs Wire (part of the AVR core). Whether cpu.oms runs their interrupt-driven code is untested (GAPS above: TWI is incomplete). `led_strip` is tuned to the simulator, not to a real strip.
+
 ## Sketch build
-- Needs arduino-cli with the arduino:avr core installed; neither is bundled. Windows only (`cmd /c`, Notepad).
+- `host.oms` finds the OS at run time (OS variable = Windows, /system/bin/sh = Android, else Linux/macOS). It needs `Process.oms` to work on the target: the Linux and Android overlays are in the engine repo, not applied here.
+- arduino-cli is looked up in `tools/<windows|posix>/`, then `OMNISIM_ARDUINO_CLI`, then PATH. If none is found the Build button becomes "Install Arduino tools", which downloads it from downloads.arduino.cc (needs internet) and installs the AVR core into Arduino's default per-user folder. The download addresses were not checked. Nothing is bundled.
+- Android cannot build: Build is replaced by a note. Edit the sketch, compile elsewhere, copy the .hex into `projects/<name>.hex`.
+- macOS is treated like Linux and was never considered further; `tools/posix` serves both.
+- Unverified language forms in `host.oms`: `'W'` character comparisons on a `char*`, string literals with escaped quotes, `Proc.run` redirects.
 - Deleting a project leaves its sketch folder; a new project with the same name picks it up.
 - A failed build keeps the previous `projects/<name>.hex`, so Run uses the old program.
 - The editor has no mouse cursor placement, selection, clipboard, undo or highlighting. ASCII typing only.

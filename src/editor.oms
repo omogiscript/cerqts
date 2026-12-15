@@ -1,6 +1,6 @@
 // src/editor.oms -- the sketch text editor. NOT compiled or run yet.
 // The cursor is drawn as a '|' inside the line, so no text measuring is needed. There is no mouse positioning,
-// selection or clipboard; "Notepad" opens the same file for that, and "Reload" reads it back.
+// selection or clipboard; "Open in editor" opens the same file for that, and "Reload" reads it back.
 module C = import "standard/1/Canvas.oms";
 module Io = import "standard/1/c/console.oms";
 module CIO = import "standard/1/c/stdio_extra.oms";
