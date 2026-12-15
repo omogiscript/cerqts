@@ -35,6 +35,9 @@
 - A failed build keeps the previous `projects/<name>.hex`, so Run uses the old program.
 - The editor has no mouse cursor placement, selection, clipboard, undo or highlighting. ASCII typing only.
 
+- Pin table and clock (plan step 1) were added without an engine. `model.oms` now derives `unoPort/unoBit/unoAnalog` from the real ATmega328P DIP table (`chipPort/chipBit/chipAnalog`, `digitalChipPin`, `unoChipPin`); the results were checked against the old hand-written mapping for all 23 slots outside the engine. `M.ATMEGA` (kind 13, 28 slots = DIP pin - 1) exists as data only: no UI button, no drawing, no netlist or rig handling yet. `Rig.clockHz` replaces `SLICE_CYCLES`, and `Meter.clock` replaces the 16 MHz constants in `hertz`, `angle` and `active` (default 16 MHz, so `s2.oms`, `demo.oms` and `rc.oms` behave as before; `rc.oms` and `demo.oms` still run 16000-cycle slices). New test `tests/avr_instr/pins_test.oms`, added to `run_all.ps1`.
+- `netlist_test.oms` and `rig_test.oms` indexed pins with `part * 16` while `M.SLOTS` is 32; changed to `M.SLOTS`.
+
 ## Simulator (not a language gap)
 - Chip and circuit run in 1 ms slices. A PWM pin is its duty over the slice, not its edges, so a fast PWM into an RC filter is averaged, and a PWM LED's current is the average of 1 ms solves.
 - LEDs, the scope and the ADC only work while Run is on; with the chip stopped the Uno 5V rail is not simulated.
@@ -45,7 +48,7 @@
 - OLED, LED strip and 74HC595 were also added without an engine. More new forms: `D.Shift[4]`, `O.Oled[2]`, `&this.lv as int*`, reading `this.rig.oled[d].fb[..]`.
 - OLED works only with SDA on A4 and SCL on A5, address 0x3C, horizontal addressing (at most 2). Strip is 8 WS2812 pixels with no DOUT. 74HC595 has no OE, MR or QH' (so no chaining); its inputs must be wired straight to Uno pins. At most 4 strips and 4 chips; parts past a limit do nothing.
 - The strip and the display draw no current.
-- The buzzer is silent: it lights up and shows the tone frequency. Sound needs an audio API that nothing in this repo proves.
+- The buzzer plays a generated square wave (`buzzer.oms`) at the measured frequency, 20 Hz to 20 kHz, while it has voltage across it. Not compiled or run. It needs `Tone` in `standard/1/Audio.oms` and the extra `ma_waveform_*` / `ma_sound_init_from_data_source` / `ma_sound_set_pitch` externs in `standard/1/c/miniaudio.oms`; whether `miniaudio.dll` exports those symbols is unchecked (send `dependencies/miniaudio/miniaudio_dll.c`). New forms to watch: `A.Tone[16]` (array of a struct from another module), `&cfg as void*` for a struct with a `double`, `Bz.Buzzers` as a `Rig` field. The engine is never freed (process exit), and `Meter.hertz` still assumes 16 MHz.
 - Pot is fixed at 10 kohm, resistor and capacitor values step in E12 with the arrow keys; Enter on a selected resistor or capacitor types a value.
 - A button is a plain switch. A mouse press only reaches it while Run is on.
 - HEX loading: Run uses `projects/<name>.hex` if it exists, else the built-in demo. There is no file picker.

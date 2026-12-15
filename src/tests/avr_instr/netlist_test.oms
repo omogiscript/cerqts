@@ -33,17 +33,17 @@ function main() => int {
     let nl: N.Netlist;
     nl.build(&parts, &wires);
     T.eqI64(nl.warn as i64, 0, "netlist", "no warnings on a good circuit");
-    T.eqI64(nl.nodeOf(led * 16 + 1) as i64, 0, "netlist", "LED cathode is ground");
-    T.eqI64(nl.nodeOf(uno * 16 + 4) as i64, 0, "netlist", "Uno GND pin is ground");
-    let a: int = nl.nodeOf(uno * 16);
-    let b: int = nl.nodeOf(res * 16);
+    T.eqI64(nl.nodeOf(led * M.SLOTS + 1) as i64, 0, "netlist", "LED cathode is ground");
+    T.eqI64(nl.nodeOf(uno * M.SLOTS + 4) as i64, 0, "netlist", "Uno GND pin is ground");
+    let a: int = nl.nodeOf(uno * M.SLOTS);
+    let b: int = nl.nodeOf(res * M.SLOTS);
     T.check(a > 0, "netlist", "D13 net is not ground");
     T.eqI64(a as i64, b as i64, "netlist", "D13 and resistor pin 0 share a net");
-    T.eqI64(nl.nodeOf(res * 16 + 1) as i64, nl.nodeOf(led * 16) as i64, "netlist", "resistor pin 1 and LED anode share a net");
-    T.check(nl.nodeOf(res * 16 + 1) != a, "netlist", "resistor ends are different nets");
+    T.eqI64(nl.nodeOf(res * M.SLOTS + 1) as i64, nl.nodeOf(led * M.SLOTS) as i64, "netlist", "resistor pin 1 and LED anode share a net");
+    T.check(nl.nodeOf(res * M.SLOTS + 1) != a, "netlist", "resistor ends are different nets");
     T.eqI64(nl.nodes as i64, 2, "netlist", "two non-ground nets");
-    T.check(nl.isWired(uno * 16), "netlist", "D13 is wired");
-    T.check(!nl.isWired(uno * 16 + 7), "netlist", "A0 is not wired");
+    T.check(nl.isWired(uno * M.SLOTS), "netlist", "D13 is wired");
+    T.check(!nl.isWired(uno * M.SLOTS + 7), "netlist", "A0 is not wired");
 
     // 5V joined to GND
     wire(&wires, uno, 5, uno, 4);
@@ -63,6 +63,6 @@ function main() => int {
     wire(&w2, 9, 0, r1, 0);
     wire(&w2, r1, 99, r2, 1);
     nl.build(&p2, &w2);
-    T.eqI64(nl.nodeOf(r1 * 16) as i64, nl.nodeOf(r1 * 16) as i64, "robust", "bad wires do not crash");
+    T.eqI64(nl.nodeOf(r1 * M.SLOTS) as i64, nl.nodeOf(r1 * M.SLOTS) as i64, "robust", "bad wires do not crash");
     return T.summary();
 }

@@ -9,6 +9,7 @@ struct Meter {
     width: i64 = 0;              // cycles high, last pulse
     period: i64 = 0;             // cycles between rising edges
     level: bool = false;
+    clock: i64 = 16000000;       // chip clock in Hz; the rig sets it from the chip
 
     init(port: int, bit: int) => void {
         this.port = port; this.bit = bit;
@@ -32,16 +33,16 @@ struct Meter {
         }
     }
 
-    active(c: Cpu.Avr*) => bool { return this.rise >= 0 && c.cycles - this.rise < 1600000; }
+    active(c: Cpu.Avr*) => bool { return this.rise >= 0 && c.cycles - this.rise < this.clock / 10; }
 
     hertz(c: Cpu.Avr*) => int {
         if (!this.active(c) || this.period <= 0) { return 0; }
-        return (16000000 / this.period) as int;
+        return (this.clock / this.period) as int;
     }
 
     // hobby servo: 1000 us = 0 degrees, 2000 us = 180 degrees
     angle() => int {
-        let us: int = (this.width / 16) as int;
+        let us: int = (this.width * 1000000 / this.clock) as int;
         let a: int = (us - 1000) * 180 / 1000;
         if (a < 0) { return 0; }
         if (a > 180) { return 180; }

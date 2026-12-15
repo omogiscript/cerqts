@@ -7,6 +7,7 @@
 module Cpu = import "avr/cpu.oms";
 module Sess = import "session.oms";
 module P = import "parts.oms";
+module Bz = import "buzzer.oms";
 module D = import "devices.oms";
 module O = import "oled.oms";
 module S = import "spice.oms";
@@ -14,7 +15,7 @@ module N = import "netlist.oms";
 module M = import "model.oms";
 module L = import "standard/1/List.oms";
 
-const SLICE_CYCLES: int = 16000;         // 1 ms at 16 MHz
+const DEFAULT_CLOCK: i64 = 16000000;    // Hz; the Uno crystal. A bare chip takes it from its XTAL net or the 8 MHz internal oscillator
 const SCOPE_N: int = 300;
 const MAX_METERS: int = 16;       // servos and buzzers that can follow a pin at once
 
@@ -34,6 +35,7 @@ struct Rig {
     angle: int[128];             // servo position in degrees, held when pulses stop
     hz: int[128];                // buzzer tone, 0 = not toggling
     powered: bool[128];          // servo has 5 V and ground; buzzer has voltage across it
+    snd: Bz.Buzzers;             // audible buzzer tones
     shift: D.Shift[4];
     strip: D.Strip[4];
     oled: O.Oled[2];
@@ -62,6 +64,10 @@ struct Rig {
     scope: double[300];
     scopeHead: int = 0;
 
+    clockHz: i64 = 16000000;     // chip clock; one slice is 1 ms of it
+
+    sliceCycles() => i64 { return this.clockHz / 1000; }
+
     running() => bool { return this.sess.running; }
 
     start(path: char*) => bool {
@@ -76,6 +82,7 @@ struct Rig {
 
     stop() => void {
         this.sess.stop();
+        this.snd.silence();
         for (let i: int = 0; i < 128; i = i + 1) { this.ledLvl[i] = 0.0; this.ledAcc[i] = 0.0; this.angle[i] = 90; this.hz[i] = 0; this.powered[i] = false; }
         for (let i: int = 0; i < 1024; i = i + 1) { this.segLvl[i] = 0.0; this.segAcc[i] = 0.0; }
     }
@@ -100,6 +107,7 @@ struct Rig {
 
     // build the solver circuit from the netlist; capacitors start empty
     rebuild(parts: L.List<M.Part>*, wires: L.List<M.Wire>*) => void {
+        this.snd.silence();
         this.nl.build(parts, wires);
         let np: int = this.nl.parts;
         this.nparts = np;
@@ -208,6 +216,7 @@ struct Rig {
                     if (free && M.unoPort(p) >= 0 && this.nl.root(u * M.SLOTS + p) == sig) {
                         let m: P.Meter* = &this.meter[this.meters];
                         m.init(M.unoPort(p), M.unoBit(p));
+                        m.clock = this.clockHz;
                         m.seen = this.sess.cpu.evCount;
                         this.meterOf[part] = this.meters;
                         this.meters = this.meters + 1;
@@ -322,6 +331,7 @@ struct Rig {
                     let v: double = this.ckt.volt(this.nl.peek(b)) - this.ckt.volt(this.nl.peek(b + 1));
                     this.powered[i] = v > 2.5;
                     this.hz[i] = hertz;
+                    this.snd.update(n, this.powered[i], hertz);
                 }
             }
         }
@@ -354,7 +364,7 @@ struct Rig {
     slice() => void {
         let c: Cpu.Avr* = &this.sess.cpu;
         let before: i64 = c.cycles;
-        c.run(before + SLICE_CYCLES);
+        c.run(before + this.sliceCycles());
         let span: i64 = c.cycles - before;
 
         // chip outputs and pull-ups become sources

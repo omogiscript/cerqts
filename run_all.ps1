@@ -3,7 +3,7 @@ $engine = if ($env:OSENGINE) { $env:OSENGINE } else { "C:\dev\omniscript\omniscr
 if (-not (Test-Path $engine)) { Write-Host "Engine not found: $engine"; exit 1 }
 $failed = @()
 $total = [Diagnostics.Stopwatch]::StartNew()
-foreach ($t in "instr_test","blink_test","timer_test","periph_test","parts_test","spice_test","netlist_test","rig_test","oled_test","bench") {
+foreach ($t in "instr_test","blink_test","timer_test","periph_test","parts_test","spice_test","netlist_test","pins_test","rig_test","oled_test","bench") {
     $newest = (Get-ChildItem src\avr\*.oms, src\parts.oms, src\spice.oms, src\model.oms, src\netlist.oms, src\rig.oms, src\session.oms, src\oled.oms, "src\tests\avr_instr\$t.oms" | Sort-Object LastWriteTime | Select-Object -Last 1).LastWriteTime
     $sw = [Diagnostics.Stopwatch]::StartNew()
     if ((Test-Path "$t.exe") -and (Get-Item "$t.exe").LastWriteTime -gt $newest) {

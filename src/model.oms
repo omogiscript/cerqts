@@ -14,6 +14,7 @@ const SEG7: int = 9;     // one digit, common cathode
 const OLED: int = 10;    // SSD1306 128x64, I2C address 0x3C
 const STRIP: int = 11;   // 8 WS2812 pixels
 const HC595: int = 12;
+const ATMEGA: int = 13;  // bare ATmega328P, 28-pin DIP; slot = DIP pin - 1 (not placeable from the UI yet)
 
 const SLOTS: int = 32;          // pin slots per part: node id = part * SLOTS + pin
 const MAX_PARTS: int = 128;
@@ -31,6 +32,7 @@ function pins(kind: int) => int {
     if (kind == OLED) { n = 4; }
     if (kind == STRIP) { n = 3; }
     if (kind == HC595) { n = 13; }
+    if (kind == ATMEGA) { n = 28; }
     return n;
 }
 
@@ -71,6 +73,18 @@ function chipName(i: int) => char* {
     return s;
 }
 
+function atmegaName(i: int) => char* {
+    let s: char* = "RESET";
+    if (i == 1) { s = "PD0"; } if (i == 2) { s = "PD1"; } if (i == 3) { s = "PD2"; } if (i == 4) { s = "PD3"; }
+    if (i == 5) { s = "PD4"; } if (i == 6) { s = "VCC"; } if (i == 7) { s = "GND"; } if (i == 8) { s = "XTAL1"; }
+    if (i == 9) { s = "XTAL2"; } if (i == 10) { s = "PD5"; } if (i == 11) { s = "PD6"; } if (i == 12) { s = "PD7"; }
+    if (i == 13) { s = "PB0"; } if (i == 14) { s = "PB1"; } if (i == 15) { s = "PB2"; } if (i == 16) { s = "PB3"; }
+    if (i == 17) { s = "PB4"; } if (i == 18) { s = "PB5"; } if (i == 19) { s = "AVCC"; } if (i == 20) { s = "AREF"; }
+    if (i == 21) { s = "GND"; } if (i == 22) { s = "PC0"; } if (i == 23) { s = "PC1"; } if (i == 24) { s = "PC2"; }
+    if (i == 25) { s = "PC3"; } if (i == 26) { s = "PC4"; } if (i == 27) { s = "PC5"; }
+    return s;
+}
+
 function pinName(kind: int, i: int) => char* {
     let s: char* = "";
     if (kind == LED || kind == BUZZ) { s = "+"; if (i == 1) { s = "-"; } }
@@ -81,6 +95,7 @@ function pinName(kind: int, i: int) => char* {
     if (kind == STRIP) { s = "DIN"; if (i == 1) { s = "5V"; } if (i == 2) { s = "GND"; } }
     if (kind == HC595) { s = chipName(i); }
     if (kind == UNO) { s = unoName(i); }
+    if (kind == ATMEGA) { s = atmegaName(i); }
     return s;
 }
 
@@ -104,28 +119,51 @@ function unoDigital(p: int) => int {
     return d;
 }
 
-// AVR port index (0 = B, 1 = C, 2 = D) and bit of an Uno pin; -1 for power pins
-function unoPort(p: int) => int {
-    let d: int = unoDigital(p);
+// ---- ATmega328P, 28-pin DIP: the real pin numbers ----
+//  1 PC6/RESET   2-6 PD0..PD4   7 VCC   8 GND   9 PB6/XTAL1   10 PB7/XTAL2   11-13 PD5..PD7
+//  14-19 PB0..PB5   20 AVCC   21 AREF   22 GND   23-28 PC0..PC5
+// Port index: 0 = B, 1 = C, 2 = D. -1 for pins that are not port pins (VCC, GND, AVCC, AREF).
+function chipPort(pin: int) => int {
     let r: int = -1;
-    if (d >= 0) { r = 2; }
-    if (d >= 8) { r = 0; }
-    if (d >= 14) { r = 1; }
+    if (pin >= 2 && pin <= 6) { r = 2; }       // PD0..PD4
+    if (pin >= 11 && pin <= 13) { r = 2; }     // PD5..PD7
+    if (pin >= 14 && pin <= 19) { r = 0; }     // PB0..PB5
+    if (pin == 9 || pin == 10) { r = 0; }      // PB6, PB7
+    if (pin >= 23 && pin <= 28) { r = 1; }     // PC0..PC5
+    if (pin == 1) { r = 1; }                   // PC6
     return r;
 }
 
-function unoBit(p: int) => int {
-    let d: int = unoDigital(p);
-    let b: int = d;
-    if (d >= 8) { b = d - 8; }
-    if (d >= 14) { b = d - 14; }
+function chipBit(pin: int) => int {
+    let b: int = -1;
+    if (pin >= 2 && pin <= 6) { b = pin - 2; }
+    if (pin >= 11 && pin <= 13) { b = pin - 6; }
+    if (pin >= 14 && pin <= 19) { b = pin - 14; }
+    if (pin == 9) { b = 6; }
+    if (pin == 10) { b = 7; }
+    if (pin >= 23 && pin <= 28) { b = pin - 23; }
+    if (pin == 1) { b = 6; }
     return b;
 }
 
-// ADC channel of an Uno pin, -1 if it is not an analog pin
-function unoAnalog(p: int) => int {
-    let d: int = unoDigital(p);
+// ADC channel of a chip pin (PC0..PC5 = 0..5), -1 otherwise
+function chipAnalog(pin: int) => int {
     let c: int = -1;
-    if (d >= 14) { c = d - 14; }
+    if (pin >= 23 && pin <= 28) { c = pin - 23; }
     return c;
 }
+
+// DIP pin that carries an Arduino digital number (A0..A5 are 14..19); 0 = none
+function digitalChipPin(d: int) => int {
+    let r: int = 0;
+    if (d >= 0 && d <= 4) { r = d + 2; }       // D0..D4 = PD0..PD4
+    if (d >= 5 && d <= 13) { r = d + 6; }      // D5..D7 = PD5..PD7, D8..D13 = PB0..PB5
+    if (d >= 14 && d <= 19) { r = d + 9; }     // A0..A5 = PC0..PC5
+    return r;
+}
+
+// The Uno's pin slots map onto the chip: slot -> Arduino number -> DIP pin -> port and bit.
+function unoChipPin(p: int) => int { return digitalChipPin(unoDigital(p)); }
+function unoPort(p: int) => int { return chipPort(unoChipPin(p)); }
+function unoBit(p: int) => int { return chipBit(unoChipPin(p)); }
+function unoAnalog(p: int) => int { return chipAnalog(unoChipPin(p)); }

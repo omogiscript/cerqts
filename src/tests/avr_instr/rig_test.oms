@@ -97,7 +97,7 @@ function main() => int {
         let r: R.Rig;
         r.start(nullptr);
         runMs(&r, &parts, &wires, 100);
-        let node: int = r.nl.peek(cap * 16);
+        let node: int = r.nl.peek(cap * M.SLOTS);
         let v: double = r.ckt.volt(node);
         // exact value for tau = 1001 ohm * 100 uF = 0.1001 s at t = 0.1 s is 3.159 V; backward Euler with 1 ms steps gives 3.150 V (checked with a Python model)
         T.check(v > 3.097 && v < 3.224, "rc", "within 2 percent of 5 * (1 - e^-1)");
