@@ -79,6 +79,8 @@ function baseHalfW(k: int) => float {
     if (k == M.LED) { w = 20.0; }
     if (k == M.GND) { w = 16.0; }
     if (k == M.POT) { w = 36.0; }
+    if (k == M.ATMEGA) { w = 24.0; }
+    if (k == M.REG) { w = 30.0; }
     return w;
 }
 function baseHalfH(k: int) => float {
@@ -94,6 +96,8 @@ function baseHalfH(k: int) => float {
     if (k == M.GND) { h = 16.0; }
     if (k == M.POT) { h = 16.0; }
     if (k == M.BTN) { h = 14.0; }
+    if (k == M.ATMEGA) { h = 100.0; }
+    if (k == M.REG) { h = 20.0; }
     return h;
 }
 function pinDx(k: int, n: int) => float {
@@ -109,6 +113,8 @@ function pinDx(k: int, n: int) => float {
     if (k == M.OLED) { dx = -45.0 + (n as float) * 30.0; }
     if (k == M.STRIP) { dx = -80.0; }
     if (k == M.HC595) { dx = -32.0; if (n >= 3 && n <= 10) { dx = 32.0; } }
+    if (k == M.ATMEGA) { dx = -24.0; if (n >= 14) { dx = 24.0; } }     // DIP: pins 1..14 down the left, 15..28 up the right
+    if (k == M.REG) { dx = -30.0; if (n == 1) { dx = 0.0; } if (n == 2) { dx = 30.0; } }
     return dx;
 }
 function pinDy(k: int, n: int) => float {
@@ -125,6 +131,11 @@ function pinDy(k: int, n: int) => float {
         if (n == 4) { dy = -63.0; }
     }
     if (k == M.SERVO) { dy = -16.0 + (n as float) * 16.0; }
+    if (k == M.ATMEGA) {
+        dy = -91.0 + (n as float) * 14.0;
+        if (n >= 14) { dy = 91.0 - ((n - 14) as float) * 14.0; }
+    }
+    if (k == M.REG && n == 1) { dy = 20.0; }
     if (k == M.SEG7) {
         dy = -40.0 + (n as float) * 20.0;
         if (n >= 5) { dy = -30.0 + ((n - 5) as float) * 20.0; }
@@ -172,8 +183,40 @@ function stepE12(v: double, dir: int) => double {
     return out;
 }
 
+// crystal presets (MHz) and regulator outputs, stepped with the arrow keys
+function stepXtal(v: double, dir: int) => double {
+    let n: int = 0;
+    let best: double = 1000000000.0;
+    for (let i: int = 0; i < 6; i = i + 1) {
+        let f: double = 1000000.0;
+        if (i == 1) { f = 4000000.0; } if (i == 2) { f = 8000000.0; } if (i == 3) { f = 12000000.0; }
+        if (i == 4) { f = 16000000.0; } if (i == 5) { f = 20000000.0; }
+        let d: double = v - f;
+        if (d < 0.0) { d = -d; }
+        if (d < best) { best = d; n = i; }
+    }
+    n = n + dir;
+    if (n < 0) { n = 0; }
+    if (n > 5) { n = 5; }
+    let out: double = 1000000.0;
+    if (n == 1) { out = 4000000.0; } if (n == 2) { out = 8000000.0; } if (n == 3) { out = 12000000.0; }
+    if (n == 4) { out = 16000000.0; } if (n == 5) { out = 20000000.0; }
+    return out;
+}
+
+function stepReg(v: double, dir: int) => double {
+    let out: double = 3.3;
+    if (dir > 0) { out = 5.0; }
+    return out;
+}
+
 function fmtVal(k: int, v: double, out: char*) => void {
-    if (k == M.RES) {
+    if (k == M.XTAL) {
+        if (v >= 1000000.0) { Io.snprintf(out, 24, "%.3f MHz", v / 1000000.0); }
+        else { Io.snprintf(out, 24, "%.1f kHz", v / 1000.0); }
+    } else if (k == M.REG) {
+        Io.snprintf(out, 24, "%.1f V", v);
+    } else if (k == M.RES) {
         if (v >= 1000000.0) { Io.snprintf(out, 24, "%.1f M", v / 1000000.0); }
         else if (v >= 1000.0) { Io.snprintf(out, 24, "%.1f k", v / 1000.0); }
         else { Io.snprintf(out, 24, "%.0f ohm", v); }
@@ -206,6 +249,8 @@ function parseValue(k: int, s: char*) => double {
             ended = true;
             if (k == M.RES && (c == 107 || c == 75)) { scale = 1000.0; }              // k K
             else if (k == M.RES && (c == 77 || c == 109)) { scale = 1000000.0; }      // M m
+            else if (k == M.XTAL && (c == 77 || c == 109)) { scale = 1000000.0; }     // M m (MHz)
+            else if (k == M.XTAL && (c == 107 || c == 75)) { scale = 1000.0; }        // k K (kHz)
             else if (k == M.CAP && c == 117) { scale = 0.000001; }                    // u
             else if (k == M.CAP && c == 110) { scale = 0.000000001; }                 // n
             else if (k == M.CAP && c == 112) { scale = 0.000000000001; }              // p
@@ -223,6 +268,8 @@ function clampValue(k: int, v: double) => double {
     let out: double = v;
     if (k == M.RES) { if (out < 1.0) { out = 1.0; } if (out > 10000000.0) { out = 10000000.0; } }
     if (k == M.CAP) { if (out < 0.000000000001) { out = 0.000000000001; } if (out > 0.01) { out = 0.01; } }
+    if (k == M.XTAL) { if (out < 1000.0) { out = 1000.0; } if (out > 24000000.0) { out = 24000000.0; } }
+    if (k == M.REG) { if (out < 1.0) { out = 1.0; } if (out > 12.0) { out = 12.0; } }
     return out;
 }
 
@@ -538,6 +585,12 @@ struct Board {
                 this.snapshot();
                 let v: double = stepE12(this.parts.data[this.sel].val as double, dir);
                 this.parts.data[this.sel].val = clampValue(k, v) as float;
+            } else if (k == M.XTAL) {
+                this.snapshot();
+                this.parts.data[this.sel].val = stepXtal(this.parts.data[this.sel].val as double, dir) as float;
+            } else if (k == M.REG) {
+                this.snapshot();
+                this.parts.data[this.sel].val = stepReg(this.parts.data[this.sel].val as double, dir) as float;
             } else if (k == M.POT) {
                 let p: float = this.parts.data[this.sel].pos + (dir as float) * 0.05;
                 if (p < 0.0) { p = 0.0; }
@@ -726,7 +779,7 @@ struct Board {
         if (win.keyPressed(32)) { this.toggle(); }
         if (win.keyPressed(257) && this.sel >= 0) {                  // Enter: type a value
             let k: int = this.parts.data[this.sel].kind;
-            if (k == M.RES || k == M.CAP) { this.startTyping(TYPE_VALUE); }
+            if (k == M.RES || k == M.CAP || k == M.XTAL || k == M.REG) { this.startTyping(TYPE_VALUE); }
         }
         if (win.keyPressed(84) && this.rig.running()) { this.startTyping(TYPE_SERIAL); }   // T
     }
@@ -801,6 +854,9 @@ struct Board {
             if (k == M.OLED) { col = 0x123A6BFF; label = ""; }
             if (k == M.STRIP) { col = 0x20222AFF; label = ""; }
             if (k == M.HC595) { col = 0x222222FF; label = "595"; }
+            if (k == M.ATMEGA) { col = 0x202226FF; label = "328P"; }
+            if (k == M.XTAL) { col = 0x8E93A8FF; label = "XT"; }
+            if (k == M.REG) { col = 0x7A2E2EFF; label = "REG"; }
             pen.fillRoundRect(x - w, y - h, w * 2.0, h * 2.0, 5.0, col);
             if (k == M.BTN) {
                 let cap: u32 = 0xB0B4C8FF;
@@ -871,7 +927,15 @@ struct Board {
                     pen.text(x - w, y + h + 4.0, &t as char*, 0xB0B4C8FF);
                 }
             }
-            if (k == M.RES || k == M.CAP) {
+            if (k == M.ATMEGA || k == M.XTAL || k == M.REG) {
+                pen.text(x - 18.0, y - 6.0, label, 0xFFFFFFFF);
+                if (k == M.ATMEGA && this.rig.running()) {
+                    let st: char* = "off";
+                    if (this.rig.chip == i && this.rig.live) { st = "run"; }
+                    pen.text(x - 18.0, y + 10.0, st, 0xB0B4C8FF);
+                }
+            }
+            if (k == M.RES || k == M.CAP || k == M.XTAL || k == M.REG) {
                 let t: char[24];
                 fmtVal(k, this.parts.data[i].val as double, &t as char*);
                 pen.text(x - w, y + h + 4.0, &t as char*, 0xB0B4C8FF);
@@ -918,6 +982,9 @@ struct Board {
         if (button(win, pen, 10.0, 416.0, 110.0, "OLED")) { this.add(M.OLED, win); }
         if (button(win, pen, 10.0, 452.0, 110.0, "LED strip")) { this.add(M.STRIP, win); }
         if (button(win, pen, 10.0, 488.0, 110.0, "74HC595")) { this.add(M.HC595, win); }
+        if (button(win, pen, 10.0, 524.0, 110.0, "ATmega328P")) { this.add(M.ATMEGA, win); }
+        if (button(win, pen, 10.0, 560.0, 110.0, "Crystal")) { this.add(M.XTAL, win); }
+        if (button(win, pen, 10.0, 596.0, 110.0, "5V regulator")) { this.add(M.REG, win); }
         let run: char* = "Run";
         if (this.rig.running()) { run = "Stop"; }
         let runBase: u32 = 0x2E7D4FFF;

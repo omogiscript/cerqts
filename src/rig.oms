@@ -65,6 +65,11 @@ struct Rig {
     scopeHead: int = 0;
 
     clockHz: i64 = 16000000;     // chip clock; one slice is 1 ms of it
+    chip: int = -1;              // part index of the chip the rig runs (first Uno or bare ATmega), -1 = none
+    chipKind: int = -1;
+    live: bool = true;           // bare chip: VCC and GND on separate nets with 4 V or more across them, and RESET not held low
+    regI: int[128];              // regulator output source element of a part, -1 = none
+    regR: int[128];
 
     // a Rig inside a Board may not get its field defaults, so a clock of 0 falls back to the Uno's 16 MHz
     // (with 0 the CPU would be asked to run 0 cycles per slice and never move)
@@ -74,6 +79,57 @@ struct Rig {
     }
 
     sliceCycles() => i64 { return this.hz() / 1000; }
+
+    // port, bit and ADC channel of a slot on the chip the rig runs
+    pPort(p: int) => int { return M.slotPort(this.chipKind, p); }
+    pBit(p: int) => int { return M.slotBit(this.chipKind, p); }
+    pAnalog(p: int) => int { return M.slotAnalog(this.chipKind, p); }
+
+    // voltage of a pin's net, 0 when the pin is on no net the solver knows
+    vAt(slot: int) => double { return this.ckt.volt(this.nl.peek(slot)); }
+
+    // the clock of a bare chip: a crystal across XTAL1 and XTAL2, else the 8 MHz internal oscillator.
+    // An Uno keeps whatever clockHz is (16 MHz unless a test sets it).
+    updateClock(parts: L.List<M.Part>*) => void {
+        if (this.chipKind != M.ATMEGA || this.chip < 0) { return; }
+        let b: int = this.chip * M.SLOTS;
+        let hz: i64 = 8000000;
+        if (this.nl.isWired(b + M.CH_XTAL1) && this.nl.isWired(b + M.CH_XTAL2)) {
+            let x1: int = this.nl.root(b + M.CH_XTAL1);
+            let x2: int = this.nl.root(b + M.CH_XTAL2);
+            for (let i: int = 0; i < this.nparts; i = i + 1) {
+                if (this.kind[i] == M.XTAL) {
+                    let c1: int = this.nl.root(i * M.SLOTS);
+                    let c2: int = this.nl.root(i * M.SLOTS + 1);
+                    let v: i64 = parts.data[i].val as i64;
+                    if (v > 0 && ((c1 == x1 && c2 == x2) || (c1 == x2 && c2 == x1))) { hz = v; }
+                }
+            }
+        }
+        this.clockHz = hz;
+        for (let m: int = 0; m < this.meters; m = m + 1) { this.meter[m].clock = hz; }
+    }
+
+    // bare chip power and reset, read from the last solve
+    chipLive() => bool {
+        let b: int = this.chip * M.SLOTS;
+        let separate: bool = this.nl.root(b + M.CH_VCC) != this.nl.root(b + M.CH_GND);
+        let gv: double = this.vAt(b + M.CH_GND);
+        let across: double = this.vAt(b + M.CH_VCC) - gv;
+        let powered: bool = separate && this.nl.isWired(b + M.CH_VCC) && this.nl.isWired(b + M.CH_GND) && across >= 4.0;
+        // RESET has an internal pull-up, so an unwired pin is high
+        let released: bool = true;
+        if (this.nl.isWired(b + M.CH_RESET)) { released = this.vAt(b + M.CH_RESET) - gv > 0.6 * across; }
+        return powered && released;
+    }
+
+    // after the chip comes out of reset or power-up: forget everything that watched its pins
+    afterReset() => void {
+        for (let p: int = 0; p < 32; p = p + 1) { this.lastIn[p] = -1; this.hiPrev[p] = 0; }
+        for (let m: int = 0; m < this.meters; m = m + 1) { this.meter[m].init(this.meter[m].port, this.meter[m].bit); }
+        this.sess.seen = 0;
+        this.attachDevices();
+    }
 
     running() => bool { return this.sess.running; }
 
@@ -121,7 +177,16 @@ struct Rig {
         for (let p: int = 0; p < 32; p = p + 1) { this.drvI[p] = -1; this.drvR[p] = -1; this.pinNode[p] = -1; this.lastIn[p] = -1; this.hiPrev[p] = 0; }
         for (let i: int = 0; i < 128; i = i + 1) { this.elem[i] = -1; this.elem2[i] = -1; this.kind[i] = -1; this.ledAcc[i] = 0.0; this.meterOf[i] = -1; this.hz[i] = 0; this.powered[i] = false; }
         for (let i: int = 0; i < 1024; i = i + 1) { this.seg[i] = -1; this.segAcc[i] = 0.0; this.segLvl[i] = 0.0; }
+        for (let i: int = 0; i < 128; i = i + 1) { this.regI[i] = -1; this.regR[i] = -1; }
         this.meters = 0;
+        this.chip = -1; this.chipKind = -1;
+        for (let i: int = 0; i < np; i = i + 1) {
+            let k0: int = parts.data[i].kind;
+            this.kind[i] = k0;
+            if (this.chip < 0 && (k0 == M.UNO || k0 == M.ATMEGA)) { this.chip = i; this.chipKind = k0; }
+        }
+        this.live = this.chipKind != M.ATMEGA;      // an Uno has its own 5 V rail; a bare chip waits for power
+        this.updateClock(parts);
         this.shifts = 0; this.strips = 0; this.oleds = 0;
         for (let i: int = 0; i < 128; i = i + 1) { this.dev[i] = -1; }
         for (let i: int = 0; i < 32; i = i + 1) { this.qI[i] = -1; this.qR[i] = -1; }
@@ -131,7 +196,7 @@ struct Rig {
             let k: int = parts.data[i].kind;
             this.kind[i] = k;
             for (let p: int = 0; p < M.pins(k); p = p + 1) {
-                if ((k != M.UNO && k != M.SEG7 && k != M.HC595) || this.nl.isWired(i * M.SLOTS + p)) { this.nl.nodeOf(i * M.SLOTS + p); }
+                if ((k != M.UNO && k != M.ATMEGA && k != M.XTAL && k != M.SEG7 && k != M.HC595) || this.nl.isWired(i * M.SLOTS + p)) { this.nl.nodeOf(i * M.SLOTS + p); }
             }
         }
         if (this.probeSlot >= 0 && this.probeSlot / M.SLOTS < np) { this.nl.nodeOf(this.probeSlot); }
@@ -171,14 +236,26 @@ struct Rig {
                         }
                     }
                 }
-            } else if (k == M.UNO) {
-                for (let p: int = 0; p < M.pins(k); p = p + 1) {
-                    if (p != 4 && this.nl.isWired(b + p)) { this.pinNode[p] = this.nl.nodeOf(b + p); }
+            } else if (k == M.REG) {
+                // ideal source with 1 ohm in series at OUT; needs its GND pin on ground. IN is ignored for now
+                if (this.nl.root(b + 1) == this.nl.root(N.GROUND)) {
+                    let node: int = this.nl.nodeOf(b + 2);
+                    if (node > 0) {
+                        let ci: int = this.ckt.add(4, node, 0, 0.0);
+                        let cr: int = this.ckt.add(0, node, 0, 1.0);
+                        if (ci >= 0 && cr >= 0) { this.regI[i] = ci; this.regR[i] = cr; } else { full = true; }
+                    }
                 }
-                // 5V rail and the digital pins: current source + resistor to ground at the pin's net
+            } else if ((k == M.UNO || k == M.ATMEGA) && i == this.chip) {
                 for (let p: int = 0; p < M.pins(k); p = p + 1) {
-                    let isRail: bool = p == 5 || p == 22;
-                    let isDigital: bool = M.unoPort(p) >= 0;
+                    let skip: bool = k == M.UNO && p == 4;
+                    if (!skip && this.nl.isWired(b + p)) { this.pinNode[p] = this.nl.nodeOf(b + p); }
+                }
+                // Uno: 5V rail and the digital pins. Bare chip: digital pins only, its power comes from the circuit.
+                // Each is a current source + resistor to ground at the pin's net
+                for (let p: int = 0; p < M.pins(k); p = p + 1) {
+                    let isRail: bool = k == M.UNO && (p == 5 || p == 22);
+                    let isDigital: bool = this.pPort(p) >= 0;
                     let node: int = this.pinNode[p];
                     if ((isRail || isDigital) && node > 0) {
                         let ci: int = this.ckt.add(4, node, 0, 0.0);
@@ -209,7 +286,7 @@ struct Rig {
         // start counting pin duty from now
         let c: Cpu.Avr* = &this.sess.cpu;
         for (let p: int = 0; p < 32; p = p + 1) {
-            if (M.unoPort(p) >= 0) { this.hiPrev[p] = c.highTime(M.unoPort(p), M.unoBit(p)); }
+            if (this.pPort(p) >= 0) { this.hiPrev[p] = c.highTime(this.pPort(p), this.pBit(p)); }
         }
         this.topo = this.hashOf(parts, wires);
     }
@@ -217,12 +294,12 @@ struct Rig {
     attachMeter(part: int) => void {
         let sig: int = this.nl.root(part * M.SLOTS);
         for (let u: int = 0; u < this.nparts; u = u + 1) {
-            if (this.kind[u] == M.UNO) {
-                for (let p: int = 0; p < M.pins(M.UNO); p = p + 1) {
+            if (u == this.chip) {
+                for (let p: int = 0; p < M.pins(this.chipKind); p = p + 1) {
                     let free: bool = this.meterOf[part] < 0 && this.meters < MAX_METERS;
-                    if (free && M.unoPort(p) >= 0 && this.nl.root(u * M.SLOTS + p) == sig) {
+                    if (free && this.pPort(p) >= 0 && this.nl.root(u * M.SLOTS + p) == sig) {
                         let m: P.Meter* = &this.meter[this.meters];
-                        m.init(M.unoPort(p), M.unoBit(p));
+                        m.init(this.pPort(p), this.pBit(p));
                         m.clock = this.hz();
                         m.seen = this.sess.cpu.evCount;
                         this.meterOf[part] = this.meters;
@@ -233,14 +310,14 @@ struct Rig {
         }
     }
 
-    // the Uno pin slot wired straight to a part pin, -1 = none
+    // the chip pin slot wired straight to a part pin, -1 = none
     unoPinOn(slot: int) => int {
         let found: int = -1;
         let sig: int = this.nl.root(slot);
         for (let u: int = 0; u < this.nparts; u = u + 1) {
-            if (this.kind[u] == M.UNO) {
-                for (let p: int = 0; p < M.pins(M.UNO); p = p + 1) {
-                    if (found < 0 && M.unoPort(p) >= 0 && this.nl.root(u * M.SLOTS + p) == sig) { found = p; }
+            if (u == this.chip) {
+                for (let p: int = 0; p < M.pins(this.chipKind); p = p + 1) {
+                    if (found < 0 && this.pPort(p) >= 0 && this.nl.root(u * M.SLOTS + p) == sig) { found = p; }
                 }
             }
         }
@@ -259,21 +336,23 @@ struct Rig {
                 let ser: int = this.unoPinOn(b);
                 let clk: int = this.unoPinOn(b + 1);
                 let lat: int = this.unoPinOn(b + 2);
-                if (ser >= 0) { s.serPort = M.unoPort(ser); s.serBit = M.unoBit(ser); }
-                if (clk >= 0) { s.clkPort = M.unoPort(clk); s.clkBit = M.unoBit(clk); }
-                if (lat >= 0) { s.latPort = M.unoPort(lat); s.latBit = M.unoBit(lat); }
+                if (ser >= 0) { s.serPort = this.pPort(ser); s.serBit = this.pBit(ser); }
+                if (clk >= 0) { s.clkPort = this.pPort(clk); s.clkBit = this.pBit(clk); }
+                if (lat >= 0) { s.latPort = this.pPort(lat); s.latBit = this.pBit(lat); }
             }
             if (k == M.STRIP && this.strips < 4) {
                 let s: D.Strip* = &this.strip[this.strips];
                 s.init();
                 let din: int = this.unoPinOn(b);
-                if (din >= 0) { s.port = M.unoPort(din); s.bit = M.unoBit(din); }
+                if (din >= 0) { s.port = this.pPort(din); s.bit = this.pBit(din); }
                 this.dev[i] = this.strips;
                 this.strips = this.strips + 1;
             }
             if (k == M.OLED && this.oleds < 2) {
-                // TWI only exists on A5 (SCL, pin slot 21) and A4 (SDA, pin slot 20)
-                if (this.unoPinOn(b + 2) == 21 && this.unoPinOn(b + 3) == 20) {
+                // TWI only exists on PC5 (SCL) and PC4 (SDA): Uno slots 21 and 20, ATmega slots 27 and 26 (DIP pins 28 and 27)
+                let scl: int = 21; let sda: int = 20;
+                if (this.chipKind == M.ATMEGA) { scl = 27; sda = 26; }
+                if (this.unoPinOn(b + 2) == scl && this.unoPinOn(b + 3) == sda) {
                     let d: O.Oled* = &this.oled[this.oleds];
                     d.init();
                     d.seen = c.i2cN;
@@ -347,9 +426,16 @@ struct Rig {
 
     // property values that change without changing the wiring
     refresh(parts: L.List<M.Part>*) => void {
+        this.updateClock(parts);
         for (let i: int = 0; i < this.nparts; i = i + 1) {
             let k: int = this.kind[i];
             let e: int = this.elem[i];
+            if (k == M.REG && this.regI[i] >= 0) {
+                let v: double = parts.data[i].val as double;
+                if (v < 0.5) { v = 0.5; }
+                this.ckt.val[this.regI[i]] = v;      // 1 ohm in series: V / 1 ohm
+                this.ckt.val[this.regR[i]] = 1.0;
+            }
             if (e >= 0) {
                 let v: double = parts.data[i].val as double;
                 if (k == M.RES) { if (v < 1.0) { v = 1.0; } this.ckt.val[e] = v; }
@@ -372,19 +458,23 @@ struct Rig {
     slice() => void {
         let c: Cpu.Avr* = &this.sess.cpu;
         let before: i64 = c.cycles;
-        c.run(before + this.sliceCycles());
+        if (this.live) { c.run(before + this.sliceCycles()); }
         let span: i64 = c.cycles - before;
 
         // chip outputs and pull-ups become sources
         for (let p: int = 0; p < 32; p = p + 1) {
             let e: int = this.drvI[p];
-            let port: int = M.unoPort(p);
+            let port: int = this.pPort(p);
             if (e >= 0 && port >= 0) {
-                let bit: int = M.unoBit(p);
+                let bit: int = this.pBit(p);
                 let ddr: int = c.DATA[0x24 + 3 * port] as int;
                 let prt: int = c.DATA[0x25 + 3 * port] as int;
                 let hi: i64 = c.highTime(port, bit);
-                if ((ddr & (1 << bit)) != 0) {
+                if (!this.live) {
+                    // unpowered or held in reset: the pins float
+                    this.ckt.val[e] = 0.0;
+                    this.ckt.val[this.drvR[p]] = 1000000000.0;
+                } else if ((ddr & (1 << bit)) != 0) {
                     let duty: double = 0.0;
                     if (span > 0) { duty = ((hi - this.hiPrev[p]) as double) / (span as double); }
                     this.ckt.val[e] = 5.0 * duty / 25.0;
@@ -446,17 +536,24 @@ struct Rig {
             if (this.kind[i] == M.STRIP) { this.powered[i] = this.supplied(b + 1, b + 2); }
         }
 
+        // bare chip: power and reset as of this solve. Coming up (or out of reset) starts the program from address 0
+        if (this.chipKind == M.ATMEGA) {
+            let now: bool = this.chipLive();
+            if (now && !this.live) { c.reset(); this.live = true; this.afterReset(); }
+            if (!now) { this.live = false; }
+        }
+
         // pin voltages back into the chip
-        for (let p: int = 0; p < 32; p = p + 1) {
-            let port: int = M.unoPort(p);
+        for (let p: int = 0; p < 32 && this.live; p = p + 1) {
+            let port: int = this.pPort(p);
             if (port >= 0 && this.pinNode[p] >= 0) {
                 let hv: int = 0;
                 if (this.ckt.volt(this.pinNode[p]) > 2.5) { hv = 1; }
-                if (hv != this.lastIn[p]) { c.drivePin(port, M.unoBit(p), hv == 1); this.lastIn[p] = hv; }
+                if (hv != this.lastIn[p]) { c.drivePin(port, this.pBit(p), hv == 1); this.lastIn[p] = hv; }
             }
         }
-        for (let p: int = 0; p < 32; p = p + 1) {
-            let ch: int = M.unoAnalog(p);
+        for (let p: int = 0; p < 32 && this.live; p = p + 1) {
+            let ch: int = this.pAnalog(p);
             if (ch >= 0) {
                 let node: int = this.pinNode[p];
                 let code: int = 0;

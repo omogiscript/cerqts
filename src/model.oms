@@ -14,7 +14,17 @@ const SEG7: int = 9;     // one digit, common cathode
 const OLED: int = 10;    // SSD1306 128x64, I2C address 0x3C
 const STRIP: int = 11;   // 8 WS2812 pixels
 const HC595: int = 12;
-const ATMEGA: int = 13;  // bare ATmega328P, 28-pin DIP; slot = DIP pin - 1 (not placeable from the UI yet)
+const ATMEGA: int = 13;  // bare ATmega328P, 28-pin DIP; slot = DIP pin - 1
+const XTAL: int = 14;    // crystal: 0 X1, 1 X2. val = frequency in Hz. No solver element, it only sets the chip clock
+const REG: int = 15;     // 5 V regulator: 0 IN, 1 GND, 2 OUT. val = output volts. Ideal source with 1 ohm in series; IN is ignored for now
+
+// ATmega part slots that the rig looks at (slot = DIP pin - 1)
+const CH_RESET: int = 0;
+const CH_VCC: int = 6;
+const CH_GND: int = 7;
+const CH_XTAL1: int = 8;
+const CH_XTAL2: int = 9;
+const CH_GND2: int = 21;
 
 const SLOTS: int = 32;          // pin slots per part: node id = part * SLOTS + pin
 const MAX_PARTS: int = 128;
@@ -33,6 +43,7 @@ function pins(kind: int) => int {
     if (kind == STRIP) { n = 3; }
     if (kind == HC595) { n = 13; }
     if (kind == ATMEGA) { n = 28; }
+    if (kind == REG) { n = 3; }
     return n;
 }
 
@@ -96,6 +107,8 @@ function pinName(kind: int, i: int) => char* {
     if (kind == HC595) { s = chipName(i); }
     if (kind == UNO) { s = unoName(i); }
     if (kind == ATMEGA) { s = atmegaName(i); }
+    if (kind == XTAL) { s = "X1"; if (i == 1) { s = "X2"; } }
+    if (kind == REG) { s = "IN"; if (i == 1) { s = "GND"; } if (i == 2) { s = "OUT"; } }
     return s;
 }
 
@@ -104,6 +117,8 @@ function defaultVal(kind: int) => float {
     if (kind == RES) { v = 1000.0; }
     if (kind == CAP) { v = 0.0001; }       // 100 uF
     if (kind == POT) { v = 10000.0; }
+    if (kind == XTAL) { v = 16000000.0; }
+    if (kind == REG) { v = 5.0; }
     return v;
 }
 
@@ -167,3 +182,31 @@ function unoChipPin(p: int) => int { return digitalChipPin(unoDigital(p)); }
 function unoPort(p: int) => int { return chipPort(unoChipPin(p)); }
 function unoBit(p: int) => int { return chipBit(unoChipPin(p)); }
 function unoAnalog(p: int) => int { return chipAnalog(unoChipPin(p)); }
+
+// ---- port, bit and ADC channel of a pin slot on whichever chip part the rig runs ----
+// Uno slots go through the table above. ATmega slots are DIP pin - 1; RESET and the XTAL pins (PB6, PB7) are not
+// treated as GPIO, so a sketch cannot use them as pins.
+function chipGpio(kind: int, p: int) => bool {
+    let ok: bool = false;
+    if (kind == UNO) { ok = unoPort(p) >= 0; }
+    if (kind == ATMEGA) { ok = p != CH_RESET && p != CH_XTAL1 && p != CH_XTAL2 && chipPort(p + 1) >= 0; }
+    return ok;
+}
+function slotPort(kind: int, p: int) => int {
+    let r: int = -1;
+    if (kind == UNO) { r = unoPort(p); }
+    if (kind == ATMEGA && chipGpio(kind, p)) { r = chipPort(p + 1); }
+    return r;
+}
+function slotBit(kind: int, p: int) => int {
+    let r: int = -1;
+    if (kind == UNO) { r = unoBit(p); }
+    if (kind == ATMEGA && chipGpio(kind, p)) { r = chipBit(p + 1); }
+    return r;
+}
+function slotAnalog(kind: int, p: int) => int {
+    let r: int = -1;
+    if (kind == UNO) { r = unoAnalog(p); }
+    if (kind == ATMEGA && chipGpio(kind, p)) { r = chipAnalog(p + 1); }
+    return r;
+}
