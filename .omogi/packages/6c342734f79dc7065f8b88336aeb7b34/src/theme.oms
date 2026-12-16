@@ -1,0 +1,46 @@
+// Colors for EditorView (0xRRGGBBAA). Start from darkTheme() or lightTheme() and change what you need.
+struct Theme {
+    bg: u32 = 0x111118FF;
+    bar: u32 = 0x181824FF;
+    curLine: u32 = 0x1B1B27FF;
+    selection: u32 = 0x2E3F8AFF;
+    text: u32 = 0xE8E8F0FF;
+    dim: u32 = 0x9A9AB0FF;
+    accent: u32 = 0x5B7CFAFF;
+    keyword: u32 = 0xC792EAFF;
+    typeName: u32 = 0x7FD4FFFF;
+    number: u32 = 0xF7B267FF;
+    strColor: u32 = 0x9BE28BFF;
+    comment: u32 = 0x6B6F85FF;
+
+    colorOf(kind: int) => u32 {
+        if (kind == TK_KEYWORD) { return this.keyword; }
+        if (kind == TK_TYPE) { return this.typeName; }
+        if (kind == TK_NUMBER) { return this.number; }
+        if (kind == TK_STRING) { return this.strColor; }
+        if (kind == TK_COMMENT) { return this.comment; }
+        return this.text;
+    }
+}
+
+function darkTheme() => Theme {
+    let t: Theme;
+    return t;
+}
+
+function lightTheme() => Theme {
+    let t: Theme;
+    t.bg = 0xFCFCFDFF;
+    t.bar = 0xECECF1FF;
+    t.curLine = 0xF0F1F7FF;
+    t.selection = 0xBFD0FFFF;
+    t.text = 0x1E1E28FF;
+    t.dim = 0x70707FFF;
+    t.accent = 0x3457D5FF;
+    t.keyword = 0x8B2FB0FF;
+    t.typeName = 0x0F6F9CFF;
+    t.number = 0xA85A00FF;
+    t.strColor = 0x2F7D32FF;
+    t.comment = 0x8A8D99FF;
+    return t;
+}

@@ -3,5 +3,7 @@
   "version": "0.1.0",
   "edition": "1",
   "main": "src/main.oms",
-  "dependencies": {}
+  "dependencies": {
+    "textkit_oms": { "url": "https://github.com/omogiscript/textkit-oms/archive/refs/tags/v0.1.3.tar.gz", "integrity": "sha256-6c342734f79dc7065f8b88336aeb7b345d2edf6cedb6de6e08a411af8a068a25", "package": "textkit-oms" }
+  }
 }

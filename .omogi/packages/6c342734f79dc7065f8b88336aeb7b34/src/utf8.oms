@@ -1,0 +1,41 @@
+// UTF-8 helpers. Positions are byte offsets that always sit on a character boundary.
+function isCont(b: int) => bool { return (b & 192) == 128; }
+
+function nextBoundary(text: u8*, len: int, col: int) => int {
+    let c: int = col + 1;
+    while (c < len && isCont(text[c] as int)) { c = c + 1; }
+    if (c > len) { c = len; }
+    return c;
+}
+
+function prevBoundary(text: u8*, col: int) => int {
+    let c: int = col - 1;
+    while (c > 0 && isCont(text[c] as int)) { c = c - 1; }
+    if (c < 0) { c = 0; }
+    return c;
+}
+
+// Display column (one cell per code point) of a byte offset.
+function displayCol(text: u8*, col: int) => int {
+    let n: int = 0;
+    let i: int = 0;
+    while (i < col) {
+        if (!isCont(text[i] as int)) { n = n + 1; }
+        i = i + 1;
+    }
+    return n;
+}
+
+// Byte offset of display column dc (clamped to len). dc must be >= 0.
+function byteOfDisplayCol(text: u8*, len: int, dc: int) => int {
+    let n: int = 0;
+    let i: int = 0;
+    while (i < len) {
+        if (!isCont(text[i] as int)) {
+            if (n == dc) { return i; }
+            n = n + 1;
+        }
+        i = i + 1;
+    }
+    return len;
+}

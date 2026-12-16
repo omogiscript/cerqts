@@ -16,6 +16,7 @@ module R = import "rig.oms";
 module Ch = import "chips.oms";
 module Lg = import "logic.oms";
 module Pj = import "project.oms";
+module Help = import "help.oms";
 
 function near(ax: float, ay: float, bx: float, by: float, r: float) => bool {
     return (ax - bx) * (ax - bx) + (ay - by) * (ay - by) <= r * r;
@@ -366,19 +367,25 @@ struct Board {
     selWire: int = -1;
     wireFrom: int = -1;          // wire being drawn: part * SLOTS + pin
     drag: bool = false;
+    panning: bool = false;       // empty space is being dragged with the left button
     moved: bool = false;
     grabX: float = 0.0;
     grabY: float = 0.0;
     held: int = -1;              // button held down by the mouse (run mode)
     potDrag: int = -1;           // pot being turned by the mouse (run mode)
     probeMode: bool = false;
+    helpOpen: bool = false;      // the help window is showing
+    helpTopic: int = 0;
+    helpNew: bool = false;       // opened this frame: ignore that click inside it
+    helpKind: int = -1;          // part the help window describes, -1 = none
+    hoverKind: int = -1;         // palette button under the mouse
     typing: int = 0;             // TYPE_*; while not 0 the keyboard goes to the text box, not to shortcuts
     text: char[64];
     textLen: int = 0;
     last: i64 = 0;
 
     reset() => void {
-        this.sel = -1; this.selWire = -1; this.wireFrom = -1; this.drag = false; this.held = -1; this.potDrag = -1;
+        this.sel = -1; this.selWire = -1; this.wireFrom = -1; this.drag = false; this.panning = false; this.held = -1; this.potDrag = -1;
         this.typing = TYPE_NONE; this.textLen = 0; this.text[0] = 0 as char;
     }
 
@@ -393,6 +400,7 @@ struct Board {
         this.rig.stop();
         this.rig.setProbe(-1);
         this.probeMode = false;
+        this.helpOpen = false;
         this.fw = "built-in demo"; this.note = "";
         this.panX = 300.0; this.panY = 250.0; this.zoom = 1.0;
     }
@@ -722,7 +730,10 @@ struct Board {
             // values, wipers and buttons change without changing the wiring
             for (let i: u64 = 0; i < this.parts.len && i < this.flat.len; i = i + 1) {
                 if (!M.isDigital(this.parts.data[i].kind)) { this.flat.data[i] = this.parts.data[i]; }
-                else { this.flat.data[i].down = this.parts.data[i].down; }        // switches
+                else if (this.flat.data[i].down != this.parts.data[i].down) {     // switches
+                    this.flat.data[i].down = this.parts.data[i].down;
+                    this.lg.stale = true;
+                }
             }
         }
     }
@@ -734,11 +745,124 @@ struct Board {
         return on;
     }
 
+    // ---- buses: wires between numbered pins that run side by side (D0-D0, D1-D1, ...) act as one ----
+    // They are still saved and simulated as single wires; only drawing, picking and deleting group them.
+
+    // the letter of a numbered pin such as D3, 0 for any other pin
+    pinLetter(i: int, p: int) => int {
+        let c: int = 0;
+        if (p >= 0 && p < this.pinCount(i)) {
+            let s: char* = this.pinLabel(i, p);
+            if (s[0] != 0 as char) {
+                let d: int = s[1] as int;
+                if (d >= 48 && d <= 57) { c = s[0] as int; }
+            }
+        }
+        return c;
+    }
+
+    linked(a: int, b: int) => bool {
+        let found: bool = false;
+        for (let i: u64 = 0; i < this.wires.len; i = i + 1) {
+            let x: int = this.wires.data[i].a * M.SLOTS + this.wires.data[i].ap;
+            let y: int = this.wires.data[i].b * M.SLOTS + this.wires.data[i].bp;
+            if ((x == a && y == b) || (x == b && y == a)) { found = true; }
+        }
+        return found;
+    }
+
+    // one end of wire w: the end on the lower-numbered part when low is true
+    wireEnd(w: int, low: bool) => int {
+        let a: int = this.wires.data[w].a * M.SLOTS + this.wires.data[w].ap;
+        let b: int = this.wires.data[w].b * M.SLOTS + this.wires.data[w].bp;
+        let out: int = a;
+        if ((b < a) == low) { out = b; }
+        return out;
+    }
+
+    // how many further bits of the same bus lie above (dir 1) or below (dir -1) wire w
+    busRun(w: int, dir: int) => int {
+        let a: int = this.wireEnd(w, true);
+        let b: int = this.wireEnd(w, false);
+        let ia: int = a / M.SLOTS;
+        let ib: int = b / M.SLOTS;
+        let la: int = this.pinLetter(ia, a % M.SLOTS);
+        let lb: int = this.pinLetter(ib, b % M.SLOTS);
+        let n: int = 0;
+        let going: bool = ia != ib && la != 0 && lb != 0;
+        while (going) {
+            let pa: int = a % M.SLOTS + dir * (n + 1);
+            let pb: int = b % M.SLOTS + dir * (n + 1);
+            going = this.pinLetter(ia, pa) == la && this.pinLetter(ib, pb) == lb;
+            if (going) { going = this.linked(ia * M.SLOTS + pa, ib * M.SLOTS + pb); }
+            if (going) { n = n + 1; }
+        }
+        return n;
+    }
+
+    // where a bus gathers, just outside the part: from = its lowest pin, width = number of bits
+    busEnd(from: int, width: int, wantY: bool) => float {
+        let i: int = from / M.SLOTS;
+        let last: int = from + width - 1;
+        let px: float = (this.pinX(from, false) + this.pinX(last, false)) * 0.5;
+        let py: float = (this.pinX(from, true) + this.pinX(last, true)) * 0.5;
+        let dx: float = px - this.sx(this.parts.data[i].x);
+        let dy: float = py - this.sy(this.parts.data[i].y);
+        let nx: float = dx / this.halfW(i);
+        let ny: float = dy / this.halfH(i);
+        let step: float = 22.0 * this.zoom;
+        if (nx * nx >= ny * ny) { if (dx < 0.0) { px = px - step; } else { px = px + step; } }
+        else { if (dy < 0.0) { py = py - step; } else { py = py + step; } }
+        let out: float = px;
+        if (wantY) { out = py; }
+        return out;
+    }
+
+    drawBus(pen: C.Pen2D*, w: int, width: int) => void {
+        let a: int = this.wireEnd(w, true);
+        let b: int = this.wireEnd(w, false);
+        let ax: float = this.busEnd(a, width, false);
+        let ay: float = this.busEnd(a, width, true);
+        let bx: float = this.busEnd(b, width, false);
+        let by: float = this.busEnd(b, width, true);
+        let value: int = 0;
+        for (let k: int = 0; k < width; k = k + 1) {
+            if (this.high(a + k)) { value = value | (1 << k); }
+        }
+        let col: u32 = 0x5B7CFAFF;
+        if (value != 0) { col = 0x7CFC9AFF; }
+        if (this.selWire >= 0 && this.selWire == w) { col = 0xFFD54FFF; }
+        for (let k: int = 0; k < width; k = k + 1) {
+            pen.line(this.pinX(a + k, false), this.pinX(a + k, true), ax, ay, 1.5, col);
+            pen.line(this.pinX(b + k, false), this.pinX(b + k, true), bx, by, 1.5, col);
+        }
+        pen.line(ax, ay, bx, by, 6.0, col);
+        if (this.zoom >= 0.5) {
+            let t: char[24];
+            if (this.rig.running()) { Io.snprintf(&t as char*, 24, "0x%02X", value); }
+            else { Io.snprintf(&t as char*, 24, "/%d", width); }
+            pen.text((ax + bx) * 0.5 + 4.0, (ay + by) * 0.5 - 16.0, &t as char*, 0xE8ECF8FF);
+        }
+    }
+
     erase() => void {
         if (this.selWire >= 0) {
             this.snapshot();
-            for (let i: u64 = this.selWire as u64; i + 1 < this.wires.len; i = i + 1) { this.wires.data[i] = this.wires.data[i + 1]; }
-            this.wires.len = this.wires.len - 1;
+            // a selected bus goes as a whole: note its pins first, then drop every wire between them
+            let a: int = this.wireEnd(this.selWire, true);
+            let b: int = this.wireEnd(this.selWire, false);
+            let width: int = 1 + this.busRun(this.selWire, 1);
+            let kept: u64 = 0;
+            for (let i: u64 = 0; i < this.wires.len; i = i + 1) {
+                let x: int = this.wireEnd(i as int, true);
+                let y: int = this.wireEnd(i as int, false);
+                let k: int = x - a;
+                if (!(k >= 0 && k < width && y - b == k)) {
+                    this.wires.data[kept] = this.wires.data[i];
+                    kept = kept + 1;
+                }
+            }
+            this.wires.len = kept;
         } else if (this.sel >= 0) {
             this.snapshot();
             let kept: u64 = 0;
@@ -886,13 +1010,27 @@ struct Board {
             for (let i: int = 0; i < (this.wires.len as int); i = i + 1) {
                 let a: int = this.wires.data[i].a * M.SLOTS + this.wires.data[i].ap;
                 let b: int = this.wires.data[i].b * M.SLOTS + this.wires.data[i].bp;
-                for (let s: int = 0; s <= 32; s = s + 1) {
-                    let t: float = (s as float) / 32.0;
-                    let x: float = this.pinX(a, false) + (this.pinX(b, false) - this.pinX(a, false)) * t;
-                    let y: float = this.pinX(a, true) + (this.pinX(b, true) - this.pinX(a, true)) * t;
-                    if (near(mx, my, x, y, 7.0)) { this.selWire = i; }
+                let ax: float = this.pinX(a, false);
+                let ay: float = this.pinX(a, true);
+                let bx: float = this.pinX(b, false);
+                let by: float = this.pinX(b, true);
+                // a bus is picked by its thick middle, and stands for the wire of its lowest bit
+                let width: int = 1 + this.busRun(i, 1);
+                let lowest: bool = this.busRun(i, -1) == 0;
+                if (lowest && width > 1) {
+                    let lo: int = this.wireEnd(i, true);
+                    let hi: int = this.wireEnd(i, false);
+                    ax = this.busEnd(lo, width, false);
+                    ay = this.busEnd(lo, width, true);
+                    bx = this.busEnd(hi, width, false);
+                    by = this.busEnd(hi, width, true);
+                }
+                for (let s: int = 0; s <= 64; s = s + 1) {
+                    let t: float = (s as float) / 64.0;
+                    if (lowest && near(mx, my, ax + (bx - ax) * t, ay + (by - ay) * t, 7.0)) { this.selWire = i; }
                 }
             }
+            if (this.selWire < 0) { this.panning = true; }     // nothing under the mouse: drag the view
         }
     }
 
@@ -943,10 +1081,63 @@ struct Board {
         }
     }
 
+    // centre the circuit and zoom so all of it is visible
+    fit(win: C.Win*) => void {
+        let x0: float = 0.0;
+        let y0: float = 0.0;
+        let x1: float = 0.0;
+        let y1: float = 0.0;
+        for (let i: int = 0; i < (this.parts.len as int); i = i + 1) {
+            let l: float = this.parts.data[i].x - this.halfW(i) - 30.0;
+            let r: float = this.parts.data[i].x + this.halfW(i) + 30.0;
+            let t: float = this.parts.data[i].y - this.halfH(i) - 30.0;
+            let b: float = this.parts.data[i].y + this.halfH(i) + 30.0;
+            if (i == 0 || l < x0) { x0 = l; }
+            if (i == 0 || r > x1) { x1 = r; }
+            if (i == 0 || t < y0) { y0 = t; }
+            if (i == 0 || b > y1) { y1 = b; }
+        }
+        let areaW: float = (win.width() as float) - 130.0;
+        let areaH: float = (win.height() as float) - 100.0;
+        let z: float = 1.0;
+        if (this.parts.len > 0) {
+            z = areaW / (x1 - x0);
+            if (areaH / (y1 - y0) < z) { z = areaH / (y1 - y0); }
+            if (z > 1.5) { z = 1.5; }
+            if (z < 0.25) { z = 0.25; }
+        }
+        this.zoom = z;
+        this.panX = 130.0 + areaW * 0.5 - (x0 + x1) * 0.5 * z;
+        this.panY = 100.0 + areaH * 0.5 - (y0 + y1) * 0.5 * z;
+    }
+
+    // the small "?" beside the selected part
+    askX() => float { return this.sx(this.parts.data[this.sel].x) + this.halfW(this.sel) * this.zoom + 10.0; }
+    askY() => float { return this.sy(this.parts.data[this.sel].y) - this.halfH(this.sel) * this.zoom - 26.0; }
+
+    openHelp() => void {
+        this.helpOpen = true;
+        this.helpNew = true;
+        this.helpKind = -1;
+        if (this.sel >= 0) { this.helpKind = this.parts.data[this.sel].kind; }
+        this.drag = false; this.panning = false; this.wireFrom = -1;
+    }
+
     input(win: C.Win*) => void {
         let mx: float = win.mx;
         let my: float = win.my;
-        if (win.rightDown() && !win.rightPressed()) {
+        if (this.helpOpen) {                         // the help window takes the input
+            if (win.keyPressed(256) || win.keyPressed(72)) { this.helpOpen = false; }
+            return;
+        }
+        if (this.typing == TYPE_NONE) {
+            if (win.keyPressed(72)) { this.openHelp(); return; }                          // H
+            if (win.mousePressed() && this.sel >= 0 && mx >= this.askX() && mx < this.askX() + 24.0 && my >= this.askY() && my < this.askY() + 24.0) {
+                this.openHelp();
+                return;
+            }
+        }
+        if ((win.rightDown() && !win.rightPressed()) || (this.panning && win.mouseDown())) {
             this.panX = this.panX + (mx - this.lastX);
             this.panY = this.panY + (my - this.lastY);
         }
@@ -982,6 +1173,7 @@ struct Board {
         if (this.potDrag >= 0 && win.mouseDown()) { this.turnPot(this.potDrag, mx, my); }
         if (!win.mouseDown()) {
             this.drag = false;
+            this.panning = false;
             this.potDrag = -1;
             if (this.held >= 0) {
                 if (this.held < (this.parts.len as int)) { this.parts.data[this.held].down = false; }
@@ -994,6 +1186,7 @@ struct Board {
         }
         if (win.keyPressed(265)) { this.adjust(1); }               // Up
         if (win.keyPressed(264)) { this.adjust(-1); }              // Down
+        if (win.keyPressed(70)) { this.fit(win); }                   // F: show the whole circuit
         if (win.keyPressed(80)) { this.probeMode = !this.probeMode; }   // P
         if (win.keyPressed(261) || win.backspace()) { this.erase(); }
         if (win.ctrlDown() && win.keyPressed(90)) { this.undo(); }
@@ -1242,11 +1435,74 @@ struct Board {
             let col: u32 = 0x5B7CFAFF;
             if (this.high(a)) { col = 0x7CFC9AFF; }
             if (i == this.selWire) { col = 0xFFD54FFF; }
-            pen.line(this.pinX(a, false), this.pinX(a, true), this.pinX(b, false), this.pinX(b, true), 3.0, col);
+            let width: int = 1 + this.busRun(i, 1);
+            if (this.busRun(i, -1) == 0) {
+                if (width > 1) { this.drawBus(pen, i, width); }
+                else { pen.line(this.pinX(a, false), this.pinX(a, true), this.pinX(b, false), this.pinX(b, true), 3.0, col); }
+            }
         }
         if (this.wireFrom >= 0) { pen.line(this.pinX(this.wireFrom, false), this.pinX(this.wireFrom, true), win.mx, win.my, 2.0, 0xFFFFFF99); }
 
         this.panels(win, pen);
+    }
+
+    // a palette button; hovering it describes the part
+    tool(win: C.Win*, pen: C.Pen2D*, y: float, label: char*, kind: int) => void {
+        if (win.mx >= 10.0 && win.mx < 120.0 && win.my >= y && win.my < y + 32.0) { this.hoverKind = kind; }
+        if (button(win, pen, 10.0, y, 110.0, label) && !this.helpOpen) { this.add(kind, win); }
+    }
+
+    tip(win: C.Win*, pen: C.Pen2D*, title: char*, text: char*) => void {
+        let w: float = pen.textWidth(text, 1.0);
+        if (pen.textWidth(title, 1.0) > w) { w = pen.textWidth(title, 1.0); }
+        w = w + 20.0;
+        let x: float = win.mx + 16.0;
+        let y: float = win.my + 18.0;
+        if (x + w > (win.width() as float)) { x = (win.width() as float) - w - 4.0; }
+        if (y + 46.0 > (win.height() as float)) { y = win.my - 52.0; }
+        pen.fillRoundRect(x, y, w, 44.0, 6.0, 0x1B1D26F4);
+        pen.strokeRoundRect(x, y, w, 44.0, 6.0, 1.0, 0xFFFFFF2A);
+        pen.text(x + 10.0, y + 6.0, title, 0xFFFFFFFF);
+        pen.text(x + 10.0, y + 24.0, text, 0xB0B4C8FF);
+    }
+
+    hover(win: C.Win*, pen: C.Pen2D*) => void {
+        if (this.hoverKind >= 0) { this.tip(win, pen, Help.partName(this.hoverKind), Help.brief(this.hoverKind)); }
+        else if (win.mx > 130.0 && win.my > 48.0 && !win.mouseDown() && this.wireFrom < 0 && this.typing == TYPE_NONE) {
+            let part: int = -1;
+            for (let i: int = 0; i < (this.parts.len as int); i = i + 1) {
+                let dx: float = win.mx - this.sx(this.parts.data[i].x);
+                let dy: float = win.my - this.sy(this.parts.data[i].y);
+                let w: float = this.halfW(i) * this.zoom;
+                let h: float = this.halfH(i) * this.zoom;
+                if (dx >= -w && dx <= w && dy >= -h && dy <= h) { part = i; }
+            }
+            if (part >= 0) {
+                let k: int = this.parts.data[part].kind;
+                this.tip(win, pen, Help.partName(k), Help.brief(k));
+            }
+        }
+    }
+
+    helpWindow(win: C.Win*, pen: C.Pen2D*) => void {
+        let x: float = 150.0;
+        let y: float = 104.0;
+        pen.fillRoundRect(x, y, 540.0, 320.0, 8.0, 0x161923FF);
+        pen.strokeRoundRect(x, y, 540.0, 320.0, 8.0, 1.0, 0x343A52FF);
+        for (let t: int = 0; t < Help.TOPICS; t = t + 1) {
+            let base: u32 = 0x1E2230FF;
+            if (this.helpTopic == t) { base = 0x3563D9FF; }
+            if (buttonC(win, pen, x + 12.0 + (t as float) * 84.0, y + 12.0, 78.0, Help.topicName(t), base, 0x4B7BF2FF)) { if (!this.helpNew) { this.helpTopic = t; } }
+        }
+        if (button(win, pen, x + 458.0, y + 12.0, 70.0, "Close") && !this.helpNew) { this.helpOpen = false; }
+        let ty: float = y + 60.0;
+        if (this.helpKind >= 0) {
+            pen.text(x + 16.0, ty, Help.partName(this.helpKind), 0xFFD54FFF);
+            pen.text(x + 16.0, ty + 18.0, Help.brief(this.helpKind), 0xE8ECF8FF);
+            ty = ty + 52.0;
+        }
+        for (let n: int = 0; n < 9; n = n + 1) { pen.text(x + 16.0, ty + (n as float) * 20.0, Help.topicLine(this.helpTopic, n), 0xB0B4C8FF); }
+        this.helpNew = false;
     }
 
     panels(win: C.Win*, pen: C.Pen2D*) => void {
@@ -1256,62 +1512,64 @@ struct Board {
         pen.fillRect(0.0, 47.0, W, 1.0, 0x262B3CFF);
         pen.fillRect(0.0, 48.0, 130.0, H - 48.0, 0x12141CFF);
         pen.fillRect(129.0, 48.0, 1.0, H - 48.0, 0x262B3CFF);
-        // palette tabs
+        // palette tabs, two by two so the names fit
+        this.hoverKind = -1;
         for (let t: int = 0; t < 4; t = t + 1) {
-            let name: char* = "Part";
-            if (t == 1) { name = "Gate"; } if (t == 2) { name = "Chip"; } if (t == 3) { name = "Blk"; }
-            let tx: float = 4.0 + (t as float) * 31.0;
+            let name: char* = "Parts";
+            if (t == 1) { name = "Gates"; } if (t == 2) { name = "Chips"; } if (t == 3) { name = "Blocks"; }
+            let tx: float = 6.0 + ((t % 2) as float) * 60.0;
+            let ty: float = 56.0 + ((t / 2) as float) * 32.0;
             let on: u32 = 0x1E2230FF;
             if (this.tab == t) { on = 0x3563D9FF; }
-            pen.fillRoundRect(tx, 56.0, 29.0, 28.0, 5.0, on);
-            pen.text(tx + 2.0, 62.0, name, 0xE8ECF8FF);
-            if (win.mousePressed() && win.mx >= tx && win.mx < tx + 29.0 && win.my >= 56.0 && win.my < 84.0) { this.tab = t; }
+            pen.fillRoundRect(tx, ty, 58.0, 28.0, 5.0, on);
+            pen.text(tx + (58.0 - pen.textWidth(name, 1.0)) / 2.0, ty + 6.0, name, 0xE8ECF8FF);
+            if (win.mousePressed() && win.mx >= tx && win.mx < tx + 58.0 && win.my >= ty && win.my < ty + 28.0) { this.tab = t; }
         }
         if (this.tab == 0) {
-            if (button(win, pen, 10.0, 94.0, 110.0, "Uno")) { this.add(M.UNO, win); }
-            if (button(win, pen, 10.0, 127.0, 110.0, "LED")) { this.add(M.LED, win); }
-            if (button(win, pen, 10.0, 160.0, 110.0, "Resistor")) { this.add(M.RES, win); }
-            if (button(win, pen, 10.0, 193.0, 110.0, "Capacitor")) { this.add(M.CAP, win); }
-            if (button(win, pen, 10.0, 226.0, 110.0, "Button")) { this.add(M.BTN, win); }
-            if (button(win, pen, 10.0, 259.0, 110.0, "Pot")) { this.add(M.POT, win); }
-            if (button(win, pen, 10.0, 292.0, 110.0, "Ground")) { this.add(M.GND, win); }
-            if (button(win, pen, 10.0, 325.0, 110.0, "Servo")) { this.add(M.SERVO, win); }
-            if (button(win, pen, 10.0, 358.0, 110.0, "Buzzer")) { this.add(M.BUZZ, win); }
-            if (button(win, pen, 10.0, 391.0, 110.0, "7-segment")) { this.add(M.SEG7, win); }
-            if (button(win, pen, 10.0, 424.0, 110.0, "OLED")) { this.add(M.OLED, win); }
-            if (button(win, pen, 10.0, 457.0, 110.0, "LED strip")) { this.add(M.STRIP, win); }
-            if (button(win, pen, 10.0, 490.0, 110.0, "74HC595")) { this.add(M.HC595, win); }
-            if (button(win, pen, 10.0, 523.0, 110.0, "ATmega328P")) { this.add(M.ATMEGA, win); }
-            if (button(win, pen, 10.0, 556.0, 110.0, "Crystal")) { this.add(M.XTAL, win); }
-            if (button(win, pen, 10.0, 589.0, 110.0, "5V regulator")) { this.add(M.REG, win); }
+            this.tool(win, pen, 126.0, "Uno", M.UNO);
+            this.tool(win, pen, 158.0, "LED", M.LED);
+            this.tool(win, pen, 190.0, "Resistor", M.RES);
+            this.tool(win, pen, 222.0, "Capacitor", M.CAP);
+            this.tool(win, pen, 254.0, "Button", M.BTN);
+            this.tool(win, pen, 286.0, "Pot", M.POT);
+            this.tool(win, pen, 318.0, "Ground", M.GND);
+            this.tool(win, pen, 350.0, "Servo", M.SERVO);
+            this.tool(win, pen, 382.0, "Buzzer", M.BUZZ);
+            this.tool(win, pen, 414.0, "7-segment", M.SEG7);
+            this.tool(win, pen, 446.0, "OLED", M.OLED);
+            this.tool(win, pen, 478.0, "LED strip", M.STRIP);
+            this.tool(win, pen, 510.0, "74HC595", M.HC595);
+            this.tool(win, pen, 542.0, "ATmega328P", M.ATMEGA);
+            this.tool(win, pen, 574.0, "Crystal", M.XTAL);
+            this.tool(win, pen, 606.0, "5V regulator", M.REG);
         } else if (this.tab == 1) {
-            if (button(win, pen, 10.0, 94.0, 110.0, "Switch")) { this.add(M.SW, win); }
-            if (button(win, pen, 10.0, 127.0, 110.0, "Lamp")) { this.add(M.LAMP, win); }
-            if (button(win, pen, 10.0, 160.0, 110.0, "Clock")) { this.add(M.CLK, win); }
-            if (button(win, pen, 10.0, 193.0, 110.0, "NAND")) { this.add(M.NAND, win); }
-            if (button(win, pen, 10.0, 226.0, 110.0, "AND")) { this.add(M.AND, win); }
-            if (button(win, pen, 10.0, 259.0, 110.0, "OR")) { this.add(M.OR, win); }
-            if (button(win, pen, 10.0, 292.0, 110.0, "NOR")) { this.add(M.NOR, win); }
-            if (button(win, pen, 10.0, 325.0, 110.0, "XOR")) { this.add(M.XOR, win); }
-            if (button(win, pen, 10.0, 358.0, 110.0, "NOT")) { this.add(M.NOT, win); }
-            if (button(win, pen, 10.0, 391.0, 110.0, "Tri-state")) { this.add(M.TRI, win); }
-            if (button(win, pen, 10.0, 424.0, 110.0, "D flip-flop")) { this.add(M.DFF, win); }
-            if (button(win, pen, 10.0, 457.0, 110.0, "RAM / ROM")) { this.add(M.RAM, win); }
-            if (button(win, pen, 10.0, 490.0, 110.0, "Chip pin")) { this.add(M.PIN, win); }
+            this.tool(win, pen, 126.0, "Switch", M.SW);
+            this.tool(win, pen, 158.0, "Lamp", M.LAMP);
+            this.tool(win, pen, 190.0, "Clock", M.CLK);
+            this.tool(win, pen, 222.0, "NAND", M.NAND);
+            this.tool(win, pen, 254.0, "AND", M.AND);
+            this.tool(win, pen, 286.0, "OR", M.OR);
+            this.tool(win, pen, 318.0, "NOR", M.NOR);
+            this.tool(win, pen, 350.0, "XOR", M.XOR);
+            this.tool(win, pen, 382.0, "NOT", M.NOT);
+            this.tool(win, pen, 414.0, "Tri-state", M.TRI);
+            this.tool(win, pen, 446.0, "D flip-flop", M.DFF);
+            this.tool(win, pen, 478.0, "RAM / ROM", M.RAM);
+            this.tool(win, pen, 510.0, "Chip pin", M.PIN);
         } else if (this.tab == 3) {
-            if (button(win, pen, 10.0, 94.0, 110.0, "Register 8")) { this.add(M.REG8, win); }
-            if (button(win, pen, 10.0, 127.0, 110.0, "Adder 8")) { this.add(M.ADD8, win); }
-            if (button(win, pen, 10.0, 160.0, 110.0, "Counter 8")) { this.add(M.CNT8, win); }
-            if (button(win, pen, 10.0, 193.0, 110.0, "Mux 8")) { this.add(M.MUX8, win); }
-            if (button(win, pen, 10.0, 226.0, 110.0, "Hex display")) { this.add(M.HEXD, win); }
-            if (button(win, pen, 10.0, 259.0, 110.0, "ROM 32K")) { this.add(M.ROM32, win); }
-            if (button(win, pen, 10.0, 292.0, 110.0, "RAM 32K")) { this.add(M.RAM32, win); }
-            if (button(win, pen, 10.0, 325.0, 110.0, "Screen 64")) { this.add(M.SCREEN, win); }
+            this.tool(win, pen, 126.0, "Register 8", M.REG8);
+            this.tool(win, pen, 158.0, "Adder 8", M.ADD8);
+            this.tool(win, pen, 190.0, "Counter 8", M.CNT8);
+            this.tool(win, pen, 222.0, "Mux 8", M.MUX8);
+            this.tool(win, pen, 254.0, "Hex display", M.HEXD);
+            this.tool(win, pen, 286.0, "ROM 32K", M.ROM32);
+            this.tool(win, pen, 318.0, "RAM 32K", M.RAM32);
+            this.tool(win, pen, 350.0, "Screen 64", M.SCREEN);
         } else {
-            if (this.lib.count == 0) { pen.text(10.0, 100.0, "No chips yet", 0x666A7AFF); }
+            if (this.lib.count == 0) { pen.text(10.0, 132.0, "No chips yet", 0x666A7AFF); }
             let pick: int = -1;
             for (let c: int = 0; c < this.lib.count; c = c + 1) {
-                if (button(win, pen, 10.0, 94.0 + (c as float) * 33.0, 110.0, &this.lib.chips[c].name as char*)) { pick = c; }
+                if (button(win, pen, 10.0, 126.0 + (c as float) * 32.0, 110.0, &this.lib.chips[c].name as char*)) { pick = c; }
             }
             if (pick >= 0) { this.addChip(this.lib.chips[pick].hash, win); }
         }
@@ -1326,8 +1584,9 @@ struct Board {
         let probe: char* = "Probe";
         if (this.probeMode) { probe = "Pick a pin"; }
         if (button(win, pen, 524.0, 8.0, 90.0, probe)) { this.probeMode = !this.probeMode; }
+        if (button(win, pen, 622.0, 8.0, 70.0, "Help")) { if (this.helpOpen) { this.helpOpen = false; } else { this.openHelp(); } }
 
-        pen.text(140.0, 74.0, "Click pin, pin: wire   R: rotate   Del: delete   Space: run   Up/Down: value   Ctrl+click: wire a bus", 0x666A7AFF);
+        pen.text(140.0, 74.0, "Click pin, pin: wire   R: rotate   Del: delete   Space: run   Up/Down: value   Ctrl+click: wire a bus   Drag space: pan   F: show all", 0x666A7AFF);
         if (this.lg.tooBig) { pen.text(140.0, 92.0, "Circuit too large: some chips or RAM parts are not simulated", 0xFFB74DFF); }
 
         // warnings, most important first
@@ -1383,5 +1642,11 @@ struct Board {
                 pen.fillRect(x0 + (i as float), y0 + 98.0 - ((v / 5.5) * 96.0) as float, 1.0, 2.0, 0x7CFC9AFF);
             }
         }
+        if (this.sel >= 0 && !this.helpOpen) {
+            pen.fillRoundRect(this.askX(), this.askY(), 24.0, 24.0, 12.0, 0x3563D9FF);
+            pen.text(this.askX() + 8.0, this.askY() + 4.0, "?", 0xFFFFFFFF);
+        }
+        if (this.helpOpen) { this.helpWindow(win, pen); }
+        else { this.hover(win, pen); }
     }
 }

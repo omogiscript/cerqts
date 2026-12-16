@@ -1,208 +1,56 @@
-// src/editor.oms -- the sketch text editor. NOT compiled or run yet.
-// The caret is a thin bar placed by character width (monospace font). There is no mouse positioning,
-// selection or clipboard; "Open in editor" opens the same file for that, and "Reload" reads it back.
+// src/editor.oms -- the sketch editor: textkit's EditorView plus what the app needs around it. NOT compiled or run yet.
 module C = import "standard/1/Canvas.oms";
-module Io = import "standard/1/c/console.oms";
-module CIO = import "standard/1/c/stdio_extra.oms";
-
-const BUF_MAX: int = 32768;
-const COLS: int = 110;           // characters drawn per line before it scrolls sideways
+module TK = import "textkit_oms";
 
 struct Editor {
-    buf: char[32768];
-    len: int = 0;
-    cur: int = 0;
-    top: int = 0;                // first visible line
-    rows: int = 20;
-    dirty: bool = false;
-    ok: bool = false;            // false = not loaded (missing or too big); then nothing is ever written back
+    view: TK.EditorView;
+    started: bool = false;
+    ok: bool = false;            // false = not loaded; then nothing is ever written back
 
-    load(path: char*) => void {
-        this.len = 0; this.cur = 0; this.top = 0; this.dirty = false; this.ok = false;
-        let f: void* = CIO.fopen(path, "rb");
-        if (f != nullptr) {
-            let raw: char[32768];
-            let got: int = CIO.fread(&raw as void*, 1, 32768, f) as int;
-            CIO.fclose(f);
-            let fits: bool = got < 32768;
-            for (let i: int = 0; i < got; i = i + 1) {
-                let c: char = raw[i];
-                let add: int = 1;
-                if (c == '\t') { add = 2; c = ' '; }
-                if (c == '\r') { add = 0; }
-                if (this.len + add >= BUF_MAX) { fits = false; add = 0; }
-                for (let k: int = 0; k < add; k = k + 1) { this.buf[this.len] = c; this.len = this.len + 1; }
-            }
-            this.ok = fits;
+    ready() => void {
+        if (!this.started) {
+            this.view.init();
+            this.view.highlight = true;       // OmogiScript rules, close enough for C++ sketches
+            this.view.e.tabSize = 2;
+            this.view.statusBar = true;
+            this.started = true;
         }
-        this.buf[this.len] = 0 as char;
+    }
+
+    isDirty() => bool { return this.started && this.view.e.dirty; }
+
+    // reloading keeps the cursor where it was
+    load(path: char*) => void {
+        this.ready();
+        let line: int = this.view.e.line;
+        let col: int = this.view.e.col;
+        this.ok = this.view.e.openFile(path);
+        if (this.ok) { this.view.e.setCursor(line, col, false); }
+        else { this.view.e.reset(); }
+        this.view.readOnly = !this.ok;
     }
 
     save(path: char*) => bool {
-        let done: bool = !this.dirty;
-        if (this.dirty && this.ok) {
-            let f: void* = CIO.fopen(path, "wb");
-            if (f != nullptr) {
-                done = (CIO.fwrite(&this.buf as void*, 1, this.len as u64, f) as int) == this.len;
-                CIO.fclose(f);
-                if (done) { this.dirty = false; }
-            }
-        }
+        this.ready();
+        let done: bool = !this.view.e.dirty;
+        if (this.view.e.dirty && this.ok) { done = this.view.e.saveFile(path); }
         return done;
-    }
-
-    lineStart(at: int) => int {
-        let i: int = at;
-        while (i > 0 && this.buf[i - 1] != '\n') { i = i - 1; }
-        return i;
-    }
-
-    lineEnd(at: int) => int {
-        let i: int = at;
-        while (i < this.len && this.buf[i] != '\n') { i = i + 1; }
-        return i;
-    }
-
-    // zero-based line number of a position
-    lineOf(at: int) => int {
-        let n: int = 0;
-        for (let i: int = 0; i < at; i = i + 1) { if (this.buf[i] == '\n') { n = n + 1; } }
-        return n;
-    }
-
-    startOfLine(n: int) => int {
-        let i: int = 0;
-        let seen: int = 0;
-        while (i < this.len && seen < n) {
-            if (this.buf[i] == '\n') { seen = seen + 1; }
-            i = i + 1;
-        }
-        return i;
-    }
-
-    follow() => void {
-        let l: int = this.lineOf(this.cur);
-        if (l < this.top) { this.top = l; }
-        if (l >= this.top + this.rows) { this.top = l - this.rows + 1; }
     }
 
     // line is one-based, as the compiler prints it
     goTo(line: int) => void {
-        this.cur = this.startOfLine(line - 1);
-        this.follow();
+        this.ready();
+        this.view.e.goToLine(line);
     }
 
-    insert(c: char) => void {
-        if (this.len < BUF_MAX - 1) {
-            let i: int = this.len;
-            while (i > this.cur) { this.buf[i] = this.buf[i - 1]; i = i - 1; }
-            this.buf[this.cur] = c;
-            this.len = this.len + 1;
-            this.cur = this.cur + 1;
-            this.buf[this.len] = 0 as char;
-            this.dirty = true;
-        }
-    }
-
-    removeAt(at: int) => void {
-        if (at >= 0 && at < this.len) {
-            for (let i: int = at; i + 1 < this.len; i = i + 1) { this.buf[i] = this.buf[i + 1]; }
-            this.len = this.len - 1;
-            this.buf[this.len] = 0 as char;
-            this.dirty = true;
-        }
-    }
-
-    vertical(dir: int) => void {
-        let start: int = this.lineStart(this.cur);
-        let col: int = this.cur - start;
-        let other: int = -1;
-        if (dir < 0 && start > 0) { other = this.lineStart(start - 1); }
-        if (dir > 0 && this.lineEnd(this.cur) < this.len) { other = this.lineEnd(this.cur) + 1; }
-        if (other >= 0) {
-            let end: int = this.lineEnd(other);
-            this.cur = other + col;
-            if (this.cur > end) { this.cur = end; }
-        }
-    }
-
-    // Enter keeps the current indent, plus two after an opening brace
-    newline() => void {
-        let start: int = this.lineStart(this.cur);
-        let indent: int = 0;
-        while (start + indent < this.cur && this.buf[start + indent] == ' ') { indent = indent + 1; }
-        if (this.cur > 0 && this.buf[this.cur - 1] == '{') { indent = indent + 2; }
-        this.insert('\n');
-        for (let i: int = 0; i < indent; i = i + 1) { this.insert(' '); }
-    }
-
-    input(win: C.Win*) => void {
-        let moved: bool = false;
-        if (this.ok && !win.ctrlDown()) {
-            let t: char* = win.typedText();
-            let i: int = 0;
-            while (t[i] != 0 as char) {
-                let c: int = t[i] as int;
-                if (c >= 32 && c < 127) { this.insert(t[i]); moved = true; }
-                i = i + 1;
-            }
-            if (win.keyPressed(257)) { this.newline(); moved = true; }                      // Enter
-            if (win.keyPressed(258)) { this.insert(' '); this.insert(' '); moved = true; }  // Tab
-            if (win.backspace() && this.cur > 0) { this.cur = this.cur - 1; this.removeAt(this.cur); moved = true; }
-            if (win.keyPressed(261)) { this.removeAt(this.cur); moved = true; }             // Delete
-        }
-        if (win.keyPressed(263) && this.cur > 0) { this.cur = this.cur - 1; moved = true; }
-        if (win.keyPressed(262) && this.cur < this.len) { this.cur = this.cur + 1; moved = true; }
-        if (win.keyPressed(265)) { this.vertical(-1); moved = true; }
-        if (win.keyPressed(264)) { this.vertical(1); moved = true; }
-        if (win.keyPressed(268)) { this.cur = this.lineStart(this.cur); moved = true; }     // Home
-        if (win.keyPressed(269)) { this.cur = this.lineEnd(this.cur); moved = true; }       // End
-        if (win.keyPressed(266)) { for (let i: int = 0; i < this.rows; i = i + 1) { this.vertical(-1); } moved = true; }  // PgUp
-        if (win.keyPressed(267)) { for (let i: int = 0; i < this.rows; i = i + 1) { this.vertical(1); } moved = true; }   // PgDn
-        let turn: float = win.wheelY();
-        if (turn > 0.0) { this.top = this.top - 3; }
-        if (turn < 0.0) { this.top = this.top + 3; }
-        if (this.top < 0) { this.top = 0; }
-        let last: int = this.lineOf(this.len);
-        if (this.top > last) { this.top = last; }
-        if (moved) { this.follow(); }
-    }
-
-    draw(pen: C.Pen2D*, x: float, y: float, height: float, errorLine: int) => void {
-        this.rows = (height / 16.0) as int;
-        if (this.rows < 1) { this.rows = 1; }
-        let curLine: int = this.lineOf(this.cur);
-        let curCol: int = this.cur - this.lineStart(this.cur);
-        let shift: int = 0;
-        if (curCol >= COLS) { shift = curCol - COLS + 1; }
-        let at: int = this.startOfLine(this.top);
-        let n: int = this.top;
-        let lines: int = this.lineOf(this.len);
-        for (let row: int = 0; row < this.rows && n <= lines; row = row + 1) {
-            let end: int = this.lineEnd(at);
-            let out: char[128];
-            let m: int = 0;
-            let skip: int = 0;
-            if (n == curLine) { skip = shift; }
-            for (let i: int = at + skip; i < end && m < 120; i = i + 1) {
-                out[m] = this.buf[i]; m = m + 1;
-            }
-            out[m] = 0 as char;
-            let ly: float = y + (row as float) * 16.0;
-            let num: char[12];
-            Io.snprintf(&num as char*, 12, "%d", n + 1);
-            let nc: u32 = 0x666A7AFF;
-            if (n + 1 == errorLine) { nc = 0xFF8A80FF; }
-            pen.text(x, ly, &num as char*, nc);
-            if (n + 1 == errorLine) { pen.fillRect(x + 40.0, ly - 1.0, 1800.0, 16.0, 0xFF8A8020); }
-            pen.text(x + 44.0, ly, &out as char*, 0xE8E8F0FF);
-            if (n == curLine) {
-                // monospace font: the caret sits a whole number of character widths into the line
-                let cw: float = pen.textWidth("M", 1.0);
-                pen.fillRect(x + 44.0 + ((this.cur - at - skip) as float) * cw, ly, 2.0, 14.0, 0x8FA8FFFF);
-            }
-            at = end + 1;
-            n = n + 1;
+    // input and drawing for one frame; errorLine > 0 is marked
+    frame(win: C.Win*, pen: C.Pen2D*, x: int, y: int, w: int, h: int, errorLine: int) => void {
+        this.ready();
+        this.view.focused = true;             // it is the only text view, so a toolbar click must not take the keys away
+        this.view.frame(win, pen, x, y, w, h);
+        let row: int = errorLine - 1 - this.view.top;
+        if (errorLine > 0 && row >= 0 && row < this.view.rows()) {
+            pen.fillRect(x as float, (y + row * this.view.lh) as float, w as float, this.view.lh as float, 0xFF8A8030);
         }
     }
 }

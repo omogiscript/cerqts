@@ -1,0 +1,171 @@
+// Token kinds
+let TK_TEXT: int = 0;
+let TK_KEYWORD: int = 1;
+let TK_TYPE: int = 2;
+let TK_NUMBER: int = 3;
+let TK_STRING: int = 4;
+let TK_COMMENT: int = 5;
+
+struct Token { start: int; len: int; kind: int; }
+
+// A highlighter lexes one line given the state at its start.
+// Call lexLine, then lastEnd() for the state at the end of that line.
+interface Highlighter {
+    lexLine(text: u8*, len: int, startState: int, out: Token*, cap: int) => int;
+    lastEnd() => int;
+}
+
+// State: 0 = normal, 1..999 = block-comment depth, 1000 = inside a backtick template.
+let KWS: char* = "let const function fn return if else while for do in switch case default break continue struct class enum interface can as new delete defer arena match try catch throw module import include extern public private protected static virtual override final abstract constructor this super true false nullptr null safe asm intrinsic sizeof closure move packed align volatile";
+let TYS: char* = "int uint i8 i16 i32 i64 i128 u8 u16 u32 u64 usize f32 f64 float double bool void char string bigint";
+
+function isAlpha(c: int) => bool { return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95; }
+function isDigit(c: int) => bool { return c >= 48 && c <= 57; }
+function isAlnum(c: int) => bool { return isAlpha(c) || isDigit(c); }
+
+function wordIn(text: u8*, s: int, n: int, set: char*) => bool {
+    let i: int = 0;
+    while (set[i] != 0) {
+        while (set[i] == 32) { i = i + 1; }
+        let w: int = i;
+        while (set[i] != 0 && set[i] != 32) { i = i + 1; }
+        if (i - w == n) {
+            let k: int = 0;
+            let ok: bool = true;
+            while (k < n && ok) {
+                if ((text[s + k] as int) != (set[w + k] as int)) { ok = false; }
+                k = k + 1;
+            }
+            if (ok) { return true; }
+        }
+    }
+    return false;
+}
+
+function emit(out: Token*, cap: int, n: int, s: int, l: int, k: int) => int {
+    if (n >= cap || l <= 0) { return n; }
+    let t: Token* = &out[n];
+    t.start = s;
+    t.len = l;
+    t.kind = k;
+    return n + 1;
+}
+
+function lexOms(text: u8*, len: int, st0: int, out: Token*, cap: int, endOut: int*) => int {
+    let st: int = st0;
+    let n: int = 0;
+    let i: int = 0;
+    let open: int = 0;      // opener width already consumed when a comment/template starts
+    while (i < len) {
+        let c: int = text[i] as int;
+        if (st == 1000) {
+            let s: int = i;
+            i = i + open;
+            open = 0;
+            let done: bool = false;
+            while (i < len && !done) {
+                let d: int = text[i] as int;
+                if (d == 92 && i + 1 < len) { i = i + 2; }
+                else {
+                    i = i + 1;
+                    if (d == 96) { done = true; }
+                }
+            }
+            if (done) { st = 0; }
+            n = emit(out, cap, n, s, i - s, TK_STRING);
+            continue;
+        }
+        if (st > 0) {
+            let s: int = i;
+            i = i + open;
+            open = 0;
+            while (i < len && st > 0) {
+                let d: int = text[i] as int;
+                let e: int = 0;
+                if (i + 1 < len) { e = text[i + 1] as int; }
+                if (d == 47 && e == 42) { st = st + 1; i = i + 2; }
+                else if (d == 42 && e == 47) { st = st - 1; i = i + 2; }
+                else { i = i + 1; }
+            }
+            n = emit(out, cap, n, s, i - s, TK_COMMENT);
+            continue;
+        }
+        let c2: int = 0;
+        if (i + 1 < len) { c2 = text[i + 1] as int; }
+        if (c == 47 && c2 == 47) {
+            n = emit(out, cap, n, i, len - i, TK_COMMENT);
+            i = len;
+        } else if (c == 47 && c2 == 42) {
+            st = 1;
+            open = 2;
+        } else if (c == 96) {
+            st = 1000;
+            open = 1;
+        } else if (c == 34 || c == 39) {
+            let s: int = i;
+            i = i + 1;
+            let done: bool = false;
+            while (i < len && !done) {
+                let d: int = text[i] as int;
+                if (d == 92 && i + 1 < len) { i = i + 2; }
+                else {
+                    i = i + 1;
+                    if (d == c) { done = true; }
+                }
+            }
+            n = emit(out, cap, n, s, i - s, TK_STRING);
+        } else if (isDigit(c)) {
+            let s: int = i;
+            while (i < len) {
+                let d: int = text[i] as int;
+                let nx: int = 0;
+                if (i + 1 < len) { nx = text[i + 1] as int; }
+                if (isAlnum(d) || (d == 46 && isDigit(nx))) { i = i + 1; } else { break; }
+            }
+            n = emit(out, cap, n, s, i - s, TK_NUMBER);
+        } else if (isAlpha(c)) {
+            let s: int = i;
+            while (i < len && isAlnum(text[i] as int)) { i = i + 1; }
+            let l: int = i - s;
+            if (wordIn(text, s, l, KWS)) { n = emit(out, cap, n, s, l, TK_KEYWORD); }
+            else if (wordIn(text, s, l, TYS) || (c >= 65 && c <= 90)) { n = emit(out, cap, n, s, l, TK_TYPE); }
+        } else {
+            i = i + 1;
+        }
+    }
+    *endOut = st;
+    return n;
+}
+
+class OmsLexer can Highlighter {
+    public endSt: int;
+    public lexLine(text: u8*, len: int, startState: int, out: Token*, cap: int) => int {
+        let e: int = 0;
+        let n: int = lexOms(text, len, startState, out, cap, &e);
+        this.endSt = e;
+        return n;
+    }
+    public lastEnd() => int { return this.endSt; }
+}
+
+// Lex line li of a document (start state = previous line's stored endState) and store its endState.
+function lexDocLine(d: Doc*, hl: Highlighter*, li: int, out: Token*, cap: int) => int {
+    let st: int = 0;
+    if (li > 0) {
+        let pl: Line* = d.line(li - 1);
+        st = pl.endState;
+    }
+    let cnt: int = hl.lexLine(d.data(li), d.lineLen(li), st, out, cap);
+    let cur: Line* = d.line(li);
+    cur.endState = hl.lastEnd();
+    if (d.valid == li) { d.valid = li + 1; }
+    return cnt;
+}
+
+// Make endState correct for lines [0, upto).
+function ensureStates(d: Doc*, hl: Highlighter*, upto: int) => void {
+    let toks: Token[64];
+    while (d.valid < upto && d.valid < d.lineCount()) {
+        lexDocLine(d, hl, d.valid, toks, 64);
+    }
+}

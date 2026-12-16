@@ -1,0 +1,13 @@
+/// textkit: headless text-editing library (line-array document with undo/redo, UTF-8 helpers,
+/// highlighting, search/string helpers, terminal buffer, Editor with cursor/selection/clipboard-text/undo/search/files).
+/// Everything is textually included so users see one flat module: TK.Doc, TK.Term, TK.Highlighter ...
+module L = import "standard/1/List.oms";
+module IO = import "standard/1/IO.oms";
+module CMem = import "standard/1/c/mem.oms";
+
+include "utf8.oms";
+include "doc.oms";
+include "highlight.oms";
+include "text.oms";
+include "term.oms";
+include "editor.oms";

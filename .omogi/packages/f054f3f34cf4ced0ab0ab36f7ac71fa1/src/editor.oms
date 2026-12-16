@@ -1,0 +1,434 @@
+// Editor: a Doc plus cursor, selection, undo grouping, search text and file path. No window, no keys, no drawing:
+// an app maps its input onto these methods and reads the fields back to draw.
+// `follow` is set whenever the cursor moved or text changed; the app scrolls to the cursor while it is set (and may clear it, e.g. when the user scrolls with the wheel).
+struct Editor {
+    doc: Doc;
+    line: int = 0;
+    col: int = 0;           // byte offset in the line
+    goal: int = 0;          // remembered byte column for up / down
+    sel: bool = false;      // a selection is active: from (al, ac) to the cursor
+    al: int = 0;
+    ac: int = 0;
+    kind: int = 0;          // last edit: 0 other, 1 typing, 2 deleting (decides undo grouping)
+    dirty: bool = false;
+    follow: bool = true;
+    path: char* = nullptr;
+    ownPath: bool = false;  // path is a heap copy
+    needle: L.List<u8>;     // search text, kept NUL-terminated
+
+    init() => void {
+        this.doc.init();
+        this.line = 0; this.col = 0; this.goal = 0;
+        this.sel = false;
+        this.kind = 0;
+        this.dirty = false;
+        this.follow = true;
+    }
+
+    // ---- selection ----
+
+    hasSel() => bool {
+        return this.sel && !(this.al == this.line && this.ac == this.col);
+    }
+
+    // The selection ordered start..end.
+    selRange(sl: int*, sc: int*, el: int*, ec: int*) => void {
+        if (this.al < this.line || (this.al == this.line && this.ac <= this.col)) {
+            *sl = this.al; *sc = this.ac; *el = this.line; *ec = this.col;
+        } else {
+            *sl = this.line; *sc = this.col; *el = this.al; *ec = this.ac;
+        }
+    }
+
+    startSel() => void {
+        if (!this.sel) { this.sel = true; this.al = this.line; this.ac = this.col; }
+    }
+
+    selectAll() => void {
+        this.sel = true;
+        this.al = 0;
+        this.ac = 0;
+        this.line = this.doc.lineCount() - 1;
+        this.col = this.doc.lineLen(this.line);
+        this.goal = this.col;
+        this.kind = 0;
+        this.follow = true;
+    }
+
+    clearSel() => void { this.sel = false; }
+
+    // Move the cursor (line clamped, column snapped to a character boundary); extend = keep / start a selection.
+    setCursor(li: int, c: int, extend: bool) => void {
+        if (extend) { this.startSel(); } else { this.sel = false; }
+        let nl: int = li;
+        if (nl < 0) { nl = 0; }
+        if (nl > this.doc.lineCount() - 1) { nl = this.doc.lineCount() - 1; }
+        this.line = nl;
+        this.col = c;
+        this.snapCol();
+        this.goal = this.col;
+        this.kind = 0;
+        this.follow = true;
+    }
+
+    goToLine(n: int) => void {
+        this.setCursor(n - 1, 0, false);
+    }
+
+    // The selected text as a new heap string (free with freeStr); nullptr when nothing is selected.
+    selectedText() => char* {
+        if (!this.hasSel()) { return nullptr; }
+        let sl: int = 0;
+        let sc: int = 0;
+        let el: int = 0;
+        let ec: int = 0;
+        this.selRange(&sl, &sc, &el, &ec);
+        return rangeText(&this.doc, sl, sc, el, ec);
+    }
+
+    // Delete the selected text (one undo group). Returns false when nothing was selected.
+    deleteSel() => bool {
+        if (!this.hasSel()) { this.sel = false; return false; }
+        let sl: int = 0;
+        let sc: int = 0;
+        let el: int = 0;
+        let ec: int = 0;
+        this.selRange(&sl, &sc, &el, &ec);
+        this.doc.beginGroup();
+        let l: int = el;
+        let c: int = ec;
+        while (l > sl || c > sc) {
+            if (c > 0) {
+                this.doc.removeByte(l, c - 1);
+                c = c - 1;
+            } else {
+                let pl: int = this.doc.lineLen(l - 1);
+                this.doc.joinPrev(l);
+                l = l - 1;
+                c = pl;
+            }
+        }
+        this.line = sl;
+        this.col = sc;
+        this.goal = sc;
+        this.sel = false;
+        this.dirty = true;
+        this.kind = 0;
+        this.follow = true;
+        return true;
+    }
+
+    // Start an edit: delete the selection if there is one, otherwise open a new undo group.
+    begin() => void {
+        if (!this.deleteSel()) { this.doc.beginGroup(); }
+        this.kind = 0;
+    }
+
+    // ---- editing ----
+
+    snapCol() => void {
+        let n: int = this.doc.lineLen(this.line);
+        if (this.col > n) { this.col = n; }
+        while (this.col > 0 && this.col < n && isCont(this.doc.byteAt(this.line, this.col))) { this.col = this.col - 1; }
+    }
+
+    insertRaw(c: int) => void {
+        this.doc.insertByte(this.line, this.col, c);
+        this.col = this.col + 1;
+        this.goal = this.col;
+        this.dirty = true;
+        this.follow = true;
+    }
+
+    // One typed byte: consecutive typing is one undo group.
+    typeByte(c: int) => void {
+        let had: bool = this.deleteSel();
+        if (!had && this.kind != 1) { this.doc.beginGroup(); }
+        this.kind = 1;
+        this.insertRaw(c);
+    }
+
+    // Typed text (ASCII printable only is the caller's choice; every byte given is inserted).
+    typeText(t: char*) => void {
+        let i: int = 0;
+        while (t[i] != 0) {
+            this.typeByte((t[i] as int) & 255);
+            i = i + 1;
+        }
+    }
+
+    newline() => void {
+        this.begin();
+        let indent: int = 0;
+        while (indent < this.col && this.doc.byteAt(this.line, indent) == 32) { indent = indent + 1; }
+        this.doc.splitLine(this.line, this.col);
+        this.line = this.line + 1;
+        this.col = 0;
+        let k: int = 0;
+        while (k < indent) { this.insertRaw(32); k = k + 1; }
+        this.dirty = true;
+        this.follow = true;
+    }
+
+    tab() => void {
+        this.begin();
+        let k: int = 0;
+        while (k < 4) { this.insertRaw(32); k = k + 1; }
+    }
+
+    backspace() => void {
+        if (this.deleteSel()) { return; }
+        if (this.kind != 2) { this.doc.beginGroup(); this.kind = 2; }
+        if (this.col > 0) {
+            let p: int = prevBoundary(this.doc.data(this.line), this.col);
+            let k: int = this.col - p;
+            while (k > 0) { this.doc.removeByte(this.line, p); k = k - 1; }
+            this.col = p;
+        } else if (this.line > 0) {
+            let pl: int = this.doc.lineLen(this.line - 1);
+            this.doc.joinPrev(this.line);
+            this.line = this.line - 1;
+            this.col = pl;
+        } else { return; }
+        this.goal = this.col;
+        this.dirty = true;
+        this.follow = true;
+    }
+
+    del() => void {
+        if (this.deleteSel()) { return; }
+        if (this.kind != 2) { this.doc.beginGroup(); this.kind = 2; }
+        let n: int = this.doc.lineLen(this.line);
+        if (this.col < n) {
+            let nb: int = nextBoundary(this.doc.data(this.line), n, this.col);
+            let k: int = nb - this.col;
+            while (k > 0) { this.doc.removeByte(this.line, this.col); k = k - 1; }
+        } else if (this.line < this.doc.lineCount() - 1) {
+            this.doc.joinPrev(this.line + 1);
+        } else { return; }
+        this.dirty = true;
+        this.follow = true;
+    }
+
+    // Cut: the selected text (free with freeStr) and delete it. nullptr when nothing is selected.
+    cutText() => char* {
+        let t: char* = this.selectedText();
+        if (t != nullptr) { this.deleteSel(); }
+        return t;
+    }
+
+    // Insert text (newlines split lines, CR is dropped) as one undo group, replacing the selection.
+    paste(t: char*) => void {
+        if (t == nullptr) { return; }
+        this.begin();
+        let i: int = 0;
+        while (t[i] != 0) {
+            let c: int = (t[i] as int) & 255;
+            if (c == 10) {
+                this.doc.splitLine(this.line, this.col);
+                this.line = this.line + 1;
+                this.col = 0;
+            } else if (c != 13) {
+                this.insertRaw(c);
+            }
+            i = i + 1;
+        }
+        this.goal = this.col;
+        this.dirty = true;
+        this.follow = true;
+    }
+
+    // Replace every occurrence of `find` with `with` in the whole document (one undo group). Returns the count.
+    replaceAll(find: char*, with: char*) => int {
+        let n: int = 0;
+        while (find[n] != 0) { n = n + 1; }
+        if (n == 0) { return 0; }
+        this.sel = false;
+        this.doc.beginGroup();
+        this.kind = 0;
+        let count: int = 0;
+        let li: int = 0;
+        while (li < this.doc.lineCount()) {
+            let start: int = 0;
+            let idx: int = findInLine(this.doc.data(li), this.doc.lineLen(li), find, start);
+            while (idx >= 0) {
+                let k: int = 0;
+                while (k < n) { this.doc.removeByte(li, idx); k = k + 1; }
+                let j: int = 0;
+                while (with[j] != 0) { this.doc.insertByte(li, idx + j, (with[j] as int) & 255); j = j + 1; }
+                count = count + 1;
+                start = idx + j;
+                idx = findInLine(this.doc.data(li), this.doc.lineLen(li), find, start);
+            }
+            li = li + 1;
+        }
+        if (count > 0) { this.dirty = true; }
+        this.line = 0; this.col = 0; this.goal = 0;
+        this.follow = true;
+        return count;
+    }
+
+    // ---- undo / redo ----
+
+    undo() => bool { return this.applyHistory(false); }
+    redo() => bool { return this.applyHistory(true); }
+
+    applyHistory(isRedo: bool) => bool {
+        let ok: bool = false;
+        if (isRedo) { ok = this.doc.redo(); } else { ok = this.doc.undo(); }
+        if (ok) {
+            this.line = this.doc.curLine;
+            this.col = this.doc.curCol;
+            this.goal = this.col;
+            this.sel = false;
+            this.dirty = true;
+            this.follow = true;
+            this.kind = 0;
+        }
+        return ok;
+    }
+
+    // ---- movement ----
+
+    left() => void {
+        if (this.col > 0) { this.col = prevBoundary(this.doc.data(this.line), this.col); }
+        else if (this.line > 0) { this.line = this.line - 1; this.col = this.doc.lineLen(this.line); }
+        this.goal = this.col;
+    }
+
+    right() => void {
+        let n: int = this.doc.lineLen(this.line);
+        if (this.col < n) { this.col = nextBoundary(this.doc.data(this.line), n, this.col); }
+        else if (this.line < this.doc.lineCount() - 1) { this.line = this.line + 1; this.col = 0; }
+        this.goal = this.col;
+    }
+
+    wordLeftMove() => void {
+        if (this.col > 0) { this.col = wordLeft(this.doc.data(this.line), this.col); }
+        else if (this.line > 0) { this.line = this.line - 1; this.col = this.doc.lineLen(this.line); }
+        this.goal = this.col;
+    }
+
+    wordRightMove() => void {
+        let n: int = this.doc.lineLen(this.line);
+        if (this.col < n) { this.col = wordRight(this.doc.data(this.line), n, this.col); }
+        else if (this.line < this.doc.lineCount() - 1) { this.line = this.line + 1; this.col = 0; }
+        this.goal = this.col;
+    }
+
+    vert(d: int) => void {
+        let nl: int = this.line + d;
+        if (nl < 0) { nl = 0; }
+        if (nl > this.doc.lineCount() - 1) { nl = this.doc.lineCount() - 1; }
+        this.line = nl;
+        this.col = this.goal;
+        this.snapCol();
+    }
+
+    // which: 1 left, 2 right, 3 up, 4 down, 5 page up, 6 page down, 7 home, 8 end. rows = lines per page.
+    moveCursor(which: int, shift: bool, ctrl: bool, rows: int) => void {
+        if (shift) { this.startSel(); } else { this.sel = false; }
+        this.kind = 0;
+        this.follow = true;
+        if (which == 1) { if (ctrl) { this.wordLeftMove(); } else { this.left(); } }
+        else if (which == 2) { if (ctrl) { this.wordRightMove(); } else { this.right(); } }
+        else if (which == 3) { this.vert(0 - 1); }
+        else if (which == 4) { this.vert(1); }
+        else if (which == 5) { this.vert(0 - rows); }
+        else if (which == 6) { this.vert(rows); }
+        else if (which == 7) {
+            if (ctrl) { this.line = 0; }
+            this.col = 0;
+            this.goal = 0;
+        } else {
+            if (ctrl) { this.line = this.doc.lineCount() - 1; }
+            this.col = this.doc.lineLen(this.line);
+            this.goal = this.col;
+        }
+    }
+
+    // ---- files ----
+
+    setPath(p: char*) => void {
+        if (this.ownPath && this.path != nullptr) { freeStr(this.path); }
+        if (p == nullptr) { this.path = nullptr; this.ownPath = false; return; }
+        this.path = strDup(p);
+        this.ownPath = true;
+    }
+
+    openFile(p: char*) => bool {
+        if (!this.doc.load(p)) { return false; }
+        this.setPath(p);
+        this.line = 0; this.col = 0; this.goal = 0;
+        this.sel = false;
+        this.dirty = false;
+        this.kind = 0;
+        this.follow = true;
+        return true;
+    }
+
+    // Save to the current path (or to `p` when given, which becomes the path). false on failure / no path.
+    saveFile(p: char*) => bool {
+        if (p != nullptr) { this.setPath(p); }
+        if (this.path == nullptr) { return false; }
+        if (!this.doc.save(this.path)) { return false; }
+        this.dirty = false;
+        return true;
+    }
+
+    // Empty document, no path.
+    reset() => void {
+        this.doc.init();
+        this.setPath(nullptr);
+        this.line = 0; this.col = 0; this.goal = 0;
+        this.sel = false;
+        this.dirty = false;
+        this.kind = 0;
+        this.follow = true;
+    }
+
+    // ---- search ----
+
+    setNeedle(s: char*) => void {
+        this.needle.clear();
+        let i: int = 0;
+        while (s[i] != 0) { this.needle.push(s[i] as u8); i = i + 1; }
+        this.needle.push(0 as u8);
+    }
+
+    // nullptr when no search text has been set.
+    needleText() => char* {
+        if ((this.needle.len as int) < 2) { return nullptr; }
+        return this.needle.ptr(0 as u64) as char*;
+    }
+
+    // Select the next match of the search text, searching forward from the cursor and wrapping around.
+    findNext() => bool {
+        let nd: char* = this.needleText();
+        if (nd == nullptr) { return false; }
+        let total: int = this.doc.lineCount();
+        if (total == 0) { return false; }
+        let n: int = 0;
+        while (nd[n] != 0) { n = n + 1; }
+        let i: int = 0;
+        while (i <= total) {
+            let li: int = (this.line + i) % total;
+            let start: int = 0;
+            if (i == 0) { start = this.col; }
+            let idx: int = findInLine(this.doc.data(li), this.doc.lineLen(li), nd, start);
+            if (idx >= 0) {
+                this.line = li;
+                this.al = li;
+                this.ac = idx;
+                this.col = idx + n;
+                this.sel = true;
+                this.goal = this.col;
+                this.follow = true;
+                this.kind = 0;
+                return true;
+            }
+            i = i + 1;
+        }
+        return false;
+    }
+}

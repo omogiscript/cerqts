@@ -1,0 +1,126 @@
+// Headless terminal buffer: scrollback (a Doc that is not undo-logged), one editable input line,
+// the previous command, and the last search text. Drawing and running commands belong to the app.
+struct Term {
+    out: Doc;
+    inp: L.List<u8>;
+    last: L.List<u8>;
+    needle: L.List<u8>;     // search text, kept NUL-terminated
+    scroll: int = 0;        // lines scrolled up from the bottom
+
+    init() => void {
+        this.out.clear();
+        this.out.logging = false;
+        this.scroll = 0;
+    }
+
+    lineCount() => int { return this.out.lineCount(); }
+
+    // Append text to the scrollback; '\n' starts a new line.
+    puts(s: char*) => void {
+        let b: u8* = s as u8*;
+        let i: int = 0;
+        let st: int = 0;
+        while (s[i] != 0) {
+            if (s[i] == 10) { this.out.addLine(b, st, i); st = i + 1; }
+            i = i + 1;
+        }
+        this.out.addLine(b, st, i);
+        this.scroll = 0;
+    }
+
+    clear() => void {
+        this.out.clear();
+        this.scroll = 0;
+    }
+
+    inputLen() => int { return this.inp.len as int; }
+
+    typeChar(c: int) => void {
+        if ((this.inp.len as int) < 200) { this.inp.push(c as u8); }
+    }
+
+    backspace() => void {
+        let n: int = this.inp.len as int;
+        if (n > 0) { this.inp.removeAt((n - 1) as u64); }
+    }
+
+    // The input line as a C string. Valid until the next change to the input.
+    text() => char* {
+        this.inp.push(0 as u8);
+        let p: char* = this.inp.ptr(0 as u64) as char*;
+        this.inp.removeAt(((this.inp.len as int) - 1) as u64);
+        return p;
+    }
+
+    setInput(s: char*) => void {
+        this.inp.clear();
+        let i: int = 0;
+        while (s[i] != 0) { this.inp.push(s[i] as u8); i = i + 1; }
+    }
+
+    // Put the previous command back into the input line.
+    recall() => void {
+        this.inp.clear();
+        let n: int = this.last.len as int;
+        let k: int = 0;
+        while (k < n) {
+            let p: u8* = this.last.ptr(k as u64);
+            this.inp.push(p[0]);
+            k = k + 1;
+        }
+    }
+
+    // Heap copy of the input line (free with freeStr), or nullptr.
+    takeCommand() => char* {
+        let n: int = this.inp.len as int;
+        let o: u8* = CMem.malloc((n + 1) as u64) as u8*;
+        if (o == nullptr) { return nullptr; }
+        let k: int = 0;
+        while (k < n) {
+            let p: u8* = this.inp.ptr(k as u64);
+            o[k] = p[0];
+            k = k + 1;
+        }
+        o[n] = 0;
+        return o as char*;
+    }
+
+    // Echo the input line as "> text" into the scrollback, remember it, and clear the input.
+    commit() => void {
+        let n: int = this.inp.len as int;
+        this.out.addLine(nullptr, 0, 0);
+        let li: int = this.out.lineCount() - 1;
+        this.out.insertByte(li, 0, 62);
+        this.out.insertByte(li, 1, 32);
+        let k: int = 0;
+        while (k < n) {
+            let p: u8* = this.inp.ptr(k as u64);
+            this.out.insertByte(li, 2 + k, p[0] as int);
+            k = k + 1;
+        }
+        if (n > 0) {
+            this.last.clear();
+            k = 0;
+            while (k < n) {
+                let q: u8* = this.inp.ptr(k as u64);
+                this.last.push(q[0]);
+                k = k + 1;
+            }
+        }
+        this.inp.clear();
+        this.scroll = 0;
+    }
+
+    setNeedle(s: char*) => void {
+        this.needle.clear();
+        let i: int = 0;
+        while (s[i] != 0) { this.needle.push(s[i] as u8); i = i + 1; }
+        this.needle.push(0 as u8);
+    }
+
+    // nullptr when no search text has been set.
+    needleText() => char* {
+        if ((this.needle.len as int) < 2) { return nullptr; }
+        return this.needle.ptr(0 as u64) as char*;
+    }
+}

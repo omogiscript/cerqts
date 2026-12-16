@@ -1,0 +1,423 @@
+// EditorView: an Editor that handles its own keys, mouse, scrolling and drawing inside a rectangle
+// of a Canvas window. Call init() once, then frame() every frame.
+//
+// Keys: arrows / Home / End / PageUp / PageDown (Shift selects, Ctrl+arrows by word), Ctrl+S, Ctrl+Z,
+// Ctrl+Y or Ctrl+Shift+Z, Ctrl+X/C/V/A, Tab / Shift+Tab, Ctrl+D duplicate line, Ctrl+Shift+K delete line,
+// Ctrl+/ comment, Ctrl+F find, Ctrl+H replace, F3 / Shift+F3, Ctrl+G go to line, Esc.
+
+// What update() / frame() report back.
+let VIEW_NONE: int = 0;
+let VIEW_SAVED: int = 1;
+let VIEW_NEEDS_PATH: int = 2;     // Ctrl+S with no file name: ask the user, then call e.saveFile(path)
+let VIEW_SAVE_FAILED: int = 3;
+
+// Bar modes
+let BAR_NONE: int = 0;
+let BAR_FIND: int = 1;
+let BAR_REPLACE_FIND: int = 2;
+let BAR_REPLACE_WITH: int = 3;
+let BAR_GOTO: int = 4;
+
+// Draw bytes [s, e), starting at display column col, showing only columns [first, lastCol).
+// Non-ASCII code points are drawn as '?'. Returns the column after the run.
+function drawRun(pen: CV.Pen2D*, x: int, y: int, text: u8*, s: int, e: int, col: int, first: int, lastCol: int, cw: int, color: u32) => int {
+    let b: char[1024];
+    let n: int = 0;
+    let start: int = 0;
+    let at: int = col;
+    let i: int = s;
+    while (i < e) {
+        let c: int = text[i] as int;
+        if (!isCont(c)) {
+            if (at >= first && at < lastCol && n < 1023) {
+                if (n == 0) { start = at; }
+                if (c == 9) { b[n] = 32; }
+                else if (c >= 32 && c < 127) { b[n] = c as char; }
+                else { b[n] = 63; }
+                n = n + 1;
+            }
+            at = at + 1;
+        }
+        i = i + 1;
+    }
+    if (n > 0) {
+        b[n] = 0;
+        pen.text((x + (start - first) * cw) as float, y as float, b, color);
+    }
+    return at;
+}
+
+function boxFill(pen: CV.Pen2D*, x: int, y: int, w: int, h: int, c: u32) => void {
+    pen.fillRect(x as float, y as float, w as float, h as float, c);
+}
+
+struct EditorView {
+    e: Editor;                  // the document and cursor: use it to open, save, read and change text
+    lex: OmsLexer;
+    theme: Theme;
+    x: int = 0;
+    y: int = 0;
+    w: int = 0;
+    h: int = 0;
+    cw: int = 8;                // character cell of the Canvas font
+    lh: int = 16;
+    top: int = 0;               // first visible line
+    left: int = 0;              // first visible display column
+    lineNumbers: bool = true;
+    statusBar: bool = true;
+    highlight: bool = false;    // OmogiScript highlighting
+    readOnly: bool = false;
+    focused: bool = true;       // follows mouse clicks, so several views can share a window
+    selecting: bool = false;
+    bar: int = 0;               // one of BAR_*
+    input: L.List<u8>;          // text typed in the bar
+    notFound: bool = false;
+
+    init() => void {
+        this.e.init();
+        this.theme = darkTheme();
+        this.x = 0; this.y = 0; this.w = 0; this.h = 0;
+        this.cw = 8; this.lh = 16;
+        this.top = 0; this.left = 0;
+        this.lineNumbers = true;
+        this.statusBar = true;
+        this.highlight = false;
+        this.readOnly = false;
+        this.focused = true;
+        this.selecting = false;
+        this.bar = BAR_NONE;
+        this.notFound = false;
+    }
+
+    setBounds(x: int, y: int, w: int, h: int) => void {
+        this.x = x; this.y = y; this.w = w; this.h = h;
+    }
+
+    // ---- layout ----
+
+    gutterWidth() => int {
+        if (!this.lineNumbers) { return 4; }
+        let digits: int = 1;
+        let n: int = this.e.doc.lineCount();
+        while (n >= 10) { n = n / 10; digits = digits + 1; }
+        if (digits < 3) { digits = 3; }
+        return (digits + 2) * this.cw;
+    }
+
+    footerHeight() => int {
+        let f: int = 0;
+        if (this.statusBar) { f = f + this.lh + 4; }
+        if (this.bar != BAR_NONE) { f = f + this.lh + 4; }
+        return f;
+    }
+
+    rows() => int {
+        let r: int = (this.h - this.footerHeight()) / this.lh;
+        if (r < 1) { r = 1; }
+        return r;
+    }
+
+    cols() => int {
+        let c: int = (this.w - this.gutterWidth()) / this.cw;
+        if (c < 1) { c = 1; }
+        return c;
+    }
+
+    scrollToCursor() => void {
+        let r: int = this.rows();
+        let c: int = this.cols();
+        if (this.e.line < this.top) { this.top = this.e.line; }
+        if (this.e.line >= this.top + r) { this.top = this.e.line - r + 1; }
+        let dc: int = displayCol(this.e.doc.data(this.e.line), this.e.col);
+        if (dc < this.left) { this.left = dc; }
+        if (dc >= this.left + c) { this.left = dc - c + 1; }
+    }
+
+    placeCursor(px: int, py: int, extend: bool) => void {
+        let li: int = this.top + (py - this.y) / this.lh;
+        if (li < 0) { li = 0; }
+        if (li > this.e.doc.lineCount() - 1) { li = this.e.doc.lineCount() - 1; }
+        let dc: int = (px - this.x - this.gutterWidth() + this.cw / 2) / this.cw + this.left;
+        if (dc < 0) { dc = 0; }
+        this.e.setCursor(li, byteOfDisplayCol(this.e.doc.data(li), this.e.doc.lineLen(li), dc), extend);
+    }
+
+    // ---- find / replace / go to bar ----
+
+    // A list as a C string; valid until the list changes.
+    cstrOf(l: L.List<u8>*) => char* {
+        l.push(0 as u8);
+        let p: char* = l.ptr(0 as u64) as char*;
+        l.removeAt(((l.len as int) - 1) as u64);
+        return p;
+    }
+
+    openBar(mode: int) => void {
+        this.bar = mode;
+        this.notFound = false;
+        this.input.clear();
+    }
+
+    barInsert(t: char*) => void {
+        if (t == nullptr) { return; }
+        let i: int = 0;
+        while (t[i] != 0) {
+            let c: int = t[i] as int;
+            if (c >= 32 && c < 127 && (this.input.len as int) < 200) { this.input.push(c as u8); }
+            i = i + 1;
+        }
+    }
+
+    barEnter(shift: bool) => void {
+        if (this.bar == BAR_GOTO) {
+            let n: int = parseInt(this.cstrOf(&this.input));
+            if (n > 0) { this.e.goToLine(n); }
+            this.bar = BAR_NONE;
+        } else if (this.bar == BAR_FIND) {
+            if ((this.input.len as int) > 0) { this.e.setNeedle(this.cstrOf(&this.input)); }
+            if (shift) { this.notFound = !this.e.findPrev(); }
+            else { this.notFound = !this.e.findNext(); }
+        } else if (this.bar == BAR_REPLACE_FIND) {
+            if ((this.input.len as int) == 0) { return; }
+            this.e.setNeedle(this.cstrOf(&this.input));
+            this.notFound = !this.e.findNext();
+            this.bar = BAR_REPLACE_WITH;
+            this.input.clear();
+        } else {
+            // Enter replaces one match, Shift+Enter replaces all of them.
+            if (this.readOnly) { return; }
+            let with: char* = this.cstrOf(&this.input);
+            if ((this.input.len as int) == 0) { with = ""; }
+            if (shift) {
+                let nd: char* = this.e.needleText();
+                if (nd != nullptr) { this.notFound = this.e.replaceAll(nd, with) == 0; }
+                this.bar = BAR_NONE;
+            } else {
+                this.notFound = !this.e.replaceNext(with);
+            }
+        }
+    }
+
+    barKeys(win: CV.Win*) => void {
+        let ctrl: bool = win.ctrlDown();
+        if (!ctrl) { this.barInsert(win.typedText()); }
+        else if (win.keyPressed(86)) { this.barInsert(win.clipboardText()); }
+        let n: int = this.input.len as int;
+        if (win.keyRepeat(259) && n > 0) { this.input.removeAt((n - 1) as u64); }
+        if (win.keyPressed(257)) { this.barEnter(win.shiftDown()); }
+        if (win.keyPressed(256)) { this.bar = BAR_NONE; }
+    }
+
+    // ---- input ----
+
+    save() => int {
+        if (this.e.path == nullptr) { return VIEW_NEEDS_PATH; }
+        if (this.e.saveFile(nullptr)) { return VIEW_SAVED; }
+        return VIEW_SAVE_FAILED;
+    }
+
+    textKeys(win: CV.Win*) => int {
+        let ctrl: bool = win.ctrlDown();
+        let shift: bool = win.shiftDown();
+        let edit: bool = !this.readOnly;
+        let result: int = VIEW_NONE;
+        if (ctrl) {
+            if (win.keyPressed(83)) { result = this.save(); }
+            if (win.keyPressed(67) || (win.keyPressed(88) && !edit)) {
+                let t: char* = this.e.selectedText();
+                if (t != nullptr) { win.setClipboard(t); freeStr(t); }
+            }
+            if (win.keyPressed(88) && edit) {
+                let t: char* = this.e.cutText();
+                if (t != nullptr) { win.setClipboard(t); freeStr(t); }
+            }
+            if (win.keyPressed(65)) { this.e.selectAll(); }
+            if (win.keyPressed(70)) { this.openBar(BAR_FIND); }
+            if (win.keyPressed(71)) { this.openBar(BAR_GOTO); }
+            if (edit) {
+                if (win.keyPressed(72)) { this.openBar(BAR_REPLACE_FIND); }
+                if (win.keyPressed(86)) { this.e.paste(win.clipboardText()); }
+                if (win.keyRepeat(90)) { if (shift) { this.e.redo(); } else { this.e.undo(); } }
+                if (win.keyRepeat(89)) { this.e.redo(); }
+                if (win.keyRepeat(68)) { this.e.duplicateLine(); }
+                if (shift && win.keyRepeat(75)) { this.e.deleteLine(); }
+                if (win.keyPressed(47)) { this.e.toggleComment(); }
+            }
+        } else if (edit) {
+            let t: char* = win.typedText();
+            if (t != nullptr) {
+                let i: int = 0;
+                while (t[i] != 0) {
+                    let c: int = t[i] as int;
+                    if (c >= 32 && c < 127) { this.e.typeByte(c); }
+                    i = i + 1;
+                }
+            }
+        }
+        if (edit) {
+            if (win.keyRepeat(257)) { this.e.newline(); }
+            if (win.keyRepeat(259)) { this.e.backspace(); }
+            if (win.keyRepeat(261)) { this.e.del(); }
+            if (win.keyRepeat(258)) { if (shift) { this.e.outdent(); } else { this.e.tab(); } }
+        }
+        let r: int = this.rows();
+        if (win.keyRepeat(263)) { this.e.moveCursor(1, shift, ctrl, r); }
+        if (win.keyRepeat(262)) { this.e.moveCursor(2, shift, ctrl, r); }
+        if (win.keyRepeat(265)) { this.e.moveCursor(3, shift, ctrl, r); }
+        if (win.keyRepeat(264)) { this.e.moveCursor(4, shift, ctrl, r); }
+        if (win.keyRepeat(266)) { this.e.moveCursor(5, shift, ctrl, r); }
+        if (win.keyRepeat(267)) { this.e.moveCursor(6, shift, ctrl, r); }
+        if (win.keyPressed(268)) { this.e.moveCursor(7, shift, ctrl, r); }
+        if (win.keyPressed(269)) { this.e.moveCursor(8, shift, ctrl, r); }
+        if (win.keyPressed(256)) { this.e.clearSel(); }
+        return result;
+    }
+
+    // Handle this frame's input. Returns one of VIEW_*.
+    update(win: CV.Win*) => int {
+        let mx: int = 0;
+        let my: int = 0;
+        win.cursorScreen(&mx, &my);     // window-local coordinates
+        let inside: bool = mx >= this.x && mx < this.x + this.w && my >= this.y && my < this.y + this.h;
+        if (win.mousePressed()) {
+            this.focused = inside;
+            if (inside && my < this.y + this.rows() * this.lh) {
+                this.placeCursor(mx, my, win.shiftDown());
+                if (win.doubleClicked()) { this.e.selectWord(); }
+                else { this.e.startSel(); this.selecting = true; }
+            }
+        }
+        if (this.selecting) {
+            if (win.mouseDown()) { this.placeCursor(mx, my, true); } else { this.selecting = false; }
+        }
+
+        let result: int = VIEW_NONE;
+        if (this.focused) {
+            if (win.keyRepeat(292)) {
+                if (win.shiftDown()) { this.notFound = !this.e.findPrev(); }
+                else { this.notFound = !this.e.findNext(); }
+            }
+            if (this.bar != BAR_NONE) { this.barKeys(win); }
+            else { result = this.textKeys(win); }
+        }
+
+        if (inside) {
+            let wy = win.wheelY();
+            if (wy > 0) { this.top = this.top - 3; this.e.follow = false; }
+            if (wy < 0) { this.top = this.top + 3; this.e.follow = false; }
+        }
+        if (this.e.follow) { this.scrollToCursor(); }
+        if (this.top > this.e.doc.lineCount() - 1) { this.top = this.e.doc.lineCount() - 1; }
+        if (this.top < 0) { this.top = 0; }
+        return result;
+    }
+
+    // ---- drawing ----
+
+    draw(pen: CV.Pen2D*) => void { this.drawWith(pen, &this.lex); }
+
+    // Draw with your own Highlighter (used when `highlight` is true).
+    drawWith(pen: CV.Pen2D*, hl: Highlighter*) => void {
+        let rows: int = this.rows();
+        let gw: int = this.gutterWidth();
+        let tx: int = this.x + gw;
+        let last: int = this.left + this.cols() + 1;
+        pen.pushClip(this.x, this.y, this.w, this.h);
+        boxFill(pen, this.x, this.y, this.w, this.h, this.theme.bg);
+        if (this.highlight) { ensureStates(&this.e.doc, hl, this.top); }
+
+        let hs: bool = this.e.hasSel();
+        let sl: int = 0;
+        let sc: int = 0;
+        let el: int = 0;
+        let ec: int = 0;
+        if (hs) { this.e.selRange(&sl, &sc, &el, &ec); }
+
+        let toks: Token[256];
+        let r: int = 0;
+        while (r < rows) {
+            let li: int = this.top + r;
+            if (li >= this.e.doc.lineCount()) { break; }
+            let y: int = this.y + r * this.lh;
+            if (li == this.e.line && !hs) { boxFill(pen, tx, y, this.w - gw, this.lh, this.theme.curLine); }
+            if (this.lineNumbers) {
+                let num: Str.String = Str.String("");
+                num.appendInt((li + 1) as i64);
+                pen.text((tx - this.cw - (num.len as int) * this.cw) as float, y as float, num.cstr(), this.theme.dim);
+                num.free();
+            }
+            let cnt: int = 0;
+            if (this.highlight) { cnt = lexDocLine(&this.e.doc, hl, li, toks, 256); }
+            let txt: u8* = this.e.doc.data(li);
+            let len: int = this.e.doc.lineLen(li);
+            pen.pushClip(tx, y, this.w - gw, this.lh);
+            if (hs && li >= sl && li <= el) {
+                let ss: int = 0;
+                let se: int = len;
+                if (li == sl) { ss = sc; }
+                if (li == el) { se = ec; }
+                let d0: int = displayCol(txt, ss);
+                let d1: int = displayCol(txt, se);
+                if (li < el) { d1 = d1 + 1; }
+                if (d1 > d0) { boxFill(pen, tx + (d0 - this.left) * this.cw, y, (d1 - d0) * this.cw, this.lh, this.theme.selection); }
+            }
+            let col: int = 0;
+            let pos: int = 0;
+            let k: int = 0;
+            while (k < cnt) {
+                let t: Token* = &toks[k];
+                if (t.start > pos) { col = drawRun(pen, tx, y, txt, pos, t.start, col, this.left, last, this.cw, this.theme.text); }
+                col = drawRun(pen, tx, y, txt, t.start, t.start + t.len, col, this.left, last, this.cw, this.theme.colorOf(t.kind));
+                pos = t.start + t.len;
+                k = k + 1;
+            }
+            if (pos < len) { drawRun(pen, tx, y, txt, pos, len, col, this.left, last, this.cw, this.theme.text); }
+            if (this.focused && this.bar == BAR_NONE && li == this.e.line) {
+                let dc: int = displayCol(txt, this.e.col);
+                boxFill(pen, tx + (dc - this.left) * this.cw, y, 2, this.lh, this.theme.accent);
+            }
+            pen.popClip();
+            r = r + 1;
+        }
+        this.drawFooter(pen);
+        pen.popClip();
+    }
+
+    drawFooter(pen: CV.Pen2D*) => void {
+        let y: int = this.y + this.h - this.footerHeight();
+        if (this.bar != BAR_NONE) {
+            let s: Str.String = Str.String("");
+            if (this.bar == BAR_GOTO) { s.append("Go to line: "); }
+            else if (this.bar == BAR_REPLACE_WITH) { s.append("Replace with (Enter one, Shift+Enter all): "); }
+            else { s.append("Find: "); }
+            s.append(this.cstrOf(&this.input));
+            s.append("_");
+            if (this.notFound) { s.append("   not found"); }
+            boxFill(pen, this.x, y, this.w, this.lh + 4, this.theme.bar);
+            pen.text((this.x + 8) as float, (y + 2) as float, s.cstr(), this.theme.text);
+            s.free();
+            y = y + this.lh + 4;
+        }
+        if (this.statusBar) {
+            let s: Str.String = Str.String("");
+            if (this.e.path != nullptr) { s.append(this.e.path); } else { s.append("[no file]"); }
+            if (this.e.dirty) { s.append(" *"); }
+            s.append("   Ln ");
+            s.appendInt((this.e.line + 1) as i64);
+            s.append(", Col ");
+            s.appendInt((displayCol(this.e.doc.data(this.e.line), this.e.col) + 1) as i64);
+            if (this.readOnly) { s.append("   read only"); }
+            boxFill(pen, this.x, y, this.w, this.lh + 4, this.theme.bar);
+            pen.text((this.x + 8) as float, (y + 2) as float, s.cstr(), this.theme.dim);
+            s.free();
+        }
+    }
+
+    // Everything for one frame: place, handle input, draw.
+    frame(win: CV.Win*, pen: CV.Pen2D*, x: int, y: int, w: int, h: int) => int {
+        this.setBounds(x, y, w, h);
+        let result: int = this.update(win);
+        this.draw(pen);
+        return result;
+    }
+}

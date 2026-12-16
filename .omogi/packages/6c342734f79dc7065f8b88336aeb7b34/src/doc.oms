@@ -1,0 +1,326 @@
+// Document = array of lines. Each Line owns a List<u8>; a Line is pushed EMPTY and filled
+// through ptr() (List copies bitwise and never destroys elements). Free with Doc.clear().
+struct Line {
+    chars: L.List<u8>;
+    endState: int = 0;      // highlighter state at end of this line
+}
+
+struct Pos { line: int; col: int; }
+
+// One recorded edit, for undo/redo.
+// kind 1 = insert byte (line, col, b); 2 = remove byte (line, col, b = the removed byte);
+// 3 = split line (line, col); 4 = join line into line - 1 (line, col = length of line - 1 before the join).
+// Ops with the same group are undone / redone together.
+struct Op {
+    kind: int = 0;
+    line: int = 0;
+    col: int = 0;
+    b: int = 0;
+    group: int = 0;
+}
+
+struct Doc {
+    lines: L.List<Line>;
+    eol: int = 0;           // 0 = LF, 1 = CRLF
+    hasBom: bool = false;
+    version: i64 = 0;
+    valid: int = 0;         // lines [0, valid) have a correct endState
+
+    undoLog: L.List<Op>;
+    redoLog: L.List<Op>;
+    group: int = 0;
+    replaying: bool = false;
+    logging: bool = true;   // false: edits are not recorded (used for output buffers)
+    curLine: int = 0;       // cursor position after the last undo() / redo()
+    curCol: int = 0;
+
+    init() => void {
+        this.clear();
+        let ln: Line;
+        this.lines.push(ln);
+        this.valid = 0;
+        this.version = 0;
+        this.undoLog.clear();
+        this.redoLog.clear();
+        this.group = 0;
+    }
+
+    clear() => void {
+        let n: int = this.lines.len as int;
+        let i: int = 0;
+        while (i < n) {
+            let p: Line* = this.lines.ptr(i as u64);
+            p.chars.free();
+            i = i + 1;
+        }
+        if (n > 0) { this.lines.free(); }
+        this.valid = 0;
+    }
+
+    lineCount() => int { return this.lines.len as int; }
+
+    line(i: int) => Line* { return this.lines.ptr(i as u64); }
+
+    lineLen(i: int) => int {
+        if (i < 0 || i >= this.lineCount()) { return 0; }
+        let p: Line* = this.lines.ptr(i as u64);
+        return p.chars.len as int;
+    }
+
+    // Pointer to the line's bytes; nullptr for an empty line.
+    data(i: int) => u8* {
+        if (this.lineLen(i) == 0) { return nullptr; }
+        let p: Line* = this.lines.ptr(i as u64);
+        return p.chars.ptr(0 as u64);
+    }
+
+    byteAt(i: int, j: int) => int {
+        if (j < 0 || j >= this.lineLen(i)) { return 0; }
+        let d: u8* = this.data(i);
+        return d[j] as int;
+    }
+
+    touch(i: int) => void {
+        if (this.valid > i) { this.valid = i; }
+        this.version = this.version + 1;
+    }
+
+    // Start a new undo group: edits recorded from now on are undone together.
+    beginGroup() => void { this.group = this.group + 1; }
+
+    record(kind: int, line: int, col: int, b: int) => void {
+        if (!this.logging || this.replaying) { return; }
+        let o: Op;
+        o.kind = kind;
+        o.line = line;
+        o.col = col;
+        o.b = b;
+        o.group = this.group;
+        this.undoLog.push(o);
+        this.redoLog.clear();
+    }
+
+    insertByte(li: int, col: int, b: int) => void {
+        if (li < 0 || li >= this.lineCount()) { return; }
+        let p: Line* = this.lines.ptr(li as u64);
+        let n: int = p.chars.len as int;
+        let c: int = col;
+        if (c > n) { c = n; }
+        if (c < 0) { c = 0; }
+        if (c >= n) { p.chars.push(b as u8); } else { p.chars.insert(c, b as u8); }
+        this.record(1, li, c, b);
+        this.touch(li);
+    }
+
+    removeByte(li: int, col: int) => void {
+        if (col < 0 || col >= this.lineLen(li)) { return; }
+        let p: Line* = this.lines.ptr(li as u64);
+        let sp: u8* = p.chars.ptr(col as u64);
+        let rb: int = sp[0] as int;
+        p.chars.removeAt(col);
+        this.record(2, li, col, rb);
+        this.touch(li);
+    }
+
+    // Split line li at byte col; the tail becomes line li + 1.
+    splitLine(li: int, col: int) => void {
+        if (li < 0 || li >= this.lineCount()) { return; }
+        let ln: Line;
+        this.lines.insert(li + 1, ln);
+        let a: Line* = this.lines.ptr(li as u64);
+        let b: Line* = this.lines.ptr((li + 1) as u64);
+        let n: int = a.chars.len as int;
+        let c: int = col;
+        if (c > n) { c = n; }
+        let k: int = c;
+        while (k < n) {
+            let sp: u8* = a.chars.ptr(k as u64);
+            b.chars.push(sp[0]);
+            k = k + 1;
+        }
+        k = n - 1;
+        while (k >= c) {
+            a.chars.removeAt(k);
+            k = k - 1;
+        }
+        this.record(3, li, c, 0);
+        this.touch(li);
+    }
+
+    // Append line li to line li - 1 and remove line li.
+    joinPrev(li: int) => void {
+        if (li <= 0 || li >= this.lineCount()) { return; }
+        let pl: int = this.lineLen(li - 1);
+        let a: Line* = this.lines.ptr((li - 1) as u64);
+        let b: Line* = this.lines.ptr(li as u64);
+        let n: int = b.chars.len as int;
+        let k: int = 0;
+        while (k < n) {
+            let sp: u8* = b.chars.ptr(k as u64);
+            a.chars.push(sp[0]);
+            k = k + 1;
+        }
+        b.chars.free();
+        this.lines.removeAt(li);
+        this.record(4, li, pl, 0);
+        this.touch(li - 1);
+    }
+
+    addLine(buf: u8*, s: int, e: int) => void {
+        let ln: Line;
+        this.lines.push(ln);
+        let p: Line* = this.lines.ptr((this.lines.len as int - 1) as u64);
+        let k: int = s;
+        while (k < e) { p.chars.push(buf[k]); k = k + 1; }
+    }
+
+    // ---- undo / redo ----
+
+    applyInverse(o: Op*) => void {
+        if (o.kind == 1) {
+            this.removeByte(o.line, o.col);
+            this.curLine = o.line; this.curCol = o.col;
+        } else if (o.kind == 2) {
+            this.insertByte(o.line, o.col, o.b);
+            this.curLine = o.line; this.curCol = o.col + 1;
+        } else if (o.kind == 3) {
+            this.joinPrev(o.line + 1);
+            this.curLine = o.line; this.curCol = o.col;
+        } else {
+            this.splitLine(o.line - 1, o.col);
+            this.curLine = o.line; this.curCol = 0;
+        }
+    }
+
+    applyForward(o: Op*) => void {
+        if (o.kind == 1) {
+            this.insertByte(o.line, o.col, o.b);
+            this.curLine = o.line; this.curCol = o.col + 1;
+        } else if (o.kind == 2) {
+            this.removeByte(o.line, o.col);
+            this.curLine = o.line; this.curCol = o.col;
+        } else if (o.kind == 3) {
+            this.splitLine(o.line, o.col);
+            this.curLine = o.line + 1; this.curCol = 0;
+        } else {
+            this.joinPrev(o.line);
+            this.curLine = o.line - 1; this.curCol = o.col;
+        }
+    }
+
+    // Undo the most recent group. Returns false when there is nothing to undo; the cursor goes to curLine / curCol.
+    undo() => bool {
+        let n: int = this.undoLog.len as int;
+        if (n == 0) { return false; }
+        let top: Op* = this.undoLog.ptr((n - 1) as u64);
+        let g: int = top.group;
+        this.replaying = true;
+        while (n > 0) {
+            let p: Op* = this.undoLog.ptr((n - 1) as u64);
+            if (p.group != g) { break; }
+            this.applyInverse(p);
+            let c: Op;
+            c.kind = p.kind; c.line = p.line; c.col = p.col; c.b = p.b; c.group = p.group;
+            this.redoLog.push(c);
+            this.undoLog.removeAt((n - 1) as u64);
+            n = n - 1;
+        }
+        this.replaying = false;
+        return true;
+    }
+
+    redo() => bool {
+        let n: int = this.redoLog.len as int;
+        if (n == 0) { return false; }
+        let top: Op* = this.redoLog.ptr((n - 1) as u64);
+        let g: int = top.group;
+        this.replaying = true;
+        while (n > 0) {
+            let p: Op* = this.redoLog.ptr((n - 1) as u64);
+            if (p.group != g) { break; }
+            this.applyForward(p);
+            let c: Op;
+            c.kind = p.kind; c.line = p.line; c.col = p.col; c.b = p.b; c.group = p.group;
+            this.undoLog.push(c);
+            this.redoLog.removeAt((n - 1) as u64);
+            n = n - 1;
+        }
+        this.replaying = false;
+        return true;
+    }
+
+    load(path: char*) => bool {
+        let f: IO.File;
+        if (!f.open(path, IO.MODE_READ)) { return false; }
+        let size: int = f.size() as int;
+        let buf: u8* = CMem.malloc((size + 1) as u64) as u8*;
+        if (buf == nullptr) { f.close(); return false; }
+        let got: u64 = 0;
+        if (size > 0) { got = f.readBytes(buf as void*, size as u64); }
+        f.close();
+        let n: int = got as int;
+        this.clear();
+        this.hasBom = false;
+        this.eol = 0;
+        let s: int = 0;
+        if (n >= 3 && buf[0] == 239 && buf[1] == 187 && buf[2] == 191) { this.hasBom = true; s = 3; }
+        let i: int = s;
+        let first: bool = true;
+        while (i < n) {
+            if (buf[i] == 10) {
+                let e: int = i;
+                if (e > s && buf[e - 1] == 13) {
+                    e = e - 1;
+                    if (first) { this.eol = 1; }
+                }
+                this.addLine(buf, s, e);
+                first = false;
+                s = i + 1;
+            }
+            i = i + 1;
+        }
+        this.addLine(buf, s, n);
+        CMem.free(buf as void*);
+        this.valid = 0;
+        this.version = this.version + 1;
+        this.undoLog.clear();
+        this.redoLog.clear();
+        this.group = 0;
+        return true;
+    }
+
+    save(path: char*) => bool {
+        let nl: int = this.lineCount();
+        let el: int = 1;
+        if (this.eol == 1) { el = 2; }
+        let total: int = 3;
+        let i: int = 0;
+        while (i < nl) { total = total + this.lineLen(i) + el; i = i + 1; }
+        let out: u8* = CMem.malloc(total as u64) as u8*;
+        if (out == nullptr) { return false; }
+        let w: int = 0;
+        if (this.hasBom) { out[0] = 239; out[1] = 187; out[2] = 191; w = 3; }
+        i = 0;
+        while (i < nl) {
+            let n: int = this.lineLen(i);
+            let base: u8* = this.data(i);
+            let k: int = 0;
+            while (k < n) { out[w + k] = base[k]; k = k + 1; }
+            w = w + n;
+            if (i < nl - 1) {
+                if (el == 2) { out[w] = 13; w = w + 1; }
+                out[w] = 10;
+                w = w + 1;
+            }
+            i = i + 1;
+        }
+        let f: IO.File;
+        let ok: bool = f.open(path, IO.MODE_WRITE);
+        if (ok) {
+            ok = f.writeBytes(out as void*, w as u64);
+            f.close();
+        }
+        CMem.free(out as void*);
+        return ok;
+    }
+}

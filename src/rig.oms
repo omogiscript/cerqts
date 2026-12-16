@@ -477,7 +477,7 @@ struct Rig {
     slice(parts: L.List<M.Part>*) => void {
         let c: Cpu.Avr* = &this.sess.cpu;
         let before: i64 = c.cycles;
-        if (this.live) { c.run(before + this.sliceCycles()); }
+        if (this.live && this.chip >= 0) { c.run(before + this.sliceCycles()); }     // a logic-only circuit has no chip to run
         let span: i64 = c.cycles - before;
 
         // chip outputs and pull-ups become sources
@@ -585,7 +585,7 @@ struct Rig {
                 if (!this.lg.driven(net)) {
                     let hv: int = 0;
                     if (this.vAt(this.lg.brSlot[j]) > 2.5) { hv = 1; }
-                    this.lg.ext.data[net] = hv;
+                    if (this.lg.ext.data[net] != hv) { this.lg.ext.data[net] = hv; this.lg.stale = true; }
                 }
             }
         }

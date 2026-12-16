@@ -28,7 +28,7 @@ struct Gate {
     top: int = -1;              // top-level part index (switch state), -1 = inside a chip
     bit: int = 0;               // OUTBIT
     block: int = 0;
-    half: i64 = 0;              // CLK: half period in ns
+    halfNs: i64 = 0;            // CLK: half period in ns ("half" is a type name)
     acc: i64 = 0;
     link: int = -1;             // next driver of the same net
 }
@@ -61,6 +61,7 @@ struct Logic {
     brN: int = 0;
     tooBig: bool = false;
     nLamp: int = 0;
+    stale: bool = true;         // an input changed, or the logic has not come to rest yet
     romPath: char* = "";
 
     root(n: int) => int {
@@ -133,7 +134,7 @@ struct Logic {
     addGate(kind: int, a: int, b: int, y: int) => Gate* {
         let g: Gate;
         g.kind = kind; g.a = a; g.b = b; g.y = y;
-        g.out = Z; g.last = 0; g.next = 0; g.top = -1; g.bit = 0; g.block = 0; g.half = 0; g.acc = 0; g.link = -1;
+        g.out = Z; g.last = 0; g.next = 0; g.top = -1; g.bit = 0; g.block = 0; g.halfNs = 0; g.acc = 0; g.link = -1;
         if (y >= 0) { g.link = this.head.data[y]; this.head.data[y] = this.gates.len as int; }
         this.gates.push(g);
         return &this.gates.data[this.gates.len - 1];
@@ -196,7 +197,7 @@ struct Logic {
                 let g: Gate* = this.addGate(k, -1, -1, this.netFor(i, 0));
                 let hz: double = this.inst.data[i].val as double;
                 if (hz < 0.1) { hz = 0.1; }
-                g.half = (500000000.0 / hz) as i64;
+                g.halfNs = (500000000.0 / hz) as i64;
             } else if (k == M.SW) {
                 let g: Gate* = this.addGate(k, -1, -1, this.netFor(i, 0));
                 g.top = top;
@@ -337,6 +338,7 @@ struct Logic {
                 }
             }
         }
+        if (changed) { this.stale = true; }      // still oscillating: carry on next slice
     }
 
     // flip-flops and RAM writes on rising edges: sample everything first, then update
@@ -389,21 +391,24 @@ struct Logic {
     }
 
     settle(parts: L.List<M.Part>*) => void {
+        this.stale = false;
         this.comb(parts);
-        for (let n: int = 0; n < 8 && this.edges(); n = n + 1) { this.comb(parts); }
+        let n: int = 0;
+        while (n < 8 && this.edges()) { this.comb(parts); n = n + 1; }
+        if (n == 8) { this.stale = true; }
     }
 
     // advance the clocks by ns; every clock edge is settled before the next
     advance(ns: i64, parts: L.List<M.Part>*) => void {
-        this.settle(parts);
+        if (this.stale) { this.settle(parts); }      // nothing to do while inputs and clocks hold still
         let more: bool = true;
         for (let i: u64 = 0; i < this.gates.len; i = i + 1) { if (this.gates.data[i].kind == M.CLK) { this.gates.data[i].acc = this.gates.data[i].acc + ns; } }
         for (let step: int = 0; step < 64 && more; step = step + 1) {
             more = false;
             for (let i: u64 = 0; i < this.gates.len; i = i + 1) {
                 let g: Gate* = &this.gates.data[i];
-                if (g.kind == M.CLK && g.half > 0 && g.acc >= g.half) {
-                    g.acc = g.acc - g.half;
+                if (g.kind == M.CLK && g.halfNs > 0 && g.acc >= g.halfNs) {
+                    g.acc = g.acc - g.halfNs;
                     g.out = 1 - g.out;
                     if (g.out < 0) { g.out = 1; }
                     more = true;
@@ -415,6 +420,7 @@ struct Logic {
 
     // power-on: flip-flops at 0, RAM cleared then loaded from the project's ROM file if there is one
     reset() => void {
+        this.stale = true;
         for (let i: u64 = 0; i < this.gates.len; i = i + 1) { let g: Gate* = &this.gates.data[i]; g.out = Z; g.last = 0; g.acc = 0; }
         for (let n: u64 = 0; n < this.val.len; n = n + 1) { this.val.data[n] = 0; this.ext.data[n] = 0; }
         for (let r: int = 0; r < this.blockN; r = r + 1) {

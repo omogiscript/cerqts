@@ -1,0 +1,27 @@
+// A complete text editor. Run from the repository root: os examples/notepad.oms [file]
+module C = import "standard/1/Canvas.oms";
+module TK = import "../src/mod.oms";
+
+function main(argc: int, argv: char**) => int {
+    let app: C.Canvas;
+    if (!app.init()) { return 2; }
+    let win: C.Win* = app.createWindow("notepad", 900, 600);
+    if (win == nullptr) { return 2; }
+    let pen: C.Pen2D* = win.context2d();
+
+    let view: TK.EditorView;
+    view.init();
+    if (argc > 1) {
+        // a file that does not exist yet keeps its name, so Ctrl+S creates it
+        if (!view.e.openFile(argv[1])) { view.e.setPath(argv[1]); }
+    }
+
+    while (app.frame()) {
+        if (win.isOpen) {
+            view.frame(win, pen, 0, 0, win.width(), win.height());
+        }
+        app.present();
+    }
+    app.quit();
+    return 0;
+}

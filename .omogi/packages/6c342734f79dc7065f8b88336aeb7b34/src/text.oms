@@ -1,0 +1,127 @@
+// String, search and range helpers. Strings are NUL-terminated char*; line text is u8* + length.
+
+function strEq(a: char*, b: char*) => bool {
+    let i: int = 0;
+    while (a[i] != 0 && b[i] != 0) {
+        if (a[i] != b[i]) { return false; }
+        i = i + 1;
+    }
+    return a[i] == b[i];
+}
+
+// Heap copy of s. Free it with freeStr.
+function strDup(s: char*) => char* {
+    let n: int = 0;
+    while (s[n] != 0) { n = n + 1; }
+    let o: u8* = CMem.malloc((n + 1) as u64) as u8*;
+    if (o == nullptr) { return nullptr; }
+    let i: int = 0;
+    while (i <= n) { o[i] = s[i] as u8; i = i + 1; }
+    return o as char*;
+}
+
+function freeStr(p: char*) => void {
+    if (p != nullptr) { CMem.free(p as void*); }
+}
+
+// ---- command lines: "name arg arg ..." ----
+
+function wordEnd(s: char*) => int {
+    let i: int = 0;
+    while (s[i] != 0 && s[i] != 32) { i = i + 1; }
+    return i;
+}
+
+// Is the first word of s equal to w?
+function cmdIs(s: char*, w: char*) => bool {
+    let n: int = wordEnd(s);
+    let i: int = 0;
+    while (i < n) {
+        if (w[i] == 0 || s[i] != w[i]) { return false; }
+        i = i + 1;
+    }
+    return w[n] == 0;
+}
+
+// The text after the first word, leading spaces skipped ("" when there is none).
+function cmdArgs(s: char*) => char* {
+    let i: int = wordEnd(s);
+    while (s[i] == 32) { i = i + 1; }
+    return s + i;
+}
+
+function parseInt(s: char*) => int {
+    let i: int = 0;
+    let v: int = 0;
+    while (true) {
+        let c: int = s[i] as int;
+        if (c < 48 || c > 57) { break; }
+        v = v * 10 + (c - 48);
+        i = i + 1;
+    }
+    return v;
+}
+
+// ---- searching and words ----
+
+// Byte index of the first match of needle in a line at or after from, or -1.
+function findInLine(text: u8*, len: int, needle: char*, from: int) => int {
+    let n: int = 0;
+    while (needle[n] != 0) { n = n + 1; }
+    if (n == 0) { return 0 - 1; }
+    let i: int = from;
+    while (i + n <= len) {
+        let k: int = 0;
+        while (k < n && (text[i + k] as int) == (needle[k] as int)) { k = k + 1; }
+        if (k == n) { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+function wordRight(text: u8*, len: int, col: int) => int {
+    let i: int = col;
+    while (i < len && !isAlnum(text[i] as int)) { i = i + 1; }
+    while (i < len && isAlnum(text[i] as int)) { i = i + 1; }
+    return i;
+}
+
+function wordLeft(text: u8*, col: int) => int {
+    let i: int = col;
+    while (i > 0 && !isAlnum(text[i - 1] as int)) { i = i - 1; }
+    while (i > 0 && isAlnum(text[i - 1] as int)) { i = i - 1; }
+    return i;
+}
+
+// ---- ranges ----
+
+// The text between (sl, sc) and (el, ec), lines joined with '\n', as a heap string (free with freeStr).
+function rangeText(d: Doc*, sl: int, sc: int, el: int, ec: int) => char* {
+    let total: int = 1;
+    let li: int = sl;
+    while (li <= el) {
+        let s: int = 0;
+        let e: int = d.lineLen(li);
+        if (li == sl) { s = sc; }
+        if (li == el) { e = ec; }
+        total = total + (e - s) + 1;
+        li = li + 1;
+    }
+    let out: u8* = CMem.malloc(total as u64) as u8*;
+    if (out == nullptr) { return nullptr; }
+    let w: int = 0;
+    li = sl;
+    while (li <= el) {
+        let s: int = 0;
+        let e: int = d.lineLen(li);
+        if (li == sl) { s = sc; }
+        if (li == el) { e = ec; }
+        let base: u8* = d.data(li);
+        let k: int = s;
+        while (k < e) { out[w] = base[k]; w = w + 1; k = k + 1; }
+        if (li < el) { out[w] = 10; w = w + 1; }
+        li = li + 1;
+    }
+    out[w] = 0;
+    return out as char*;
+}

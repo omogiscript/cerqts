@@ -1,0 +1,112 @@
+// src/help.oms -- names, one-line descriptions and the help pages. Text only. NOT compiled or run yet.
+module M = import "model.oms";
+
+function partName(k: int) => char* {
+    let s: char* = "Part";
+    if (k == M.UNO) { s = "Arduino Uno"; } if (k == M.LED) { s = "LED"; } if (k == M.RES) { s = "Resistor"; }
+    if (k == M.GND) { s = "Ground"; } if (k == M.BTN) { s = "Button"; } if (k == M.POT) { s = "Potentiometer"; }
+    if (k == M.CAP) { s = "Capacitor"; } if (k == M.SERVO) { s = "Servo"; } if (k == M.BUZZ) { s = "Buzzer"; }
+    if (k == M.SEG7) { s = "7-segment digit"; } if (k == M.OLED) { s = "OLED display"; } if (k == M.STRIP) { s = "LED strip"; }
+    if (k == M.HC595) { s = "74HC595"; } if (k == M.ATMEGA) { s = "ATmega328P"; } if (k == M.XTAL) { s = "Crystal"; }
+    if (k == M.REG) { s = "5V regulator"; } if (k == M.PIN) { s = "Chip pin"; } if (k == M.SUB) { s = "Your chip"; }
+    if (k == M.NAND) { s = "NAND gate"; } if (k == M.AND) { s = "AND gate"; } if (k == M.OR) { s = "OR gate"; }
+    if (k == M.NOR) { s = "NOR gate"; } if (k == M.XOR) { s = "XOR gate"; } if (k == M.NOT) { s = "NOT gate"; }
+    if (k == M.TRI) { s = "Tri-state buffer"; } if (k == M.DFF) { s = "D flip-flop"; } if (k == M.CLK) { s = "Clock"; }
+    if (k == M.SW) { s = "Switch"; } if (k == M.LAMP) { s = "Lamp"; } if (k == M.RAM) { s = "RAM / ROM 256"; }
+    if (k == M.REG8) { s = "Register 8"; } if (k == M.ADD8) { s = "Adder 8"; } if (k == M.CNT8) { s = "Counter 8"; }
+    if (k == M.MUX8) { s = "Mux 8"; } if (k == M.HEXD) { s = "Hex display"; } if (k == M.ROM32) { s = "ROM 32K"; }
+    if (k == M.RAM32) { s = "RAM 32K"; } if (k == M.SCREEN) { s = "Screen 64x64"; }
+    return s;
+}
+
+function brief(k: int) => char* {
+    let s: char* = "";
+    if (k == M.UNO) { s = "Arduino board that runs your sketch."; }
+    if (k == M.LED) { s = "Lights up with current. Use a resistor in series."; }
+    if (k == M.RES) { s = "Limits current. Up/Down or Enter sets the value."; }
+    if (k == M.GND) { s = "0 volts. Analog circuits need one."; }
+    if (k == M.BTN) { s = "Connects its pins while you hold it (in Run)."; }
+    if (k == M.POT) { s = "Variable resistor. Drag it in Run to turn it."; }
+    if (k == M.CAP) { s = "Stores charge."; }
+    if (k == M.SERVO) { s = "Motor that turns to the angle the signal asks for."; }
+    if (k == M.BUZZ) { s = "Makes a tone."; }
+    if (k == M.SEG7) { s = "One digit made of LEDs, common cathode."; }
+    if (k == M.OLED) { s = "128x64 I2C display, address 0x3C."; }
+    if (k == M.STRIP) { s = "8 WS2812 colour pixels."; }
+    if (k == M.HC595) { s = "Shift register: serial in, 8 outputs."; }
+    if (k == M.ATMEGA) { s = "The bare chip. Needs power; add a crystal for speed."; }
+    if (k == M.XTAL) { s = "Sets the clock speed of a bare ATmega328P."; }
+    if (k == M.REG) { s = "Gives a steady supply voltage."; }
+    if (k == M.PIN) { s = "Becomes a pin of your chip. Enter names it."; }
+    if (k == M.SUB) { s = "A chip you made. Edit its project to change it."; }
+    if (k == M.NAND) { s = "Output is 0 only when both inputs are 1."; }
+    if (k == M.AND) { s = "Output is 1 when both inputs are 1."; }
+    if (k == M.OR) { s = "Output is 1 when either input is 1."; }
+    if (k == M.NOR) { s = "Output is 1 only when both inputs are 0."; }
+    if (k == M.XOR) { s = "Output is 1 when the inputs differ."; }
+    if (k == M.NOT) { s = "Inverts its input."; }
+    if (k == M.TRI) { s = "Passes A when EN is 1, else lets go of the wire."; }
+    if (k == M.DFF) { s = "Stores D on the rising edge of CLK."; }
+    if (k == M.CLK) { s = "Square wave. Up/Down changes the speed."; }
+    if (k == M.SW) { s = "Click in Run to flip between 0 and 1."; }
+    if (k == M.LAMP) { s = "Lights when its input is 1."; }
+    if (k == M.RAM) { s = "256 bytes. WE rising writes D to address A."; }
+    if (k == M.REG8) { s = "Stores 8 bits on CLK unless HOLD is 1."; }
+    if (k == M.ADD8) { s = "Adds A, B and CIN."; }
+    if (k == M.CNT8) { s = "Counts on CLK. LOAD takes D, RST goes to 0."; }
+    if (k == M.MUX8) { s = "Outputs A, or B when SEL is 1."; }
+    if (k == M.HEXD) { s = "Shows 8 bits as a hex number."; }
+    if (k == M.ROM32) { s = "32 KB read-only, loaded from the project's .bin file."; }
+    if (k == M.RAM32) { s = "32 KB memory. WE rising writes."; }
+    if (k == M.SCREEN) { s = "WE rising draws shade C at X, Y."; }
+    return s;
+}
+
+const TOPICS: int = 5;
+
+function topicName(t: int) => char* {
+    let s: char* = "Start";
+    if (t == 1) { s = "Chips"; } if (t == 2) { s = "Buses"; } if (t == 3) { s = "Memory"; } if (t == 4) { s = "Keys"; }
+    return s;
+}
+
+// line n of page t; "" past the end
+function topicLine(t: int, n: int) => char* {
+    let s: char* = "";
+    if (t == 0) {
+        if (n == 0) { s = "Add parts from the tabs on the left."; }
+        if (n == 1) { s = "Click one pin, then another, to wire them."; }
+        if (n == 2) { s = "Press Space or Run to start the circuit."; }
+        if (n == 3) { s = "Press Code to write and build an Arduino sketch."; }
+        if (n == 4) { s = "Hover over a part to see what it does."; }
+    }
+    if (t == 1) {
+        if (n == 0) { s = "A chip is a circuit of yours, packed into one part."; }
+        if (n == 1) { s = "1. Build the circuit in a project."; }
+        if (n == 2) { s = "2. Add a Chip pin (Gates tab) for each input and output."; }
+        if (n == 3) { s = "3. Wire it, select it and press Enter to name it."; }
+        if (n == 4) { s = "4. Press Make chip."; }
+        if (n == 5) { s = "5. Open another project and pick it in the Chips tab."; }
+        if (n == 6) { s = "Pins are ordered as you placed them."; }
+        if (n == 7) { s = "To change a chip, edit its project and Make chip again."; }
+    }
+    if (t == 2) {
+        if (n == 0) { s = "Ctrl+click the second pin to wire up to 8 bits at once."; }
+        if (n == 1) { s = "Numbered pins wired side by side show as one thick bus."; }
+        if (n == 2) { s = "Click a bus and press Del to remove it."; }
+    }
+    if (t == 3) {
+        if (n == 0) { s = "ROM 32K and RAM 256 load projects/<name>.bin on Run."; }
+        if (n == 1) { s = "The file holds raw bytes, starting at address 0."; }
+        if (n == 2) { s = "The screen: set X, Y and C, then raise WE."; }
+        if (n == 3) { s = "See the computer8 example."; }
+    }
+    if (t == 4) {
+        if (n == 0) { s = "Space run    R rotate    Del delete"; }
+        if (n == 1) { s = "Up/Down change value    Enter type a value"; }
+        if (n == 2) { s = "Ctrl+Z undo    Ctrl+Y redo    Ctrl+S save"; }
+        if (n == 3) { s = "Drag empty space: pan    Wheel: zoom    F: show all"; }
+        if (n == 4) { s = "P probe a pin    T send serial text    H help"; }
+    }
+    return s;
+}

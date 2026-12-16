@@ -112,8 +112,14 @@ struct App {
             Fs.createDirAll(&dir as char*);
             Io.snprintf(&src as char*, 128, "examples/%s.ino", name);
             Io.snprintf(&dst as char*, 128, "projects/sketches/s_%s/s_%s.ino", name, name);
+            let sketch: bool = Fs.exists(&src as char*);
+            if (sketch) { ok = ok && Sk.copyFile(&src as char*, &dst as char*); }
+            // memory contents for RAM / ROM parts
+            Io.snprintf(&src as char*, 128, "examples/%s.bin", name);
+            Io.snprintf(&dst as char*, 128, "projects/%s.bin", name);
             if (Fs.exists(&src as char*)) { ok = ok && Sk.copyFile(&src as char*, &dst as char*); }
-            if (ok) { this.message = "Copied. Open it, press Code, then Build, then go back and Run."; }
+            if (ok && sketch) { this.message = "Copied. Open it, press Code, then Build, then go back and Run."; }
+            else if (ok) { this.message = "Copied. Open it and press Run."; }
             else { this.message = "Could not copy that example"; }
             this.refresh();
         }
@@ -354,7 +360,7 @@ struct App {
     compile() => void {
         if (!this.build.busy) {
             let ready: bool = true;
-            if (this.editor.dirty) { ready = this.editor.save(&this.build.ino as char*); }
+            if (this.editor.isDirty()) { ready = this.editor.save(&this.build.ino as char*); }
             else { this.editor.load(&this.build.ino as char*); }
             if (ready) { this.build.start(); }
         }
@@ -365,8 +371,7 @@ struct App {
         let H: float = win.height() as float;
         pen.fillRect(0.0, 0.0, W, 48.0, 0x161923FF);
         pen.fillRect(0.0, 47.0, W, 1.0, 0x262B3CFF);
-        this.editor.input(win);
-        this.editor.draw(pen, 16.0, 56.0, H - 56.0 - 150.0, this.build.errorLine);
+        this.editor.frame(win, pen, 8, 52, (W as int) - 16, (H as int) - 52 - 150, this.build.errorLine);
 
         // output of the build, or of the installer while it runs or just ran
         let top: float = H - 142.0;
@@ -389,7 +394,7 @@ struct App {
             pen.text(16.0, top + (row as float) * 16.0, &line as char*, color);
         }
 
-        if (!this.editor.ok) { pen.text(300.0, 17.0, "Sketch not loaded (missing or over 32 KB). Use Open in editor.", 0xFF8A80FF); }
+        if (!this.editor.ok) { pen.text(300.0, 17.0, "Sketch not loaded. Use Open in editor.", 0xFF8A80FF); }
 
         // right-hand buttons are laid out from the right edge, left of the window buttons, each as wide as its label
         let right: float = W - 146.0;
@@ -434,7 +439,7 @@ struct App {
 
     workspace(win: C.Win*, pen: C.Pen2D*) => void {
         this.dragH = 48.0;
-        this.dragL = 620.0;
+        this.dragL = 700.0;
         this.setup.poll();
         if (this.setup.finished) {
             this.toolsOk = Hs.cliFound();
@@ -456,7 +461,7 @@ struct App {
         }
         let nameW: float = pen.textWidth(&this.current as char*, 1.0);
         pen.text(120.0, 17.0, &this.current as char*, 0xE8ECF8FF);
-        if (this.board.dirty || (this.coding && this.editor.dirty)) {
+        if (this.board.dirty || (this.coding && this.editor.isDirty())) {
             pen.circle(120.0 + nameW + 16.0, 24.0, 3.5, 0xFFB74DFF);
             pen.text(120.0 + nameW + 26.0, 17.0, "unsaved", 0xFFB74DFF);
         }
