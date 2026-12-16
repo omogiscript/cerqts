@@ -379,6 +379,15 @@ struct Board {
     helpNew: bool = false;       // opened this frame: ignore that click inside it
     helpKind: int = -1;          // part the help window describes, -1 = none
     hoverKind: int = -1;         // palette button under the mouse
+    mark: L.List<int>;           // 1 for each part in a multi-selection (may be shorter than parts)
+    clipP: L.List<M.Part>;       // copied parts and the wires between them; kept across projects
+    clipW: L.List<M.Wire>;
+    remap: L.List<int>;          // old part index -> new one while copying or deleting, -1 = left out
+    boxing: bool = false;        // Ctrl+drag on empty space: selecting an area
+    boxX: float = 0.0;
+    boxY: float = 0.0;
+    palScroll: float = 0.0;      // how far the palette is scrolled
+    palBottom: float = 0.0;      // lowest button of the open tab, before scrolling
     typing: int = 0;             // TYPE_*; while not 0 the keyboard goes to the text box, not to shortcuts
     text: char[64];
     textLen: int = 0;
@@ -386,6 +395,7 @@ struct Board {
 
     reset() => void {
         this.sel = -1; this.selWire = -1; this.wireFrom = -1; this.drag = false; this.panning = false; this.held = -1; this.potDrag = -1;
+        this.boxing = false; this.mark.clear();
         this.typing = TYPE_NONE; this.textLen = 0; this.text[0] = 0 as char;
     }
 
@@ -846,7 +856,8 @@ struct Board {
     }
 
     erase() => void {
-        if (this.selWire >= 0) {
+        if (this.markCount() > 0) { this.eraseMarked(); }
+        else if (this.selWire >= 0) {
             this.snapshot();
             // a selected bus goes as a whole: note its pins first, then drop every wire between them
             let a: int = this.wireEnd(this.selWire, true);
@@ -881,6 +892,87 @@ struct Board {
             this.rig.setProbe(-1);
         }
         this.reset();
+    }
+
+    marked(i: int) => bool {
+        let m: bool = false;
+        if (i >= 0 && i < (this.mark.len as int)) { m = this.mark.data[i] == 1; }
+        return m;
+    }
+
+    setMark(i: int, on: int) => void {
+        while ((this.mark.len as int) <= i) { this.mark.push(0); }
+        this.mark.data[i] = on;
+    }
+
+    markCount() => int {
+        let n: int = 0;
+        for (let i: int = 0; i < (this.parts.len as int); i = i + 1) { if (this.marked(i)) { n = n + 1; } }
+        return n;
+    }
+
+    eraseMarked() => void {
+        this.snapshot();
+        this.remap.clear();
+        let n: u64 = 0;
+        for (let i: u64 = 0; i < this.parts.len; i = i + 1) {
+            if (this.marked(i as int)) { this.remap.push(-1); }
+            else { this.remap.push(n as int); this.parts.data[n] = this.parts.data[i]; n = n + 1; }
+        }
+        this.parts.len = n;
+        let kept: u64 = 0;
+        for (let i: u64 = 0; i < this.wires.len; i = i + 1) {
+            let w: M.Wire = this.wires.data[i];
+            let a: int = this.remap.data[w.a];
+            let b: int = this.remap.data[w.b];
+            if (a >= 0 && b >= 0) { w.a = a; w.b = b; this.wires.data[kept] = w; kept = kept + 1; }
+        }
+        this.wires.len = kept;
+        this.rig.setProbe(-1);
+        this.reset();
+    }
+
+    // Ctrl+C: the multi-selection, or else the selected part
+    copyParts() => void {
+        if (this.markCount() > 0 || this.sel >= 0) {
+            this.clipP.clear(); this.clipW.clear(); this.remap.clear();
+            let many: bool = this.markCount() > 0;
+            for (let i: int = 0; i < (this.parts.len as int); i = i + 1) {
+                let take: bool = this.marked(i) || (!many && i == this.sel);
+                if (take) {
+                    this.remap.push(this.clipP.len as int);
+                    this.clipP.push(this.parts.data[i]);
+                } else { this.remap.push(-1); }
+            }
+            for (let i: u64 = 0; i < this.wires.len; i = i + 1) {
+                let w: M.Wire = this.wires.data[i];
+                let a: int = this.remap.data[w.a];
+                let b: int = this.remap.data[w.b];
+                if (a >= 0 && b >= 0) { w.a = a; w.b = b; this.clipW.push(w); }
+            }
+        }
+    }
+
+    // Ctrl+V: the copy lands with its first part under the mouse, and stays selected
+    paste(mx: float, my: float) => void {
+        if (this.clipP.len > 0) {
+            this.snapshot();
+            let base: int = this.parts.len as int;
+            let dx: float = (mx - this.panX) / this.zoom - this.clipP.data[0].x;
+            let dy: float = (my - this.panY) / this.zoom - this.clipP.data[0].y;
+            for (let i: u64 = 0; i < this.clipP.len; i = i + 1) {
+                let q: M.Part = this.clipP.data[i];
+                q.x = q.x + dx; q.y = q.y + dy;
+                this.parts.push(q);
+            }
+            for (let i: u64 = 0; i < this.clipW.len; i = i + 1) {
+                let w: M.Wire = this.clipW.data[i];
+                w.a = w.a + base; w.b = w.b + base;
+                this.wires.push(w);
+            }
+            this.reset();
+            for (let i: int = base; i < (this.parts.len as int); i = i + 1) { this.setMark(i, 1); }
+        }
     }
 
     // arrow keys: next / previous E12 value for R and C, wiper for a pot
@@ -972,6 +1064,8 @@ struct Board {
             let k: int = this.parts.data[part].kind;
             live = k == M.BTN || k == M.POT || k == M.SW;
         }
+        // any plain click outside the selected group drops it
+        if (pin >= 0 || live || (part >= 0 && !this.busClick && !this.marked(part)) || (part < 0 && !this.busClick)) { this.mark.clear(); }
         if (this.probeMode && pin >= 0) {
             this.rig.setProbe(pin);
             this.probeMode = false;
@@ -993,6 +1087,13 @@ struct Board {
             if (this.parts.data[part].kind == M.SW) { this.parts.data[part].down = !this.parts.data[part].down; }
             else if (this.parts.data[part].kind == M.BTN) { this.held = part; this.parts.data[part].down = true; }
             else { this.potDrag = part; this.turnPot(part, mx, my); }
+        } else if (part >= 0 && this.busClick) {
+            // Ctrl+click adds a part to the selection or takes it out
+            if (this.sel >= 0) { this.setMark(this.sel, 1); }
+            if (this.marked(part)) { this.setMark(part, 0); } else { this.setMark(part, 1); }
+            this.sel = -1;
+            this.selWire = -1;
+            this.wireFrom = -1;
         } else if (part >= 0) {
             this.sel = -1;
             this.selWire = -1;
@@ -1030,7 +1131,9 @@ struct Board {
                     if (lowest && near(mx, my, ax + (bx - ax) * t, ay + (by - ay) * t, 7.0)) { this.selWire = i; }
                 }
             }
-            if (this.selWire < 0) { this.panning = true; }     // nothing under the mouse: drag the view
+            if (this.selWire >= 0) { this.mark.clear(); }
+            else if (this.busClick) { this.boxing = true; this.boxX = mx; this.boxY = my; }
+            else { this.panning = true; }                      // nothing under the mouse: drag the view
         }
     }
 
@@ -1144,7 +1247,12 @@ struct Board {
         this.lastX = mx;
         this.lastY = my;
         let turn: float = win.wheelY();
-        if (turn != 0.0) {
+        if (turn != 0.0 && mx < 130.0 && my > 48.0) {
+            let most: float = this.palBottom + 8.0 - (win.height() as float);
+            this.palScroll = this.palScroll - turn * 32.0;
+            if (this.palScroll > most) { this.palScroll = most; }
+            if (this.palScroll < 0.0) { this.palScroll = 0.0; }
+        } else if (turn != 0.0) {
             let f: float = 1.1;
             if (turn < 0.0) { f = 1.0 / 1.1; }
             let z: float = this.zoom * f;
@@ -1166,12 +1274,35 @@ struct Board {
             let dy: float = ny - this.parts.data[this.sel].y;
             if (dx * dx + dy * dy > 4.0 || this.moved) {
                 if (!this.moved) { this.snapshot(); this.moved = true; }
+                if (this.marked(this.sel)) {             // the rest of the group moves with it
+                    let mvx: float = nx - this.parts.data[this.sel].x;
+                    let mvy: float = ny - this.parts.data[this.sel].y;
+                    for (let i: int = 0; i < (this.parts.len as int); i = i + 1) {
+                        if (i != this.sel && this.marked(i)) {
+                            this.parts.data[i].x = this.parts.data[i].x + mvx;
+                            this.parts.data[i].y = this.parts.data[i].y + mvy;
+                        }
+                    }
+                }
                 this.parts.data[this.sel].x = nx;
                 this.parts.data[this.sel].y = ny;
             }
         }
         if (this.potDrag >= 0 && win.mouseDown()) { this.turnPot(this.potDrag, mx, my); }
         if (!win.mouseDown()) {
+            if (this.boxing) {                                   // take every part whose centre is inside
+                let x0: float = this.boxX; let x1: float = mx;
+                let y0: float = this.boxY; let y1: float = my;
+                if (x1 < x0) { x0 = mx; x1 = this.boxX; }
+                if (y1 < y0) { y0 = my; y1 = this.boxY; }
+                for (let i: int = 0; i < (this.parts.len as int); i = i + 1) {
+                    let cx: float = this.sx(this.parts.data[i].x);
+                    let cy: float = this.sy(this.parts.data[i].y);
+                    if (cx >= x0 && cx <= x1 && cy >= y0 && cy <= y1) { this.setMark(i, 1); }
+                }
+                this.sel = -1;
+                this.boxing = false;
+            }
             this.drag = false;
             this.panning = false;
             this.potDrag = -1;
@@ -1189,6 +1320,12 @@ struct Board {
         if (win.keyPressed(70)) { this.fit(win); }                   // F: show the whole circuit
         if (win.keyPressed(80)) { this.probeMode = !this.probeMode; }   // P
         if (win.keyPressed(261) || win.backspace()) { this.erase(); }
+        if (win.ctrlDown() && win.keyPressed(65)) {                   // Ctrl+A
+            this.sel = -1; this.selWire = -1;
+            for (let i: int = 0; i < (this.parts.len as int); i = i + 1) { this.setMark(i, 1); }
+        }
+        if (win.ctrlDown() && win.keyPressed(67)) { this.copyParts(); }      // Ctrl+C
+        if (win.ctrlDown() && win.keyPressed(86)) { this.paste(mx, my); }    // Ctrl+V
         if (win.ctrlDown() && win.keyPressed(90)) { this.undo(); }
         if (win.ctrlDown() && win.keyPressed(89)) { this.redo(); }    // Ctrl+Y
         if (win.keyPressed(256)) { this.reset(); this.probeMode = false; }
@@ -1315,6 +1452,7 @@ struct Board {
             if (k == M.SW && this.parts.data[i].down) { col = 0x2E7D4FFF; }
             if (k == M.LAMP && this.high(i * M.SLOTS)) { col = 0xFFC107FF; }
             pen.fillRoundRect(x - w, y - h, w * 2.0, h * 2.0, 5.0, col);
+            if (this.marked(i)) { pen.strokeRoundRect(x - w - 3.0, y - h - 3.0, w * 2.0 + 6.0, h * 2.0 + 6.0, 6.0, 2.0, 0xFFD54FFF); }
             if (M.isDigital(k)) {
                 let name: char* = "PIN";
                 if (k == M.NAND) { name = "NAND"; } if (k == M.AND) { name = "AND"; } if (k == M.OR) { name = "OR"; }
@@ -1443,13 +1581,26 @@ struct Board {
         }
         if (this.wireFrom >= 0) { pen.line(this.pinX(this.wireFrom, false), this.pinX(this.wireFrom, true), win.mx, win.my, 2.0, 0xFFFFFF99); }
 
+        if (this.boxing) {
+            let bx: float = this.boxX; let bw: float = win.mx - this.boxX;
+            let by: float = this.boxY; let bh: float = win.my - this.boxY;
+            if (bw < 0.0) { bx = win.mx; bw = 0.0 - bw; }
+            if (bh < 0.0) { by = win.my; bh = 0.0 - bh; }
+            pen.fillRect(bx, by, bw, bh, 0x4B7BF233);
+            pen.strokeRoundRect(bx, by, bw, bh, 1.0, 1.0, 0x4B7BF2FF);
+        }
+
         this.panels(win, pen);
     }
 
     // a palette button; hovering it describes the part
     tool(win: C.Win*, pen: C.Pen2D*, y: float, label: char*, kind: int) => void {
-        if (win.mx >= 10.0 && win.mx < 120.0 && win.my >= y && win.my < y + 32.0) { this.hoverKind = kind; }
-        if (button(win, pen, 10.0, y, 110.0, label) && !this.helpOpen) { this.add(kind, win); }
+        if (y + 32.0 > this.palBottom) { this.palBottom = y + 32.0; }
+        let top: float = y - this.palScroll;
+        if (top >= 122.0) {                                  // scrolled-off buttons are not drawn
+            if (win.mx >= 10.0 && win.mx < 120.0 && win.my >= top && win.my < top + 32.0) { this.hoverKind = kind; }
+            if (button(win, pen, 10.0, top, 110.0, label) && !this.helpOpen) { this.add(kind, win); }
+        }
     }
 
     tip(win: C.Win*, pen: C.Pen2D*, title: char*, text: char*) => void {
@@ -1523,8 +1674,9 @@ struct Board {
             if (this.tab == t) { on = 0x3563D9FF; }
             pen.fillRoundRect(tx, ty, 58.0, 28.0, 5.0, on);
             pen.text(tx + (58.0 - pen.textWidth(name, 1.0)) / 2.0, ty + 6.0, name, 0xE8ECF8FF);
-            if (win.mousePressed() && win.mx >= tx && win.mx < tx + 58.0 && win.my >= ty && win.my < ty + 28.0) { this.tab = t; }
+            if (win.mousePressed() && win.mx >= tx && win.mx < tx + 58.0 && win.my >= ty && win.my < ty + 28.0) { this.tab = t; this.palScroll = 0.0; }
         }
+        this.palBottom = 0.0;
         if (this.tab == 0) {
             this.tool(win, pen, 126.0, "Uno", M.UNO);
             this.tool(win, pen, 158.0, "LED", M.LED);
@@ -1569,7 +1721,11 @@ struct Board {
             if (this.lib.count == 0) { pen.text(10.0, 132.0, "No chips yet", 0x666A7AFF); }
             let pick: int = -1;
             for (let c: int = 0; c < this.lib.count; c = c + 1) {
-                if (button(win, pen, 10.0, 126.0 + (c as float) * 32.0, 110.0, &this.lib.chips[c].name as char*)) { pick = c; }
+                let y: float = 126.0 + (c as float) * 32.0;
+                if (y + 32.0 > this.palBottom) { this.palBottom = y + 32.0; }
+                if (y - this.palScroll >= 122.0) {
+                    if (button(win, pen, 10.0, y - this.palScroll, 110.0, &this.lib.chips[c].name as char*)) { pick = c; }
+                }
             }
             if (pick >= 0) { this.addChip(this.lib.chips[pick].hash, win); }
         }
@@ -1587,7 +1743,8 @@ struct Board {
         if (button(win, pen, 622.0, 8.0, 70.0, "Help")) { if (this.helpOpen) { this.helpOpen = false; } else { this.openHelp(); } }
 
         pen.text(140.0, 74.0, "Click pin, pin: wire   R: rotate   Del: delete   Space: run   Up/Down: value   Ctrl+click: wire a bus   Drag space: pan   F: show all", 0x666A7AFF);
-        if (this.lg.tooBig) { pen.text(140.0, 92.0, "Circuit too large: some chips or RAM parts are not simulated", 0xFFB74DFF); }
+        pen.text(140.0, 92.0, "Ctrl+click part or Ctrl+drag space: select several   Ctrl+A: all   Ctrl+C / Ctrl+V: copy, paste", 0x666A7AFF);
+        if (this.lg.tooBig) { pen.text(140.0, 110.0, "Circuit too large: some chips or RAM parts are not simulated", 0xFFB74DFF); }
 
         // warnings, most important first
         let wy: float = H - 22.0;
