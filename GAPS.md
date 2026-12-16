@@ -10,6 +10,9 @@
 - (none logged yet)
 
 ## Unverified code (nothing below has been compiled or run)
+- Custom chips and digital logic (`logic.oms`, `chips.oms`, `project.oms`, edits to model/rig/board/app/netlist) were written without an engine or tests.
+- Limits: 16 chips in `chips/`, 32 pins per chip, nesting 8 deep, 128 analog parts after expanding chips, 32 memory/block parts (RAM 256 and ROM 32K load `projects/<name>.bin`); blocks and screens inside a chip simulate but are not drawn, 64 gate/analog crossings, one AVR core per circuit. Logic advances with Run in 1 ms slices; at most 64 clock edges per slice. LEDs, scope and probe do not work on parts or wires inside a chip.
+- A chip is found by its file name, so renaming `chips/x.chip` breaks projects that use it. Editing a chip means editing the project it was made from and pressing Make chip again.
 - `model.oms`, `netlist.oms`, `rig.oms`, the new `board.oms`, the `session.oms` serial history and `tests/avr_instr/netlist_test.oms` / `rig_test.oms` were written without an engine. Expect compile errors; send the first one and fix in small steps.
 - APIs used that no file in this repo proves: `Fs.exists`, `Win.keyPressed(264/265)`, `Pen2D.circle`, `Io.snprintf` with `double` arguments, `L.List<M.Part>*` as a parameter type (module-qualified type argument through a pointer).
 - Servo, buzzer, seven-segment, redo and the full Uno pin set were added without an engine. New forms to watch: `P.Meter[16]` (array of a struct from another module), `bool[128]`, `&this.meter[n]`, `&this.history` passed as `L.List<char*>*`.

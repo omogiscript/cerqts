@@ -26,11 +26,53 @@ const CH_XTAL1: int = 8;
 const CH_XTAL2: int = 9;
 const CH_GND2: int = 21;
 
+// digital parts: simulated by logic.oms, never by the analog solver
+const PIN: int = 16;     // a connection point that becomes a pin when the project is saved as a chip
+const SUB: int = 17;     // a user-made chip; Part.cid says which
+const NAND: int = 18;    // gates: 0 A, 1 B, 2 Y
+const AND: int = 19;
+const OR: int = 20;
+const NOR: int = 21;
+const XOR: int = 22;
+const NOT: int = 23;     // 0 A, 1 Y
+const TRI: int = 24;     // tri-state buffer: 0 A, 1 EN, 2 Y
+const DFF: int = 25;     // 0 D, 1 CLK, 2 Q (rising edge)
+const CLK: int = 26;     // 0 Q.  val = Hz
+const SW: int = 27;      // 0 Q.  click to toggle
+const LAMP: int = 28;    // 0 A
+const RAM: int = 29;     // 256 x 8: 0..7 A, 8..15 D, 16..23 Q, 24 WE
+
+const REG8: int = 30;    // 0..7 D, 8 CLK, 9 HOLD, 10..17 Q
+const ADD8: int = 31;    // 0..7 A, 8..15 B, 16 CIN, 17..24 S, 25 COUT
+const CNT8: int = 32;    // 0..7 D, 8 CLK, 9 LOAD, 10 RST, 11..18 Q
+const MUX8: int = 33;    // 0..7 A, 8..15 B, 16 SEL, 17..24 Y
+const HEXD: int = 34;    // 0..7 D, shows the byte
+const ROM32: int = 35;   // 32 KB: 0..14 A, 15..22 Q
+const RAM32: int = 36;   // 32 KB: 0..14 A, 15..22 D, 23..30 Q, 31 WE
+const SCREEN: int = 37;  // 64 x 64, 4 shades: 0..5 X, 6..11 Y, 12..13 C, 14 WE
+
+function isBlock(k: int) => bool { return k >= REG8; }
+// first output pin of a block; parts with no outputs return their pin count
+function outStart(k: int) => int {
+    let s: int = 0;
+    if (k == REG8) { s = 10; } if (k == ADD8) { s = 17; } if (k == CNT8) { s = 11; } if (k == MUX8) { s = 17; }
+    if (k == HEXD) { s = 8; } if (k == ROM32) { s = 15; } if (k == RAM32) { s = 23; } if (k == SCREEN) { s = 15; }
+    return s;
+}
+function outCount(k: int) => int {
+    let n: int = 0;
+    if (k == REG8 || k == CNT8 || k == MUX8 || k == ROM32 || k == RAM32) { n = 8; }
+    if (k == ADD8) { n = 9; }
+    return n;
+}
+
+function isDigital(k: int) => bool { return k >= PIN; }
+
 const SLOTS: int = 32;          // pin slots per part: node id = part * SLOTS + pin
 const MAX_PARTS: int = 128;
 
 // val: ohms (RES, POT end to end) or farads (CAP).  pos: pot wiper, 0..1.  down: button held (not saved).
-struct Part { kind: int = 0; x: float = 0.0; y: float = 0.0; rot: int = 0; val: float = 0.0; pos: float = 0.5; down: bool = false; }
+struct Part { kind: int = 0; x: float = 0.0; y: float = 0.0; rot: int = 0; val: float = 0.0; pos: float = 0.5; down: bool = false; cid: int = 0; lbl0: int = 0; lbl1: int = 0; }   // cid: chip name hash. lbl: up to 8 packed characters
 struct Wire { a: int = 0; ap: int = 0; b: int = 0; bp: int = 0; }
 
 function pins(kind: int) => int {
@@ -44,6 +86,19 @@ function pins(kind: int) => int {
     if (kind == HC595) { n = 13; }
     if (kind == ATMEGA) { n = 28; }
     if (kind == REG) { n = 3; }
+    if (kind == PIN || kind == CLK || kind == SW || kind == LAMP) { n = 1; }
+    if (kind >= NAND && kind <= XOR) { n = 3; }
+    if (kind == TRI || kind == DFF) { n = 3; }
+    if (kind == RAM) { n = 25; }
+    if (kind == REG8) { n = 18; }
+    if (kind == ADD8) { n = 26; }
+    if (kind == CNT8) { n = 19; }
+    if (kind == MUX8) { n = 25; }
+    if (kind == HEXD) { n = 8; }
+    if (kind == ROM32) { n = 23; }
+    if (kind == RAM32) { n = 32; }
+    if (kind == SCREEN) { n = 15; }
+    if (kind == SUB) { n = 0; }       // a chip's pin count comes from its definition
     return n;
 }
 
@@ -112,6 +167,24 @@ function pinName(kind: int, i: int) => char* {
     return s;
 }
 
+function ramName(i: int) => char* {
+    let s: char* = "WE";
+    if (i < 8) { s = "A"; } else if (i < 16) { s = "D"; } else if (i < 24) { s = "Q"; }
+    return s;
+}
+
+function digitalPinName(kind: int, i: int) => char* {
+    let s: char* = "";
+    if (kind >= NAND && kind <= XOR) { s = "A"; if (i == 1) { s = "B"; } if (i == 2) { s = "Y"; } }
+    if (kind == NOT) { s = "A"; if (i == 1) { s = "Y"; } }
+    if (kind == TRI) { s = "A"; if (i == 1) { s = "EN"; } if (i == 2) { s = "Y"; } }
+    if (kind == DFF) { s = "D"; if (i == 1) { s = "CLK"; } if (i == 2) { s = "Q"; } }
+    if (kind == CLK || kind == SW) { s = "Q"; }
+    if (kind == LAMP) { s = "A"; }
+    if (kind == RAM) { s = ramName(i); }
+    return s;
+}
+
 function defaultVal(kind: int) => float {
     let v: float = 0.0;
     if (kind == RES) { v = 1000.0; }
@@ -119,6 +192,7 @@ function defaultVal(kind: int) => float {
     if (kind == POT) { v = 10000.0; }
     if (kind == XTAL) { v = 16000000.0; }
     if (kind == REG) { v = 5.0; }
+    if (kind == CLK) { v = 2.0; }
     return v;
 }
 

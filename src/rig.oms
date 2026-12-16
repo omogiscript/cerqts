@@ -13,6 +13,7 @@ module O = import "oled.oms";
 module S = import "spice.oms";
 module N = import "netlist.oms";
 module M = import "model.oms";
+module Lg = import "logic.oms";
 module L = import "standard/1/List.oms";
 
 const DEFAULT_CLOCK: i64 = 16000000;    // Hz; the Uno crystal. A bare chip takes it from its XTAL net or the 8 MHz internal oscillator
@@ -70,6 +71,9 @@ struct Rig {
     live: bool = true;           // bare chip: VCC and GND on separate nets with 4 V or more across them, and RESET not held low
     regI: int[128];              // regulator output source element of a part, -1 = none
     regR: int[128];
+    lg: Lg.Logic*;               // the digital side, set by the board; its bridges join gates to this circuit
+    brI: int[64];                // per bridge: Norton source driven by a gate output, -1 = the gate side only listens
+    brR: int[64];
 
     // a Rig inside a Board may not get its field defaults, so a clock of 0 falls back to the Uno's 16 MHz
     // (with 0 the CPU would be asked to run 0 cycles per slice and never move)
@@ -191,6 +195,10 @@ struct Rig {
         for (let i: int = 0; i < 128; i = i + 1) { this.dev[i] = -1; }
         for (let i: int = 0; i < 32; i = i + 1) { this.qI[i] = -1; this.qR[i] = -1; }
 
+        // a pin that only feeds gates still needs a solver node
+        if (this.lg != nullptr) {
+            for (let j: int = 0; j < this.lg.brN; j = j + 1) { let rt: int = this.nl.root(this.lg.brSlot[j]); this.nl.cnt[rt] = this.nl.cnt[rt] + 1; }
+        }
         // give every net that matters a node number before the circuit is sized
         for (let i: int = 0; i < np; i = i + 1) {
             let k: int = parts.data[i].kind;
@@ -279,6 +287,17 @@ struct Rig {
             if (k == M.SERVO || k == M.BUZZ) { this.attachMeter(i); }
         }
         this.attachDevices();
+        for (let j: int = 0; j < 64; j = j + 1) { this.brI[j] = -1; this.brR[j] = -1; }
+        if (this.lg != nullptr) {
+            for (let j: int = 0; j < this.lg.brN; j = j + 1) {
+                let node: int = this.nl.nodeOf(this.lg.brSlot[j]);
+                if (node > 0 && this.lg.hasDriver(this.lg.brNet[j])) {
+                    this.brI[j] = this.ckt.add(4, node, 0, 0.0);
+                    this.brR[j] = this.ckt.add(0, node, 0, 1000000000.0);
+                    if (this.brI[j] < 0 || this.brR[j] < 0) { full = true; this.brI[j] = -1; }
+                }
+            }
+        }
         if (full) { this.nl.warn = this.nl.warn | N.W_FULL; }
         this.ckt.resetState();
         this.refresh(parts);
@@ -455,7 +474,7 @@ struct Rig {
     }
 
     // one millisecond of chip time, then one solve
-    slice() => void {
+    slice(parts: L.List<M.Part>*) => void {
         let c: Cpu.Avr* = &this.sess.cpu;
         let before: i64 = c.cycles;
         if (this.live) { c.run(before + this.sliceCycles()); }
@@ -509,6 +528,22 @@ struct Rig {
             }
         }
 
+        // gate outputs drive the circuit
+        if (this.lg != nullptr) {
+            this.lg.advance(1000000, parts);
+            for (let j: int = 0; j < this.lg.brN; j = j + 1) {
+                if (this.brI[j] >= 0) {
+                    let net: int = this.lg.brNet[j];
+                    this.ckt.val[this.brI[j]] = 0.0;
+                    this.ckt.val[this.brR[j]] = 1000000000.0;
+                    if (this.lg.driven(net)) {
+                        this.ckt.val[this.brR[j]] = 25.0;
+                        if (this.lg.read(net) == 1) { this.ckt.val[this.brI[j]] = 5.0 / 25.0; }
+                    }
+                }
+            }
+        }
+
         if (!this.ckt.step(0.001)) { this.solveFail = this.solveFail + 1; }
 
         for (let i: int = 0; i < this.nparts; i = i + 1) {
@@ -541,6 +576,18 @@ struct Rig {
             let now: bool = this.chipLive();
             if (now && !this.live) { c.reset(); this.live = true; this.afterReset(); }
             if (!now) { this.live = false; }
+        }
+
+        // and gate inputs read it
+        if (this.lg != nullptr) {
+            for (let j: int = 0; j < this.lg.brN; j = j + 1) {
+                let net: int = this.lg.brNet[j];
+                if (!this.lg.driven(net)) {
+                    let hv: int = 0;
+                    if (this.vAt(this.lg.brSlot[j]) > 2.5) { hv = 1; }
+                    this.lg.ext.data[net] = hv;
+                }
+            }
         }
 
         // pin voltages back into the chip
@@ -585,7 +632,7 @@ struct Rig {
             this.carry = this.carry - (n as i64) * 1000000;
             if (n > 50) { n = 50; }
             this.hot = false;
-            for (let s: int = 0; s < n; s = s + 1) { this.slice(); }
+            for (let s: int = 0; s < n; s = s + 1) { this.slice(parts); }
             if (n > 0) {
                 for (let i: int = 0; i < 128; i = i + 1) {
                     let lvl: double = this.ledAcc[i] / (n as double) / 0.015;     // full brightness at 15 mA

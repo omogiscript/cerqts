@@ -60,7 +60,9 @@ struct Netlist {
                 this.cnt[r] = this.cnt[r] + 1;
             }
         }
-        if (np > 0 && !hasGround) { this.warn = this.warn | W_NOGROUND; }
+        let analog: bool = false;          // a purely digital circuit needs no ground
+        for (let i: int = 0; i < np; i = i + 1) { if (M.pins(parts.data[i].kind) > 0) { analog = true; } }
+        if (analog && !hasGround) { this.warn = this.warn | W_NOGROUND; }
         for (let i: int = 0; i < np; i = i + 1) {
             if (parts.data[i].kind == M.UNO && (this.root(i * M.SLOTS + 5) == this.root(GROUND) || this.root(i * M.SLOTS + 22) == this.root(GROUND))) { this.warn = this.warn | W_SHORT; }
         }

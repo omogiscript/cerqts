@@ -149,6 +149,8 @@ struct App {
         let p: char[128];
         this.path(name, &p as char*);
         Io.snprintf(&this.board.hexPath as char*, 128, "projects/%s.hex", name);
+        Io.snprintf(&this.board.romPath as char*, 128, "projects/%s.bin", name);
+        this.board.flatKey = 0;
         if (this.board.load(&p as char*)) { this.isOpen = true; this.message = ""; }
         else { this.message = "Could not read that project (old or damaged format)"; }
         // a leftover recovery copy means the last session ended without saving: offer its content
@@ -173,6 +175,8 @@ struct App {
             Fs.createDirAll("projects");
             Io.snprintf(&this.current as char*, NAME_LEN, "%s", &this.typed as char*);
             this.board.clear();
+            Io.snprintf(&this.board.romPath as char*, 128, "projects/%s.bin", &this.current as char*);
+            this.board.flatKey = 0;
             Io.snprintf(&this.board.hexPath as char*, 128, "projects/%s.hex", &this.current as char*);
             if (this.save()) {
                 this.isOpen = true;
@@ -430,7 +434,7 @@ struct App {
 
     workspace(win: C.Win*, pen: C.Pen2D*) => void {
         this.dragH = 48.0;
-        this.dragL = 116.0;
+        this.dragL = 620.0;
         this.setup.poll();
         if (this.setup.finished) {
             this.toolsOk = Hs.cliFound();
@@ -448,6 +452,7 @@ struct App {
         else {
             this.board.frame(win, pen);
             if (this.button(win, pen, (win.width() as float) - 104.0, 56.0, 96.0, "Code")) { this.openCode(); }
+            if (this.button(win, pen, (win.width() as float) - 216.0, 56.0, 104.0, "Make chip")) { this.board.makeChip(&this.current as char*); }
         }
         let nameW: float = pen.textWidth(&this.current as char*, 1.0);
         pen.text(120.0, 17.0, &this.current as char*, 0xE8ECF8FF);

@@ -1,0 +1,105 @@
+// src/chips.oms -- the library of user-made chips: every chips/<name>.chip file. A chip file is a saved project;
+// its "Chip pin" parts, in the order they were placed, are the pins. NOT compiled or run yet.
+module J = import "standard/1/Json.oms";
+module L = import "standard/1/List.oms";
+module Fs = import "standard/1/fs.oms";
+module Io = import "standard/1/c/console.oms";
+module CIO = import "standard/1/c/stdio_extra.oms";
+module CMem = import "standard/1/c/mem.oms";
+module M = import "model.oms";
+module Pj = import "project.oms";
+
+const MAX_CHIPS: int = 16;
+const NAME_LEN: int = 48;
+const LABEL_LEN: int = 12;
+
+struct ChipDef {
+    hash: int = 0;
+    name: char[48];
+    parts: L.List<M.Part>;
+    wires: L.List<M.Wire>;
+    pins: int = 0;
+    labels: char[384];       // 32 * LABEL_LEN
+}
+
+function nameHash(s: char*) => int {
+    let h: i64 = 7;
+    let i: int = 0;
+    while (s[i] != 0 as char) { h = (h * 31 + (s[i] as i64)) & 2147483647; i = i + 1; }
+    return h as int;
+}
+
+// the label of a pin part: its packed characters, else its number
+function unpackLabel(lbl0: int, lbl1: int, number: int, out: char*) => void {
+    let n: int = 0;
+    for (let i: int = 0; i < 8; i = i + 1) {
+        let word: int = lbl0;
+        if (i >= 4) { word = lbl1; }
+        let c: int = (word >> ((i % 4) * 8)) & 255;
+        if (c != 0) { out[n] = c as char; n = n + 1; }
+    }
+    out[n] = 0 as char;
+    if (n == 0) { Io.snprintf(out, 12, "%d", number); }
+}
+
+struct Library {
+    chips: ChipDef*[16];
+    count: int = 0;
+    loaded: bool = false;
+    gen: int = 0;            // bumped on every reload so the board re-flattens
+
+    find(hash: int) => ChipDef* {
+        let found: ChipDef* = nullptr;
+        for (let i: int = 0; i < this.count; i = i + 1) { if (this.chips[i].hash == hash) { found = this.chips[i]; } }
+        return found;
+    }
+
+    loadOne(file: char*, len: int) => void {
+        let path: char[160];
+        Io.snprintf(&path as char*, 160, "chips/%s", file);
+        let f: void* = CIO.fopen(&path as char*, "rb");
+        if (f != nullptr) {
+            let buf: char* = CMem.calloc(1048576, 1) as char*;
+            CIO.fread(buf as void*, 1, 1048575, f);
+            CIO.fclose(f);
+            let root: J.JsonValue* = J.parse(buf);
+            if (root != nullptr) {
+                let d: ChipDef* = this.chips[this.count];
+                if (d == nullptr) { d = CMem.calloc(1, sizeof(ChipDef) as u64) as ChipDef*; this.chips[this.count] = d; }
+                let name: char* = &d.name as char*;
+                for (let i: int = 0; i < len; i = i + 1) { name[i] = file[i]; }
+                name[len] = 0 as char;
+                d.hash = nameHash(name);
+                Pj.readCircuit(root, &d.parts, &d.wires);
+                d.pins = 0;
+                for (let i: u64 = 0; i < d.parts.len; i = i + 1) {
+                    if (d.parts.data[i].kind == M.PIN && d.pins < M.SLOTS) {
+                        unpackLabel(d.parts.data[i].lbl0, d.parts.data[i].lbl1, d.pins + 1, (&d.labels as char*) + d.pins * LABEL_LEN);
+                        d.pins = d.pins + 1;
+                    }
+                }
+                this.count = this.count + 1;
+                root.free();
+                CMem.free(root as void*);
+            }
+            CMem.free(buf as void*);
+        }
+    }
+
+    reload() => void {
+        this.count = 0;
+        this.loaded = true;
+        this.gen = this.gen + 1;
+        let es: L.List<Fs.Entry>;
+        if (Fs.scan("chips", &es)) {
+            for (let i: u64 = 0; i < es.len; i = i + 1) {
+                let s: char* = es.data[i].name.cstr();
+                let n: int = 0;
+                while (s[n] != 0 as char) { n = n + 1; }
+                let isChip: bool = n > 5 && n - 5 < NAME_LEN && s[n-5] == 46 as char && s[n-4] == 99 as char && s[n-3] == 104 as char && s[n-2] == 105 as char && s[n-1] == 112 as char;
+                if (!es.data[i].isDir && isChip && this.count < MAX_CHIPS) { this.loadOne(s, n - 5); }
+            }
+            Fs.freeEntries(&es);
+        }
+    }
+}
