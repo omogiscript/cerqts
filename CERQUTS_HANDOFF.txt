@@ -1,0 +1,148 @@
+CERQUTS - GUIDE AND HANDOFF (16 December 2026, afternoon)
+
+Paste or attach this at the start of the next chat, together with OMOGISCRIPT_SYNTAX_GUIDE.md.
+
+
+1. PROJECT
+
+Cerquts: an Arduino circuit simulator written in OmniScript.
+Repo: github.com/omogiscript/cerqts      Local folder: C:\dev\cerqts
+The product name is Cerquts, not "Omni Sim".
+
+Goal: Arduino is a prebuilt composite, and people can build their own bare-metal
+chips and computers (CPUs, Game Boys and so on) inside the app.
+
+
+2. HOW TO WORK WITH ME
+
+- Clone the repo into the sandbox and build on it.
+- Give changes as a .patch file. I apply it from PowerShell:
+    git apply --ignore-whitespace "$env:USERPROFILE\Downloads\NAME.patch"
+- A new patch must not clash with patches I have already applied.
+- Write no tests. Do not build the engine. Work on the app only.
+- I run it and send back the errors.
+- Present the files before my usage runs out.
+
+
+3. WHERE THINGS STAND
+
+GitHub was at commit 554a57f ("updates") when last checked. It already contains
+custom-chips.patch and blocks-and-screen.patch.
+
+Patches on top of it, in this order:
+
+  1) cerquts-1-fixes.patch     (applied)
+  2) cerquts-2-computer.patch  (applied)
+  3) cerquts-3-buses.patch     (applied)
+  4) cerquts-4-editor.patch    (applied, skipping .gitignore: --exclude=.gitignore)
+  5) cerquts-5-pan.patch       (applied)
+  6) cerquts-6-logic.patch     (applied; computer8 seen working)
+  7) cerquts-7-help.patch      (new, NOT compiled or run yet)
+
+Patch 4 uses textkit (github:omogiscript/textkit-oms). The editor widget was not
+in tag v0.1.2: publish textkit, then
+    os pkg add textkit_oms github:omogiscript/textkit-oms@v0.1.3
+and commit omogi.json and omogi.lock.json.
+
+The repo folder on this PC is C:\dev\cerqts.
+GitHub was still at 554a57f when last checked: push before new work, or tell the
+next chat to apply these in order to a fresh clone.
+
+
+4. FILES
+
+  src/model.oms      part kinds, pin counts, pin names, Part and Wire
+  src/board.oms      editor, drawing, palette, save/load, bus wiring, Make chip
+  src/logic.oms      NEW: expands chips, simulates gates and blocks, bridges to analog
+  src/chips.oms      NEW: loads chips/*.chip
+  src/project.oms    NEW: reads parts and wires from JSON (projects and chips)
+  src/rig.oms        AVR core plus analog solver, run in 1 ms slices
+  src/netlist.oms    joins pins into nets for the analog solver
+  src/editor.oms      thin wrapper around textkit's EditorView
+  src/help.oms        part names, descriptions, help pages
+  src/app.oms        home screen, workspace, code view
+  examples/computer8.*   example 8-bit computer (.omni, .bin program, .md notes)
+  chips/uno_board.chip   ATmega328P + crystal + regulator + ground, as one chip
+
+How it fits: board -> logic.build() flattens the project -> analog parts go to the
+rig, digital parts run in logic.oms. A net touching both sides is a "bridge".
+
+Call change: Rig.slice() now takes the part list, so any old code or test that
+calls slice() directly needs updating.
+
+
+5. USING THE FEATURES
+
+Palette tabs: Part (electronics), Gate, Chip (saved chips), Blk (8-bit blocks).
+
+Gate tab: switch, lamp, clock, NAND, AND, OR, NOR, XOR, NOT, tri-state,
+D flip-flop, 256x8 RAM/ROM, chip pin.
+
+Blk tab: register, adder, counter, mux, hex display, ROM 32K, RAM 32K,
+screen (64x64, 4 shades).
+
+Make a chip:
+  1. Build the circuit in a project.
+  2. Add "Chip pin" parts. Select one and press Enter to name it (8 characters).
+     Pin order is the order the pins were placed.
+  3. Press "Make chip". It is saved as chips/<project name>.chip.
+  4. Open another project and pick it from the Chip tab.
+To change a chip, edit the source project and press Make chip again.
+
+Bus wiring: click a pin, then Ctrl+click another. Up to 8 pins are joined while
+the first letter of the pin name stays the same on both sides.
+Wires between numbered pins that run side by side (D0-D0, D1-D1, ...) are drawn
+as one thick bus showing its width, or its value while running. Click it and
+press Del to remove the whole bus. It is still saved as separate wires.
+
+Memory contents: put raw bytes in projects/<name>.bin. The 256-byte RAM and
+ROM 32K load it; RAM 32K starts empty. It is reloaded on each Run.
+
+Screen: set X0-X5, Y0-Y5 and the shade C0-C1, then raise WE to draw one pixel.
+
+View: drag empty space (or right-drag) to pan, wheel to zoom, F to show all.
+
+Other keys: Space run, R rotate, Del delete, Up/Down change value,
+Enter type a value, Ctrl+Z / Ctrl+Y undo and redo.
+
+
+6. LIMITS
+
+- 16 chips, 32 pins per chip, chips nested up to 8 deep.
+- 128 analog parts after expanding chips; the solver has about 40 nets.
+- 32 memory/block parts per circuit, including those inside chips.
+- 64 connections between the gate side and the analog side.
+- One AVR core runs per circuit.
+- Logic runs only while Run is on. Clock setting tops out at 20 kHz, and a slow
+  frame rate or a big circuit will run slower than real time.
+- LEDs, probe, screens and hex displays inside a chip are not shown.
+- Changing the wiring resets flip-flops, registers and memory.
+- Chips are found by file name. Renaming a .chip file breaks projects using it.
+
+
+7. WHAT NEXT (in order)
+
+  1. Get patch 7 compiling (help window, hover descriptions, tab fix).
+     UI wishes for the UI library: fitted buttons, tabs, tooltips, popup menus,
+     scroll lists, and overlays that block clicks to what is under them.
+  2. Smoke check by hand:
+       switch -> NOT -> lamp
+       clock -> counter -> hex display
+       make a chip with two pins and use it in another project
+       an Uno pin driving a gate, and a gate driving an LED with a resistor
+       uno_board running a sketch
+       computer8 drawing its diagonal line
+  3. Faster logic core: idle slices are now skipped (patch 6). Still to do:
+     only re-evaluate gates whose inputs changed, and run logic apart from the
+     1 ms analog slices.
+  4. Editing comforts: multi-select, copy/paste, scrolling palette, wire routing.
+  5. See inside a chip (open it from a placed instance, show its live state).
+  6. More than one AVR core per circuit.
+  7. For Game Boy work: a built-in CPU part, a 160x144 screen, button inputs,
+     and ROM file picking. Building one purely from gates is not practical at
+     the current speed.
+
+Done: example 8-bit computer in examples/; buses drawn and deleted as one.
+
+Earlier items still open: buzzer sound needs checking, and the UI library
+is being done in a separate chat.
