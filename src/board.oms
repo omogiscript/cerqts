@@ -17,6 +17,7 @@ module Ch = import "chips.oms";
 module Lg = import "logic.oms";
 module Pj = import "project.oms";
 module Help = import "help.oms";
+module F = import "face.oms";
 
 function near(ax: float, ay: float, bx: float, by: float, r: float) => bool {
     return (ax - bx) * (ax - bx) + (ay - by) * (ay - by) <= r * r;
@@ -388,6 +389,11 @@ struct Board {
     boxY: float = 0.0;
     palScroll: float = 0.0;      // how far the palette is scrolled
     palBottom: float = 0.0;      // lowest button of the open tab, before scrolling
+    face: F.Face;                // this project's look when used as a chip
+    faceEd: F.Editor;
+    faceOpen: bool = false;      // the shape editor is showing
+    facePre: char* = nullptr;    // project text from before the current click, for undo
+    faceLabels: char[384];       // pin names shown in the shape editor
     typing: int = 0;             // TYPE_*; while not 0 the keyboard goes to the text box, not to shortcuts
     text: char[64];
     textLen: int = 0;
@@ -411,6 +417,8 @@ struct Board {
         this.rig.setProbe(-1);
         this.probeMode = false;
         this.helpOpen = false;
+        this.faceOpen = false;
+        F.reset(&this.face);
         this.fw = "built-in demo"; this.note = "";
         this.panX = 300.0; this.panY = 250.0; this.zoom = 1.0;
     }
@@ -447,6 +455,7 @@ struct Board {
             ws.push(w);
         }
         root.set("wires", ws);
+        F.writeFace(&this.face, root);
         J.stringify(root, out, true);
         root.free();
         CMem.free(root as void*);
@@ -465,6 +474,7 @@ struct Board {
                 this.panY = J.getNum(root, "panY", 250.0) as float;
                 this.zoom = J.getNum(root, "zoom", 1.0) as float;
                 Pj.readCircuit(root, &this.parts, &this.wires);
+                F.readFace(&this.face, root);
                 this.flatKey = 0;
             }
             root.free();
@@ -626,21 +636,32 @@ struct Board {
     // a chip's height follows its pin count: half the pins down each side
     baseH(i: int) => float {
         let h: float = baseHalfH(this.parts.data[i].kind);
-        if (this.parts.data[i].kind == M.SUB) { h = 14.0 + (((this.pinCount(i) + 1) / 2) as float) * 8.0; }
+        if (this.parts.data[i].kind == M.SUB) {
+            h = 14.0 + (((this.pinCount(i) + 1) / 2) as float) * 8.0;
+            let d: Ch.ChipDef* = this.lib.find(this.parts.data[i].cid);
+            if (d != nullptr && d.face.on) { h = d.face.h; }
+        }
         return h;
+    }
+
+    baseW(i: int) => float {
+        let w: float = baseHalfW(this.parts.data[i].kind);
+        if (this.parts.data[i].kind == M.SUB) {
+            let d: Ch.ChipDef* = this.lib.find(this.parts.data[i].cid);
+            if (d != nullptr && d.face.on) { w = d.face.w; }
+        }
+        return w;
     }
 
     // half size of a part, after rotation
     halfW(i: int) => float {
-        let k: int = this.parts.data[i].kind;
-        let w: float = baseHalfW(k);
+        let w: float = this.baseW(i);
         if (this.parts.data[i].rot % 2 == 1) { w = this.baseH(i); }
         return w;
     }
     halfH(i: int) => float {
-        let k: int = this.parts.data[i].kind;
         let h: float = this.baseH(i);
-        if (this.parts.data[i].rot % 2 == 1) { h = baseHalfW(k); }
+        if (this.parts.data[i].rot % 2 == 1) { h = this.baseW(i); }
         return h;
     }
 
@@ -657,6 +678,11 @@ struct Board {
             let row: int = n;
             if (n >= left) { dx = 44.0; row = n - left; }
             dy = -this.baseH(i) + 22.0 + (row as float) * 16.0;
+            let d: Ch.ChipDef* = this.lib.find(this.parts.data[i].cid);
+            if (d != nullptr && d.face.on) {
+                dx = F.pinX(&d.face, n, d.pins);
+                dy = F.pinY(&d.face, n, d.pins);
+            }
         }
         for (let r: int = 0; r < this.parts.data[i].rot; r = r + 1) {
             let t: float = dx;
@@ -714,6 +740,50 @@ struct Board {
                 this.note = "Chip saved. Open another project and find it in the Chips tab";
             } else { this.note = "Could not write the chip file"; }
         }
+    }
+
+    // ---- the shape editor for this project's chip ----
+    pinParts() => int {
+        let n: int = 0;
+        for (let i: u64 = 0; i < this.parts.len; i = i + 1) {
+            if (this.parts.data[i].kind == M.PIN && n < M.SLOTS) {
+                Ch.unpackLabel(this.parts.data[i].lbl0, this.parts.data[i].lbl1, n + 1, (&this.faceLabels as char*) + n * 12);
+                n = n + 1;
+            }
+        }
+        return n;
+    }
+
+    openShape() => void {
+        let pins: int = this.pinParts();
+        if (pins == 0) { this.note = "Add at least one Chip pin (Gates tab) before shaping a chip"; return; }
+        this.reset();
+        if (!this.face.on) { this.snapshot(); }
+        F.ensure(&this.face, pins);
+        this.faceEd.open();
+        this.helpOpen = false;
+        this.faceOpen = true;
+        this.note = "";
+    }
+
+    faceFrame(win: C.Win*, pen: C.Pen2D*) => void {
+        if (!this.faceEd.typing && win.ctrlDown() && win.keyPressed(90)) { this.undo(); }
+        if (!this.faceEd.typing && win.ctrlDown() && win.keyPressed(89)) { this.redo(); }
+        let pins: int = this.pinParts();
+        F.ensure(&this.face, pins);
+        // one undo step per click or key: remember the state before it, keep it only if something changes
+        if (win.mousePressed() || win.keyPressed(261) || win.backspace()) {
+            if (this.facePre != nullptr) { CMem.free(this.facePre as void*); }
+            this.facePre = this.capture();
+        }
+        let done: bool = this.faceEd.frame(win, pen, &this.face, pins, &this.faceLabels as char*);
+        if (this.faceEd.changed && this.facePre != nullptr) {
+            this.history.push(this.facePre);
+            this.facePre = nullptr;
+            this.dropList(&this.future);
+        }
+        if (this.faceEd.changed) { this.dirty = true; }
+        if (done) { this.faceOpen = false; }
     }
 
     // rebuild the flattened circuit when parts, wires or the chip library change
@@ -1392,6 +1462,7 @@ struct Board {
 
     // ---- one frame: input, simulate, draw ----
     frame(win: C.Win*, pen: C.Pen2D*) => void {
+        if (this.faceOpen) { this.faceFrame(win, pen); return; }
         this.input(win);
         let now: i64 = Time.monotonicNs() as i64;
         let dt: i64 = now - this.last;
@@ -1451,7 +1522,16 @@ struct Board {
             if (k == M.SUB) { col = 0x202226FF; }
             if (k == M.SW && this.parts.data[i].down) { col = 0x2E7D4FFF; }
             if (k == M.LAMP && this.high(i * M.SLOTS)) { col = 0xFFC107FF; }
-            pen.fillRoundRect(x - w, y - h, w * 2.0, h * 2.0, 5.0, col);
+            let shaped: Ch.ChipDef* = nullptr;       // a chip with its own drawing replaces the plain box
+            if (k == M.SUB) {
+                let d: Ch.ChipDef* = this.lib.find(this.parts.data[i].cid);
+                if (d != nullptr && d.face.on && d.face.shapes.len > 0) { shaped = d; }
+            }
+            if (shaped == nullptr) { pen.fillRoundRect(x - w, y - h, w * 2.0, h * 2.0, 5.0, col); }
+            else {
+                if (i == this.sel) { pen.fillRoundRect(x - w, y - h, w * 2.0, h * 2.0, 5.0, 0x12141CFF); }
+                F.draw(pen, &shaped.face, x, y, z, this.parts.data[i].rot);
+            }
             if (this.marked(i)) { pen.strokeRoundRect(x - w - 3.0, y - h - 3.0, w * 2.0 + 6.0, h * 2.0 + 6.0, 6.0, 2.0, 0xFFD54FFF); }
             if (M.isDigital(k)) {
                 let name: char* = "PIN";

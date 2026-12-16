@@ -8,6 +8,7 @@ module CIO = import "standard/1/c/stdio_extra.oms";
 module CMem = import "standard/1/c/mem.oms";
 module M = import "model.oms";
 module Pj = import "project.oms";
+module F = import "face.oms";
 
 const MAX_CHIPS: int = 16;
 const NAME_LEN: int = 48;
@@ -20,6 +21,7 @@ struct ChipDef {
     wires: L.List<M.Wire>;
     pins: int = 0;
     labels: char[384];       // 32 * LABEL_LEN
+    face: F.Face;            // custom shape and pin positions; face.on false = plain box
 }
 
 function nameHash(s: char*) => int {
@@ -71,6 +73,7 @@ struct Library {
                 name[len] = 0 as char;
                 d.hash = nameHash(name);
                 Pj.readCircuit(root, &d.parts, &d.wires);
+                F.readFace(&d.face, root);
                 d.pins = 0;
                 for (let i: u64 = 0; i < d.parts.len; i = i + 1) {
                     if (d.parts.data[i].kind == M.PIN && d.pins < M.SLOTS) {

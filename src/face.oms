@@ -1,0 +1,516 @@
+// src/face.oms -- the look of a custom chip (body size, drawn shapes, where each pin sits) and the editor for it.
+// Saved as a "face" object inside the project / .chip file. A chip without one is drawn as a plain box.
+// NOT compiled or run yet. Shape and pin coordinates are in part units, relative to the chip centre, unrotated.
+module C = import "standard/1/Canvas.oms";
+module J = import "standard/1/Json.oms";
+module L = import "standard/1/List.oms";
+
+const MAX_SHAPES: int = 48;
+const MAX_PINS: int = 32;
+const GRID: float = 4.0;
+const SCALE: float = 3.0;            // editor zoom
+
+const S_RECT: int = 0;
+const S_LINE: int = 1;
+const S_CIRCLE: int = 2;
+const S_TEXT: int = 3;
+
+const T_MOVE: int = 0;               // editor tools 1..4 draw shape (tool - 1)
+const T_TEXT: int = 4;
+
+// rect: x,y top-left, w,h size.  line: x,y start, w,h step to the end.  circle: x,y centre, w radius.
+// text: x,y centre, a/b = up to 8 packed characters.  c: colour 0..5.  fill: 1 = solid.
+struct Shape { t: int = 0; x: float = 0.0; y: float = 0.0; w: float = 0.0; h: float = 0.0; a: int = 0; b: int = 0; c: int = 0; fill: int = 0; }
+
+struct Face {
+    on: bool = false;
+    w: float = 44.0;                 // half width of the body
+    h: float = 40.0;                 // half height
+    pins: int = 0;                   // how many entries of px / py are set
+    shapes: L.List<Shape>;
+    px: float[32];
+    py: float[32];
+}
+
+function shapeColor(c: int) => u32 {
+    let col: u32 = 0xE8ECF8FF;
+    if (c == 1) { col = 0xFF5252FF; }
+    if (c == 2) { col = 0x7CFC9AFF; }
+    if (c == 3) { col = 0x5B7CFAFF; }
+    if (c == 4) { col = 0xFFD54FFF; }
+    if (c == 5) { col = 0x666A7AFF; }
+    return col;
+}
+
+function packText(s: char*, from: int) => int {
+    let v: int = 0;
+    for (let i: int = 0; i < 4; i = i + 1) {
+        let c: int = s[from + i] as int;
+        if (c == 0) { return v; }
+        v = v | (c << (i * 8));
+    }
+    return v;
+}
+
+function unpackText(a: int, b: int, out: char*) => void {
+    let n: int = 0;
+    for (let i: int = 0; i < 8; i = i + 1) {
+        let word: int = a;
+        if (i >= 4) { word = b; }
+        let c: int = (word >> ((i % 4) * 8)) & 255;
+        if (c != 0) { out[n] = c as char; n = n + 1; }
+    }
+    out[n] = 0 as char;
+}
+
+function sine(x: double) => double {
+    let term: double = x;
+    let sum: double = x;
+    for (let i: int = 1; i < 10; i = i + 1) {
+        term = -term * x * x / ((2 * i) as double) / ((2 * i + 1) as double);
+        sum = sum + term;
+    }
+    return sum;
+}
+
+function snap(v: float) => float {
+    let n: int = 0;
+    if (v >= 0.0) { n = (v / GRID + 0.5) as int; } else { n = -((0.0 - v) / GRID + 0.5) as int; }
+    return (n as float) * GRID;
+}
+
+function clampf(v: float, lo: float, hi: float) => float {
+    let out: float = v;
+    if (out < lo) { out = lo; }
+    if (out > hi) { out = hi; }
+    return out;
+}
+
+function absf(v: float) => float {
+    let out: float = v;
+    if (out < 0.0) { out = 0.0 - out; }
+    return out;
+}
+
+// where pin n sits on a plain box with this many pins: half down each side
+function defaultX(n: int, pins: int) => float {
+    let x: float = -44.0;
+    if (n >= (pins + 1) / 2) { x = 44.0; }
+    return x;
+}
+function defaultY(n: int, pins: int) => float {
+    let left: int = (pins + 1) / 2;
+    let row: int = n;
+    if (n >= left) { row = n - left; }
+    return -(14.0 + (left as float) * 8.0) + 22.0 + (row as float) * 16.0;
+}
+
+function pinX(f: Face*, n: int, pins: int) => float {
+    let x: float = defaultX(n, pins);
+    if (f.on && n < f.pins) { x = f.px[n]; }
+    else if (f.on && x > 0.0) { x = f.w; }
+    else if (f.on) { x = 0.0 - f.w; }
+    return x;
+}
+function pinY(f: Face*, n: int, pins: int) => float {
+    let y: float = defaultY(n, pins);
+    if (f.on && n < f.pins) { y = f.py[n]; }
+    return y;
+}
+
+function reset(f: Face*) => void {
+    f.on = false; f.w = 44.0; f.h = 40.0; f.pins = 0;
+    f.shapes.clear();
+}
+
+// turn the face on (starting from the plain box) and give every pin a position
+function ensure(f: Face*, pins: int) => void {
+    let n: int = pins;
+    if (n > MAX_PINS) { n = MAX_PINS; }
+    if (!f.on) {
+        f.h = 14.0 + (((n + 1) / 2) as float) * 8.0;
+        if (f.h < 24.0) { f.h = 24.0; }
+        f.w = 44.0;
+        f.pins = 0;
+        f.on = true;
+    }
+    while (f.pins < n) {
+        let x: float = f.w;
+        if (defaultX(f.pins, n) < 0.0) { x = 0.0 - f.w; }
+        f.px[f.pins] = x;
+        f.py[f.pins] = defaultY(f.pins, n);
+        f.pins = f.pins + 1;
+    }
+}
+
+// ---- save / load ----
+function writeFace(f: Face*, root: J.JsonValue*) => void {
+    if (!f.on) { return; }
+    let o: J.JsonValue* = J.newObject();
+    J.setNum(o, "w", f.w as double);
+    J.setNum(o, "h", f.h as double);
+    let ps: J.JsonValue* = J.newArray();
+    for (let i: int = 0; i < f.pins; i = i + 1) {
+        let p: J.JsonValue* = J.newArray();
+        J.pushNum(p, f.px[i] as double);
+        J.pushNum(p, f.py[i] as double);
+        ps.push(p);
+    }
+    o.set("pins", ps);
+    let ss: J.JsonValue* = J.newArray();
+    for (let i: u64 = 0; i < f.shapes.len; i = i + 1) {
+        let s: J.JsonValue* = J.newArray();
+        J.pushNum(s, f.shapes.data[i].t as double);
+        J.pushNum(s, f.shapes.data[i].x as double);
+        J.pushNum(s, f.shapes.data[i].y as double);
+        J.pushNum(s, f.shapes.data[i].w as double);
+        J.pushNum(s, f.shapes.data[i].h as double);
+        J.pushNum(s, f.shapes.data[i].a as double);
+        J.pushNum(s, f.shapes.data[i].b as double);
+        J.pushNum(s, f.shapes.data[i].c as double);
+        J.pushNum(s, f.shapes.data[i].fill as double);
+        ss.push(s);
+    }
+    o.set("shapes", ss);
+    root.set("face", o);
+}
+
+function readFace(f: Face*, root: J.JsonValue*) => void {
+    reset(f);
+    let o: J.JsonValue* = root.get("face");
+    if (o == nullptr) { return; }
+    f.on = true;
+    f.w = clampf(J.getNum(o, "w", 44.0) as float, 16.0, 200.0);
+    f.h = clampf(J.getNum(o, "h", 40.0) as float, 16.0, 200.0);
+    let ps: J.JsonValue* = o.get("pins");
+    if (ps != nullptr) {
+        for (let i: u64 = 0; i < ps.length() && f.pins < MAX_PINS; i = i + 1) {
+            let p: J.JsonValue* = ps.at(i);
+            f.px[f.pins] = p.at(0).asNum(0.0) as float;
+            f.py[f.pins] = p.at(1).asNum(0.0) as float;
+            f.pins = f.pins + 1;
+        }
+    }
+    let ss: J.JsonValue* = o.get("shapes");
+    if (ss != nullptr) {
+        for (let i: u64 = 0; i < ss.length() && (f.shapes.len as int) < MAX_SHAPES; i = i + 1) {
+            let v: J.JsonValue* = ss.at(i);
+            if (v.length() == 9) {
+                let s: Shape;
+                s.t = v.at(0).asNum(0.0) as int;
+                s.x = v.at(1).asNum(0.0) as float;
+                s.y = v.at(2).asNum(0.0) as float;
+                s.w = v.at(3).asNum(0.0) as float;
+                s.h = v.at(4).asNum(0.0) as float;
+                s.a = v.at(5).asNum(0.0) as int;
+                s.b = v.at(6).asNum(0.0) as int;
+                s.c = v.at(7).asNum(0.0) as int;
+                s.fill = v.at(8).asNum(0.0) as int;
+                f.shapes.push(s);
+            }
+        }
+    }
+}
+
+// ---- drawing: centre at cx,cy on screen, z pixels per unit, rot quarter turns ----
+function turnX(x: float, y: float, rot: int) => float {
+    let out: float = x;
+    if (rot == 1) { out = 0.0 - y; }
+    if (rot == 2) { out = 0.0 - x; }
+    if (rot == 3) { out = y; }
+    return out;
+}
+function turnY(x: float, y: float, rot: int) => float {
+    let out: float = y;
+    if (rot == 1) { out = x; }
+    if (rot == 2) { out = 0.0 - y; }
+    if (rot == 3) { out = 0.0 - x; }
+    return out;
+}
+
+function drawShape(pen: C.Pen2D*, f: Face*, i: u64, cx: float, cy: float, z: float, rot: int, col: u32) => void {
+    let t: int = f.shapes.data[i].t;
+    let x: float = f.shapes.data[i].x;
+    let y: float = f.shapes.data[i].y;
+    let w: float = f.shapes.data[i].w;
+    let h: float = f.shapes.data[i].h;
+    let solid: bool = f.shapes.data[i].fill == 1;
+    let ax: float = cx + turnX(x, y, rot) * z;
+    let ay: float = cy + turnY(x, y, rot) * z;
+    let bx: float = cx + turnX(x + w, y + h, rot) * z;
+    let by: float = cy + turnY(x + w, y + h, rot) * z;
+    if (t == S_RECT) {
+        let l: float = ax; let r: float = bx;
+        if (bx < ax) { l = bx; r = ax; }
+        let top: float = ay; let bot: float = by;
+        if (by < ay) { top = by; bot = ay; }
+        if (solid) { pen.fillRect(l, top, r - l, bot - top, col); }
+        else {
+            pen.line(l, top, r, top, 2.0, col);
+            pen.line(r, top, r, bot, 2.0, col);
+            pen.line(r, bot, l, bot, 2.0, col);
+            pen.line(l, bot, l, top, 2.0, col);
+        }
+    }
+    if (t == S_LINE) { pen.line(ax, ay, bx, by, 2.0, col); }
+    if (t == S_CIRCLE) {
+        let r: float = w * z;
+        if (solid) { pen.circle(ax, ay, r, col); }
+        else {
+            let px: float = ax - r;                                        // start at angle -pi
+            let py: float = ay;
+            for (let k: int = 1; k <= 24; k = k + 1) {
+                let a: double = ((k - 12) as double) * 0.261799388;        // up to pi
+                let turn: double = a;
+                if (turn < 0.0) { turn = 0.0 - turn; }
+                let nx: float = ax + (sine(1.570796327 - turn) as float) * r;
+                let ny: float = ay + (sine(a) as float) * r;
+                pen.line(px, py, nx, ny, 2.0, col);
+                px = nx; py = ny;
+            }
+        }
+    }
+    if (t == S_TEXT) {
+        let s: char[12];
+        unpackText(f.shapes.data[i].a, f.shapes.data[i].b, &s as char*);
+        pen.text(ax - pen.textWidth(&s as char*, 1.0) / 2.0, ay - pen.textHeight(1.0) / 2.0, &s as char*, col);
+    }
+}
+
+function draw(pen: C.Pen2D*, f: Face*, cx: float, cy: float, z: float, rot: int) => void {
+    for (let i: u64 = 0; i < f.shapes.len; i = i + 1) { drawShape(pen, f, i, cx, cy, z, rot, shapeColor(f.shapes.data[i].c)); }
+}
+
+// is the point (part units) on shape i
+function hits(f: Face*, i: u64, x: float, y: float) => bool {
+    let t: int = f.shapes.data[i].t;
+    let sx: float = f.shapes.data[i].x;
+    let sy: float = f.shapes.data[i].y;
+    let w: float = f.shapes.data[i].w;
+    let h: float = f.shapes.data[i].h;
+    let on: bool = false;
+    if (t == S_RECT) { on = x >= sx - 3.0 && x <= sx + w + 3.0 && y >= sy - 3.0 && y <= sy + h + 3.0; }
+    if (t == S_LINE) {
+        for (let k: int = 0; k <= 32; k = k + 1) {
+            let u: float = (k as float) / 32.0;
+            if (absf(x - (sx + w * u)) <= 4.0 && absf(y - (sy + h * u)) <= 4.0) { on = true; }
+        }
+    }
+    if (t == S_CIRCLE) { on = (x - sx) * (x - sx) + (y - sy) * (y - sy) <= (w + 3.0) * (w + 3.0); }
+    if (t == S_TEXT) { on = absf(x - sx) <= 14.0 && absf(y - sy) <= 6.0; }
+    return on;
+}
+
+function button(win: C.Win*, pen: C.Pen2D*, x: float, y: float, w: float, label: char*, on: bool) => bool {
+    let over: bool = win.mx >= x && win.mx < x + w && win.my >= y && win.my < y + 28.0;
+    let col: u32 = 0x1E2230FF;
+    if (over) { col = 0x2B3148FF; }
+    if (on) { col = 0x3563D9FF; }
+    pen.fillRoundRect(x, y, w, 28.0, 6.0, col);
+    pen.text(x + (w - pen.textWidth(label, 1.0)) / 2.0, y + (28.0 - pen.textHeight(1.0)) / 2.0, label, 0xE8ECF8FF);
+    return over && win.mousePressed();
+}
+
+struct Editor {
+    tool: int = 0;
+    color: int = 0;
+    fill: int = 0;
+    sel: int = -1;               // selected shape
+    pin: int = -1;               // pin being dragged
+    dragging: bool = false;      // a shape is being moved
+    drawing: bool = false;       // a new shape is being dragged out
+    typing: bool = false;        // text for shape sel
+    changed: bool = false;       // this frame edited the face
+    grabX: float = 0.0;
+    grabY: float = 0.0;
+    text: char[12];
+    len: int = 0;
+
+    open() => void {
+        this.tool = T_MOVE; this.sel = -1; this.pin = -1; this.dragging = false; this.drawing = false;
+        this.typing = false; this.len = 0; this.text[0] = 0 as char;
+    }
+
+    remove(f: Face*, at: int) => void {
+        if (at < 0 || at >= (f.shapes.len as int)) { return; }
+        for (let i: u64 = at as u64; i + 1 < f.shapes.len; i = i + 1) { f.shapes.data[i] = f.shapes.data[i + 1]; }
+        f.shapes.len = f.shapes.len - 1;
+        this.sel = -1;
+        this.changed = true;
+    }
+
+    // typing into the text shape that was just placed; an empty one is removed
+    typeText(win: C.Win*, f: Face*) => void {
+        let t: char* = win.typedText();
+        let i: int = 0;
+        while (t[i] != 0 as char) {
+            let c: int = t[i] as int;
+            if (c >= 32 && c < 127 && this.len < 8) { this.text[this.len] = t[i]; this.len = this.len + 1; }
+            i = i + 1;
+        }
+        if (win.backspace() && this.len > 0) { this.len = this.len - 1; }
+        this.text[this.len] = 0 as char;
+        if (this.sel >= 0 && this.sel < (f.shapes.len as int)) {
+            let a: int = packText(&this.text as char*, 0);
+            let b: int = 0;
+            if (this.len > 4) { b = packText(&this.text as char*, 4); }
+            if (a != f.shapes.data[this.sel].a || b != f.shapes.data[this.sel].b) {
+                f.shapes.data[this.sel].a = a;
+                f.shapes.data[this.sel].b = b;
+                this.changed = true;
+            }
+        }
+        if (win.keyPressed(256) || win.keyPressed(257) || win.mousePressed()) {
+            this.typing = false;
+            if (this.len == 0) { this.remove(f, this.sel); }
+        }
+    }
+
+    // one frame of input and drawing. labels: 12 characters per pin. Returns true when the editor should close.
+    frame(win: C.Win*, pen: C.Pen2D*, f: Face*, pins: int, labels: char*) => bool {
+        let done: bool = false;
+        this.changed = false;
+        let W: float = win.width() as float;
+        let H: float = win.height() as float;
+        let cx: float = 130.0 + (W - 130.0) * 0.5;
+        let cy: float = 48.0 + (H - 48.0) * 0.5;
+        let mx: float = (win.mx - cx) / SCALE;              // mouse in part units
+        let my: float = (win.my - cy) / SCALE;
+        let inArea: bool = win.mx > 130.0 && win.my > 96.0;
+
+        if (this.sel >= (f.shapes.len as int)) { this.sel = -1; this.typing = false; }
+
+        if (this.typing) { this.typeText(win, f); }
+        else {
+            if (win.keyPressed(256)) { done = true; }
+            if (win.keyPressed(261) || win.backspace()) { this.remove(f, this.sel); }
+            if (win.mousePressed() && inArea) {
+                if (this.tool == T_MOVE) {
+                    this.pin = -1; this.sel = -1;
+                    for (let n: int = 0; n < pins && n < f.pins; n = n + 1) {
+                        if (absf(mx - f.px[n]) <= 4.0 && absf(my - f.py[n]) <= 4.0) { this.pin = n; }
+                    }
+                    if (this.pin < 0) {
+                        for (let i: u64 = 0; i < f.shapes.len; i = i + 1) { if (hits(f, i, mx, my)) { this.sel = i as int; } }
+                        if (this.sel >= 0) {
+                            this.dragging = true;
+                            this.grabX = mx - f.shapes.data[this.sel].x;
+                            this.grabY = my - f.shapes.data[this.sel].y;
+                        }
+                    }
+                } else if ((f.shapes.len as int) < MAX_SHAPES) {
+                    let s: Shape;
+                    s.t = this.tool - 1;
+                    s.x = snap(mx); s.y = snap(my);
+                    s.w = 0.0; s.h = 0.0; s.a = 0; s.b = 0;
+                    s.c = this.color; s.fill = this.fill;
+                    f.shapes.push(s);
+                    this.sel = (f.shapes.len as int) - 1;
+                    this.changed = true;
+                    if (this.tool == T_TEXT) { this.typing = true; this.len = 0; this.text[0] = 0 as char; }
+                    else { this.drawing = true; this.grabX = s.x; this.grabY = s.y; }
+                }
+            }
+        }
+
+        if (win.mouseDown()) {
+            if (this.pin >= 0) {
+                let nx: float = clampf(snap(mx), 0.0 - f.w - 8.0, f.w + 8.0);
+                let ny: float = clampf(snap(my), 0.0 - f.h - 8.0, f.h + 8.0);
+                if (nx != f.px[this.pin] || ny != f.py[this.pin]) { f.px[this.pin] = nx; f.py[this.pin] = ny; this.changed = true; }
+            }
+            if (this.dragging && this.sel >= 0) {
+                let nx: float = snap(mx - this.grabX);
+                let ny: float = snap(my - this.grabY);
+                if (nx != f.shapes.data[this.sel].x || ny != f.shapes.data[this.sel].y) {
+                    f.shapes.data[this.sel].x = nx; f.shapes.data[this.sel].y = ny; this.changed = true;
+                }
+            }
+            if (this.drawing && this.sel >= 0) {
+                let ex: float = snap(mx);
+                let ey: float = snap(my);
+                let t: int = f.shapes.data[this.sel].t;
+                if (t == S_RECT) {
+                    let x: float = this.grabX;
+                    if (ex < x) { x = ex; }
+                    let y: float = this.grabY;
+                    if (ey < y) { y = ey; }
+                    f.shapes.data[this.sel].x = x; f.shapes.data[this.sel].y = y;
+                    f.shapes.data[this.sel].w = absf(ex - this.grabX); f.shapes.data[this.sel].h = absf(ey - this.grabY);
+                }
+                if (t == S_LINE) { f.shapes.data[this.sel].w = ex - this.grabX; f.shapes.data[this.sel].h = ey - this.grabY; }
+                if (t == S_CIRCLE) {
+                    let r: float = absf(ex - this.grabX);
+                    if (absf(ey - this.grabY) > r) { r = absf(ey - this.grabY); }
+                    f.shapes.data[this.sel].w = r;
+                }
+                this.changed = true;
+            }
+        } else {
+            // a click without a drag leaves no size: drop that shape
+            if (this.drawing && this.sel >= 0 && f.shapes.data[this.sel].w == 0.0 && f.shapes.data[this.sel].h == 0.0) { this.remove(f, this.sel); }
+            this.drawing = false; this.dragging = false; this.pin = -1;
+        }
+
+        // ---- draw ----
+        pen.fillRect(0.0, 0.0, W, H, 0x0E1016FF);
+        for (let gx: float = -200.0; gx <= 200.0; gx = gx + 8.0) {
+            for (let gy: float = -200.0; gy <= 200.0; gy = gy + 8.0) {
+                let px: float = cx + gx * SCALE;
+                let py: float = cy + gy * SCALE;
+                if (px > 130.0 && px < W && py > 96.0 && py < H) { pen.fillRect(px, py, 2.0, 2.0, 0x23283AFF); }
+            }
+        }
+        if (f.shapes.len == 0) { pen.fillRoundRect(cx - f.w * SCALE, cy - f.h * SCALE, f.w * 2.0 * SCALE, f.h * 2.0 * SCALE, 8.0, 0x202226FF); }
+        pen.strokeRoundRect(cx - f.w * SCALE, cy - f.h * SCALE, f.w * 2.0 * SCALE, f.h * 2.0 * SCALE, 8.0, 1.0, 0x4B7BF266);
+        draw(pen, f, cx, cy, SCALE, 0);
+        if (this.sel >= 0 && this.sel < (f.shapes.len as int)) { drawShape(pen, f, this.sel as u64, cx, cy, SCALE, 0, 0xFFD54F99); }
+        for (let n: int = 0; n < pins && n < f.pins; n = n + 1) {
+            let px: float = cx + f.px[n] * SCALE;
+            let py: float = cy + f.py[n] * SCALE;
+            pen.circle(px, py, 6.0, 0xD4AF37FF);
+            pen.text(px + 8.0, py - 16.0, labels + n * 12, 0xB0B4C8FF);
+        }
+
+        pen.fillRect(0.0, 48.0, 130.0, H - 48.0, 0x12141CFF);
+        for (let t: int = 0; t < 5; t = t + 1) {
+            let name: char* = "Move";
+            if (t == 1) { name = "Rectangle"; } if (t == 2) { name = "Line"; } if (t == 3) { name = "Circle"; } if (t == 4) { name = "Text"; }
+            if (button(win, pen, 10.0, 56.0 + (t as float) * 32.0, 110.0, name, this.tool == t)) { this.tool = t; this.sel = -1; }
+        }
+        let fillName: char* = "Outline";
+        if (this.fill == 1) { fillName = "Solid"; }
+        if (button(win, pen, 10.0, 224.0, 110.0, fillName, false)) {
+            this.fill = 1 - this.fill;
+            if (this.sel >= 0) { f.shapes.data[this.sel].fill = this.fill; this.changed = true; }
+        }
+        for (let c: int = 0; c < 6; c = c + 1) {
+            let x: float = 10.0 + ((c % 3) as float) * 38.0;
+            let y: float = 260.0 + ((c / 3) as float) * 34.0;
+            if (this.color == c) { pen.fillRoundRect(x - 2.0, y - 2.0, 38.0, 32.0, 6.0, 0xFFFFFFFF); }
+            pen.fillRoundRect(x, y, 34.0, 28.0, 5.0, shapeColor(c));
+            if (win.mousePressed() && win.mx >= x && win.mx < x + 34.0 && win.my >= y && win.my < y + 28.0) {
+                this.color = c;
+                if (this.sel >= 0) { f.shapes.data[this.sel].c = c; this.changed = true; }
+            }
+        }
+        pen.text(10.0, 338.0, "Body size", 0x9A9AB0FF);
+        if (button(win, pen, 10.0, 358.0, 52.0, "W -", false) && f.w > 16.0) { f.w = f.w - GRID; this.changed = true; }
+        if (button(win, pen, 68.0, 358.0, 52.0, "W +", false) && f.w < 200.0) { f.w = f.w + GRID; this.changed = true; }
+        if (button(win, pen, 10.0, 390.0, 52.0, "H -", false) && f.h > 16.0) { f.h = f.h - GRID; this.changed = true; }
+        if (button(win, pen, 68.0, 390.0, 52.0, "H +", false) && f.h < 200.0) { f.h = f.h + GRID; this.changed = true; }
+        if (button(win, pen, 10.0, 430.0, 110.0, "Delete", false)) { this.remove(f, this.sel); }
+        if (button(win, pen, 10.0, 462.0, 110.0, "Plain box", false)) {
+            reset(f);
+            ensure(f, pins);
+            this.sel = -1; this.typing = false; this.changed = true;
+        }
+        if (button(win, pen, 10.0, 502.0, 110.0, "Done", false)) { done = true; }
+
+        let hint: char* = "Drag pins and shapes. Del removes the selected shape. Esc: done. Then press Make chip.";
+        if (this.tool != T_MOVE) { hint = "Drag to draw"; }
+        if (this.tool == T_TEXT) { hint = "Click where the text goes, type up to 8 characters, Enter"; }
+        pen.text(140.0, 64.0, hint, 0x9A9AB0FF);
+        return done;
+    }
+}
