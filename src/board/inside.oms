@@ -177,7 +177,12 @@
             }
             let c: Ch.ChipDef* = nullptr;
             if (k == M.SUB) { c = this.lib.find(d.parts.data[j].cid); }
-            if (c != nullptr && c.face.on && c.face.shapes.len > 0) { F.draw(pen, &c.face, x, y, z, turned); }
+            let onFace: bool = false;        // see-through: drawSpots draws this part as the control itself
+            if (inPlace && d.face.on && d.face.placed) {
+                for (let s: u64 = 0; s < d.face.spots.len; s = s + 1) { if (d.face.spots.data[s].part == j) { onFace = true; } }
+            }
+            if (onFace) { }
+            else if (c != nullptr && c.face.on && c.face.shapes.len > 0) { F.draw(pen, &c.face, x, y, z, turned); }
             else if (this.inReal && this.mmOf(k, d.parts.data[j].cid, false) == 0.0) { pen.strokeRoundRect(x - w, y - h, w * 2.0, h * 2.0, 5.0, 1.0, 0x8A8FA5FF); }   // nothing to solder
             else { pen.fillRoundRect(x - w, y - h, w * 2.0, h * 2.0, 5.0, col); }
 
@@ -188,8 +193,8 @@
                 Ch.unpackLabel(d.parts.data[j].lbl0, d.parts.data[j].lbl1, 0, &own as char*);
                 if (d.parts.data[j].lbl0 != 0) { name = &own as char*; }
             }
-            if (k != M.SCREEN && k != M.LCD && k != M.HEXD && (!inPlace || pen.textWidth(name, 1.0) <= w * 2.0)) { pen.text(x - pen.textWidth(name, 1.0) / 2.0, y - 6.0, name, 0xE8ECF8FF); }
-            if (k == M.HEXD || k == M.SCREEN || k == M.LCD || (M.isBlock(k) && on)) {
+            if (!onFace && k != M.SCREEN && k != M.LCD && k != M.HEXD && (!inPlace || pen.textWidth(name, 1.0) <= w * 2.0)) { pen.text(x - pen.textWidth(name, 1.0) / 2.0, y - 6.0, name, 0xE8ECF8FF); }
+            if (!onFace && (k == M.HEXD || k == M.SCREEN || k == M.LCD || (M.isBlock(k) && on))) {
                 let m: Lg.Block* = this.lg.blockAt(child);
                 if (k == M.LCD) {
                     let mem: u8* = nullptr;

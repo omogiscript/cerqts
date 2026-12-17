@@ -77,6 +77,15 @@ struct Library {
                 d.hash = nameHash(name);
                 Pj.readCircuit(root, &d.parts, &d.wires);
                 F.readFace(&d.face, root);
+                if (d.face.placed) {      // a face control is its part: it sits where the part is, like a pin
+                    for (let i: u64 = 0; i < d.face.spots.len; i = i + 1) {
+                        let j: int = d.face.spots.data[i].part;
+                        if (j >= 0 && j < (d.parts.len as int)) {
+                            d.face.spots.data[i].x = (d.parts.data[j].x - d.face.ox) * d.face.k;
+                            d.face.spots.data[i].y = (d.parts.data[j].y - d.face.oy) * d.face.k;
+                        }
+                    }
+                }
                 d.pins = 0;
                 d.labels.clear();
                 for (let i: u64 = 0; i < d.parts.len; i = i + 1) {

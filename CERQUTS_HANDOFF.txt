@@ -262,3 +262,8 @@ Memory contents: raw bytes in projects/<name>.bin (RAM 256 and ROM 32K).
   Pads need 5V and GND. PS / stick axes are analog (mouse on pots, no stick keys).
   Keyboard: letters, digits, Enter, arrows (no Space, Shift or Backspace). Joystick part
   kept. Not compiled. Sent, waiting for a run.
+
+  cerqts-faceparts.patch (17 Dec, on 399f338): a face control IS the part inside
+  (position derived from the part, like pins; no grid layout). See-through draws the
+  control in place of the inner box. Nine gamepad chips re-laid out so buttons sit
+  where they show (drawn chips, k = 0.25). Not compiled. Sent, waiting for a run.

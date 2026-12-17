@@ -84,7 +84,9 @@
         this.snapshot();
         let box: float[4];
         let outlined: bool = this.artBounds(&box as float*);
-        if (outlined) { this.faceFromArt(asBoard, pins, &box as float*); }
+        let controls: bool = this.art.spots.len > 0;
+        if (!outlined && controls) { this.partBounds(&box as float*); }
+        if (outlined || controls) { this.faceFromArt(asBoard, pins, &box as float*); }
         else {
             if (this.face.placed) { F.reset(&this.face); }        // the outline was removed
             let drawn: bool = this.face.shapes.len > 0;
@@ -101,7 +103,7 @@
                 F.ensure(&this.face, pins);
             }
             this.face.board = asBoard;
-            this.gridSpots();
+            this.face.spots.clear();
         }
         if (!this.makeChip(this.makeName)) { return; }
         let loose: int = this.noSizeCount();
