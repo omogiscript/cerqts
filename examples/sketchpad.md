@@ -1,20 +1,35 @@
 # Sketchpad: a tiny drawing console
 
-Press Run, then:
+Copy **sketchpad** from the home screen (or open `examples/sketchpad.omni`), then press **Run**.
 
-- **Right arrow** moves the pen right and **Down arrow** moves it down, one pixel per press. It wraps round at the edges.
-- Hold **B** (the X key) while moving to rub out.
-- Stop and Run again to clear the screen.
+## Controls
 
-## How it works
+| Action | How |
+|--------|-----|
+| Move right | **Right** on the pad (arrow key) |
+| Move down | **Down** on the pad |
+| Erase | Hold **B** while moving |
+| Clear | Stop and Run again |
+
+The counters only count up, so there is no left or up yet. That is intentional and easy to extend.
+
+## Parts
 
 | Part | Job |
-| --- | --- |
-| Gamepad | Turns keys into signals that are on or off |
-| Counter (upper) | Counts Right presses. Its number is the pen’s column, X |
-| Counter (lower) | Counts Down presses. Its number is the pen’s row, Y |
-| NOT | Gives the dark shade unless B is held |
-| Clock | Tells the screen to draw, 100 times a second |
-| Screen 64 | Keeps each pixel drawn at X, Y |
+|------|-----|
+| **gamepads.classic** | Buttons with key bindings. Needs 5V and GND. |
+| **Counter (upper)** | X position (column). Clocked by Right. |
+| **Counter (lower)** | Y position (row). Clocked by Down. |
+| **NOT** | Inverts B so the screen draws dark while B is held. |
+| **Clock** | ~100 Hz; clocks the screen write-enable so each move sticks. |
+| **Screen 64** | 64×64, 4 shades. Writes pixel at X,Y when WE rises. |
+| **5V regulator + Ground** | Power for the gamepad chip. |
 
-The counters only count up, which is why there is no left or up yet.
+## How to extend it
+
+- Swap `gamepads.classic` for `gamepads.dpad` (fewer buttons) or `gamepads.snes` / arcade.
+- Wire **Left** / **Up** into load-or-decrement logic, or replace the counters with your own cpu8 program.
+- Change the Clock rate (select it, Up/Down) to draw faster or slower.
+- Open the gamepad chip (select it, Enter) to see or edit the buttons and key bindings.
+
+This is the smallest “buttons + screen” project that runs with the current chip library.
