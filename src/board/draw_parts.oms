@@ -1,8 +1,33 @@
 // blocks and face displays
-    // a thumb stick: the well, and the cap at (px, py), each 0..1
-    drawStick(pen: C.Pen2D*, x: float, y: float, z: float, px: float, py: float) => void {
-        pen.circle(x, y, 26.0 * z, 0x15161CFF);
-        pen.circle(x + (px - 0.5) * 24.0 * z, y + (py - 0.5) * 24.0 * z, 14.0 * z, 0x8A8FA5FF);
+    // a thumb stick: a round well and a tall cap at (px, py), each 0..1. pressed = its button is down
+    drawStick(pen: C.Pen2D*, x: float, y: float, z: float, px: float, py: float, pressed: bool) => void {
+        pen.circle(x, y, 26.0 * z, 0x8A8FA5FF);
+        pen.circle(x, y, 24.0 * z, 0x15161CFF);
+        pen.circle(x, y - 20.0 * z, 1.5 * z, 0x8A8FA5FF);      // the four directions
+        pen.circle(x, y + 20.0 * z, 1.5 * z, 0x8A8FA5FF);
+        pen.circle(x - 20.0 * z, y, 1.5 * z, 0x8A8FA5FF);
+        pen.circle(x + 20.0 * z, y, 1.5 * z, 0x8A8FA5FF);
+        let cx: float = x + (px - 0.5) * 18.0 * z;
+        let cy: float = y + (py - 0.5) * 18.0 * z;
+        pen.line(x, y, cx, cy, 11.0 * z, 0x3A3D4AFF);           // the shaft
+        let dish: u32 = 0x474C60FF;
+        if (pressed) { dish = 0x3563D9FF; }
+        pen.circle(cx, cy, 15.0 * z, 0x6A708AFF);              // grip rim
+        pen.circle(cx, cy, 11.0 * z, dish);                    // hollow for the thumb
+    }
+
+    // a dial: a knob of radius r with a pointer, pos 0..1 from 7 o'clock round to 5 o'clock
+    drawDial(pen: C.Pen2D*, x: float, y: float, r: float, pos: float) => void {
+        for (let n: int = 0; n <= 6; n = n + 1) {              // the scale
+            if (n != 3) {                                      // the top is left free for the wiper pin
+                let t: float = (n as float) * 45.0 - 225.0;
+                pen.circle(x + F.cosDeg(t) * r * 1.3, y + F.sinDeg(t) * r * 1.3, r * 0.1, 0xE8ECF8FF);
+            }
+        }
+        let a: float = pos * 270.0 - 225.0;
+        pen.circle(x, y, r, 0x15161CFF);
+        pen.circle(x, y, r * 0.82, 0xC9CDDAFF);
+        pen.line(x, y, x + F.cosDeg(a) * r * 0.8, y + F.sinDeg(a) * r * 0.8, r * 0.22, 0x15161CFF);
     }
 
     // live contents of a block: its value in hex, or the screen's pixels
@@ -60,9 +85,16 @@
                 if (k == M.POT) {
                     let pos: float = d.parts.data[j].pos;
                     if (on && flat >= 0 && flat < (this.flat.len as int)) { pos = this.flat.data[flat].pos; }
-                    let a: float = pos * 270.0 - 225.0;            // degrees: 7 o'clock round to 5 o'clock
-                    pen.circle(px, py, 10.0 * z, 0x6A3D8FFF);
-                    pen.circle(px + F.cosDeg(a) * 6.0 * z, py + F.sinDeg(a) * 6.0 * z, 2.5 * z, 0xFFFFFFFF);
+                    this.drawDial(pen, px, py, 10.0 * z, pos);
+                }
+                if (k == M.JOY) {
+                    let jx: float = 0.5;
+                    let jy: float = 0.5;
+                    let down: bool = false;
+                    if (on && flat >= 0 && flat < (this.flat.len as int)) {
+                        jx = this.flat.data[flat].pos; jy = this.flat.data[flat].posY; down = this.flat.data[flat].down;
+                    }
+                    this.drawStick(pen, px, py, z, jx, jy, down);
                 }
                 if (k == M.LAMP) {
                     let col: u32 = 0x4A4030FF;

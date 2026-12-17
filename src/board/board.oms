@@ -78,6 +78,7 @@ struct Board {
     heldFlat: int = -1;          // face button held down by the mouse (index into flat)
     facePot: int = -1;           // face pot being turned (index into flat)
     facePotX: float = 0.0;       // its centre on screen
+    facePotY: float = 0.0;
     potDrag: int = -1;           // pot or stick being turned by the mouse (run mode)
     probeMode: bool = false;
     helpOpen: bool = false;      // the help window is showing

@@ -108,7 +108,7 @@
             }
         }
         if (this.potDrag >= 0 && win.mouseDown()) { this.turnPot(this.potDrag, mx, my); }
-        if (this.facePot >= 0 && win.mouseDown()) { this.turnFacePot(mx); }
+        if (this.facePot >= 0 && win.mouseDown()) { this.turnFacePot(mx, my); }
         if (!win.mouseDown()) {
             this.releaseFace();
             if (this.boxing) {                                   // take every part whose centre is inside

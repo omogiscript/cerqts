@@ -136,12 +136,13 @@ function reset(f: Face*) => void {
     f.spots.clear();
 }
 
-function showable(kind: int) => bool { return kind == M.LAMP || kind == M.LED || kind == M.SEG7 || kind == M.HEXD || kind == M.SCREEN || kind == M.BTN || kind == M.SW || kind == M.POT || kind == M.SUB; }
+function showable(kind: int) => bool { return kind == M.LAMP || kind == M.LED || kind == M.SEG7 || kind == M.HEXD || kind == M.SCREEN || kind == M.BTN || kind == M.SW || kind == M.POT || kind == M.JOY || kind == M.SUB; }
 // face controls that the mouse works while the circuit runs
-function clickable(kind: int) => bool { return kind == M.BTN || kind == M.SW || kind == M.POT; }
+function clickable(kind: int) => bool { return kind == M.BTN || kind == M.SW || kind == M.POT || kind == M.JOY; }
 function spotHW(kind: int) => float {
     let w: float = 6.0;
     if (kind == M.BTN || kind == M.SW || kind == M.POT) { w = 10.0; }
+    if (kind == M.JOY) { w = 26.0; }
     if (kind == M.SEG7) { w = 20.0; }
     if (kind == M.HEXD) { w = 18.0; }
     if (kind == M.SCREEN) { w = 32.0; }
@@ -150,6 +151,7 @@ function spotHW(kind: int) => float {
 function spotHH(kind: int) => float {
     let h: float = 6.0;
     if (kind == M.BTN || kind == M.SW || kind == M.POT) { h = 10.0; }
+    if (kind == M.JOY) { h = 26.0; }
     if (kind == M.SEG7) { h = 26.0; }
     if (kind == M.HEXD) { h = 8.0; }
     if (kind == M.SCREEN) { h = 32.0; }

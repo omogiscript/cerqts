@@ -4,7 +4,7 @@ module M = import "design/model.oms";
 function partName(k: int) => char* {
     let s: char* = "Part";
     if (k == M.UNO) { s = "Arduino Uno"; } if (k == M.LED) { s = "LED"; } if (k == M.RES) { s = "Resistor"; }
-    if (k == M.GND) { s = "Ground"; } if (k == M.BTN) { s = "Button"; } if (k == M.POT) { s = "Potentiometer"; }
+    if (k == M.GND) { s = "Ground"; } if (k == M.BTN) { s = "Button"; } if (k == M.POT) { s = "Dial (potentiometer)"; }
     if (k == M.CAP) { s = "Capacitor"; } if (k == M.SERVO) { s = "Servo"; } if (k == M.BUZZ) { s = "Buzzer"; }
     if (k == M.SEG7) { s = "7-segment digit"; } if (k == M.OLED) { s = "OLED display"; } if (k == M.STRIP) { s = "LED strip"; }
     if (k == M.HC595) { s = "74HC595"; } if (k == M.ATMEGA) { s = "ATmega328P"; } if (k == M.XTAL) { s = "Crystal"; }
@@ -29,7 +29,7 @@ function brief(k: int) => char* {
     if (k == M.RES) { s = "Limits current. Up/Down or Enter sets the value."; }
     if (k == M.GND) { s = "0 volts. Analog circuits need one."; }
     if (k == M.BTN) { s = "Connected while held (in Run). Enter binds a key."; }
-    if (k == M.POT) { s = "Variable resistor. Drag it in Run to turn it."; }
+    if (k == M.POT) { s = "A knob that stays put. Drag left / right in Run."; }
     if (k == M.CAP) { s = "Stores charge."; }
     if (k == M.SERVO) { s = "Motor that turns to the angle the signal asks for."; }
     if (k == M.BUZZ) { s = "Makes a tone."; }

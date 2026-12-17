@@ -267,3 +267,9 @@ Memory contents: raw bytes in projects/<name>.bin (RAM 256 and ROM 32K).
   (position derived from the part, like pins; no grid layout). See-through draws the
   control in place of the inner box. Nine gamepad chips re-laid out so buttons sit
   where they show (drawn chips, k = 0.25). Not compiled. Sent, waiting for a run.
+
+  cerqts-sticks.patch (17 Dec, on bff0313): the joystick is drawn as a thumbstick
+  and can sit on a chip face (drag it, springs back). PS pad and Stick use real
+  Joystick parts instead of two pots each; their pins are unchanged (the stick
+  SW pin of the joystick is unwired, L3 / R3 / SW stay buttons). The Pot is drawn
+  as a dial and listed as "Dial (pot)". Not compiled. Sent, waiting for a run.

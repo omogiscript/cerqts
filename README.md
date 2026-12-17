@@ -92,6 +92,8 @@ Gamepads (Blocks tab): each type has its own button.
 
 Sticks give 8 bits per axis (128 = centre, 0 = left or up). Drag them with the mouse or use the keys.
 
+Dial (pot) (Parts tab): drag it left or right while running. It stays where you leave it.
+
 Joystick (Parts tab): the analog module for an Arduino. Wire GND and 5V; X and Y give 0 to 5 V, SW connects to ground while its bound key is held (select it, press Enter).
 
 Keyboard: D0..D7 hold the character code of the last key (Up 17, Down 18, Left 19, Right 20, Enter 13, Backspace 8), DOWN is 1 while it is held. While it runs, keys go to the circuit: stop with the Run button.

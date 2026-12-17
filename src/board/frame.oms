@@ -48,7 +48,7 @@
             if (k == M.CAP) { col = 0x2E5E8CFF; label = "C"; }
             if (k == M.BTN) { col = 0x555B6EFF; label = ""; }
             if (k == M.JOY) { col = 0x1F3A5FFF; label = ""; }
-            if (k == M.POT) { col = 0x6A3D8FFF; label = "POT"; }
+            if (k == M.POT) { col = 0x6A3D8FFF; label = ""; }
             if (k == M.LED) {
                 label = "LED";
                 let red: u32 = (80.0 + 175.0 * this.brightness(i)) as u32;
@@ -134,15 +134,9 @@
                 if (this.parts.data[i].down) { cap = 0xFF5252FF; }
                 pen.circle(x, y, 8.0 * z, cap);
             } else if (k == M.POT) {
-                pen.text(x - 12.0, y - 14.0, label, 0xFFFFFFFF);
-                let p: float = this.parts.data[i].pos;
-                let kx: float = x;
-                let ky: float = y;
-                if (this.parts.data[i].rot % 2 == 0) { kx = x + (2.0 * p - 1.0) * (w - 8.0 * z); ky = y + h * 0.45; }
-                else { ky = y + (2.0 * p - 1.0) * (h - 8.0 * z); kx = x + w * 0.45; }
-                pen.circle(kx, ky, 5.0 * z, 0xFFD54FFF);
+                this.drawDial(pen, x, y, 12.0 * z, this.parts.data[i].pos);
             } else if (k == M.JOY) {
-                this.drawStick(pen, x, y, z, this.parts.data[i].pos, this.parts.data[i].posY);
+                this.drawStick(pen, x, y, z, this.parts.data[i].pos, this.parts.data[i].posY, this.parts.data[i].down);
             } else if (k == M.SERVO) {
                 // horn: 0 degrees points left, 90 up, 180 right
                 let a: int = 90;

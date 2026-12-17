@@ -91,7 +91,7 @@
             this.tool(win, pen, 190.0, "Resistor", M.RES);
             this.tool(win, pen, 222.0, "Capacitor", M.CAP);
             this.tool(win, pen, 254.0, "Button", M.BTN);
-            this.tool(win, pen, 286.0, "Pot", M.POT);
+            this.tool(win, pen, 286.0, "Dial (pot)", M.POT);
             this.tool(win, pen, 318.0, "Ground", M.GND);
             this.tool(win, pen, 350.0, "Servo", M.SERVO);
             this.tool(win, pen, 382.0, "Buzzer", M.BUZZ);

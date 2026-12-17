@@ -62,7 +62,7 @@
                         if (g != nullptr) { g.bit = 1 - g.bit; this.lg.stale = true; }
                     } else if (f >= 0 && f < (this.flat.len as int)) {
                         if (k == M.BTN) { this.heldFlat = f; this.flat.data[f].down = true; }
-                        else { this.facePot = f; this.facePotX = px; this.turnFacePot(mx); }
+                        else { this.facePot = f; this.facePotX = px; this.facePotY = py; this.turnFacePot(mx, my); }
                     }
                     return true;
                 }
@@ -70,9 +70,16 @@
         }
         return false;
     }
-    // drag left or right across the knob
-    turnFacePot(mx: float) => void {
+    // drag left or right across a dial; a stick follows the mouse
+    turnFacePot(mx: float, my: float) => void {
         if (this.facePot < 0 || this.facePot >= (this.flat.len as int)) { return; }
+        if (this.flat.data[this.facePot].kind == M.JOY) {
+            let x: float = (mx - this.facePotX) / (24.0 * this.zoom) * 0.5 + 0.5;
+            let y: float = (my - this.facePotY) / (24.0 * this.zoom) * 0.5 + 0.5;
+            this.flat.data[this.facePot].pos = F.clampf(x, 0.0, 1.0);
+            this.flat.data[this.facePot].posY = F.clampf(y, 0.0, 1.0);
+            return;
+        }
         let p: float = (mx - this.facePotX) / (40.0 * this.zoom) + 0.5;
         if (p < 0.0) { p = 0.0; }
         if (p > 1.0) { p = 1.0; }
@@ -81,6 +88,9 @@
     releaseFace() => void {
         if (this.heldFlat >= 0 && this.heldFlat < (this.flat.len as int)) { this.flat.data[this.heldFlat].down = false; }
         this.heldFlat = -1;
+        if (this.facePot >= 0 && this.facePot < (this.flat.len as int) && this.flat.data[this.facePot].kind == M.JOY) {
+            this.flat.data[this.facePot].pos = 0.5; this.flat.data[this.facePot].posY = 0.5;      // let go: it springs back
+        }
         this.facePot = -1;
     }
 
