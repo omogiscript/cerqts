@@ -1,0 +1,111 @@
+// how parts look on the board: leads, bodies, pins and wires
+    // a rectangle at offset (dx, dy) from the part centre, turned with the part
+    box(pen: C.Pen2D*, x: float, y: float, dx: float, dy: float, hw: float, hh: float, rot: int, z: float, rad: float, col: u32) => void {
+        let cx: float = x + F.turnX(dx, dy, rot) * z;
+        let cy: float = y + F.turnY(dx, dy, rot) * z;
+        let w: float = hw * z;
+        let h: float = hh * z;
+        if (rot % 2 == 1) { w = hh * z; h = hw * z; }
+        pen.fillRoundRect(cx - w, cy - h, w * 2.0, h * 2.0, rad * z, col);
+    }
+
+    // shadow, rim, then face
+    slab(pen: C.Pen2D*, x: float, y: float, hw: float, hh: float, rot: int, z: float, rad: float, col: u32, rim: u32) => void {
+        this.box(pen, x, y, 2.0, 3.0, hw, hh, 0, z, rad, 0x00000066);
+        this.box(pen, x, y, 0.0, 0.0, hw, hh, 0, z, rad, rim);
+        this.box(pen, x, y, 0.0, 0.0, hw - 1.5, hh - 1.5, 0, z, rad, col);
+    }
+
+    // metal legs from each pin in towards the body
+    leads(pen: C.Pen2D*, i: int, x: float, y: float, z: float) => void {
+        for (let p: int = 0; p < this.pinCount(i); p = p + 1) {
+            let px: float = this.pinX(i * M.SLOTS + p, false);
+            let py: float = this.pinX(i * M.SLOTS + p, true);
+            let ax: float = px - x;
+            let ay: float = py - y;
+            if (ax < 0.0) { ax = 0.0 - ax; }
+            if (ay < 0.0) { ay = 0.0 - ay; }
+            if (ax / this.halfW(i) > ay / this.halfH(i)) { pen.line(px, py, x, py, 3.0 * z, 0x9AA0B4FF); }
+            else { pen.line(px, py, px, y, 3.0 * z, 0x9AA0B4FF); }
+        }
+    }
+
+    bandColour(d: int) => u32 {
+        let c: u32 = 0x111111FF;
+        if (d == 1) { c = 0x6B3F1DFF; } if (d == 2) { c = 0xD32F2FFF; } if (d == 3) { c = 0xF57C00FF; }
+        if (d == 4) { c = 0xFBC02DFF; } if (d == 5) { c = 0x388E3CFF; } if (d == 6) { c = 0x1976D2FF; }
+        if (d == 7) { c = 0x7B1FA2FF; } if (d == 8) { c = 0x757575FF; } if (d == 9) { c = 0xF5F5F5FF; }
+        return c;
+    }
+
+    // the body of an ordinary part; col is its colour, already chosen by kind and state
+    drawBody(pen: C.Pen2D*, i: int, x: float, y: float, z: float, col: u32) => void {
+        let k: int = this.parts.data[i].kind;
+        let rot: int = this.parts.data[i].rot;
+        let hw: float = baseHalfW(k);
+        let hh: float = baseHalfH(k, this.bitsOf(i));
+        if (k == M.RAM) { hh = 122.0; }
+        if (k != M.GND) { this.leads(pen, i, x, y, z); }
+        if (k == M.RES) {
+            this.box(pen, x, y, 1.0, 3.0, 19.0, 8.0, rot, z, 6.0, 0x00000066);
+            this.box(pen, x, y, 0.0, 0.0, 19.0, 8.0, rot, z, 6.0, 0xD9BC8CFF);
+            let v: double = this.parts.data[i].val as double;
+            let e: int = 0;
+            while (v >= 99.5) { v = v / 10.0; e = e + 1; }
+            let two: int = (v + 0.5) as int;
+            if (two >= 10) {
+                this.box(pen, x, y, -11.0, 0.0, 1.8, 8.0, rot, z, 0.0, this.bandColour(two / 10));
+                this.box(pen, x, y, -5.0, 0.0, 1.8, 8.0, rot, z, 0.0, this.bandColour(two % 10));
+                this.box(pen, x, y, 1.0, 0.0, 1.8, 8.0, rot, z, 0.0, this.bandColour(e));
+                this.box(pen, x, y, 11.0, 0.0, 1.8, 8.0, rot, z, 0.0, 0xC9A227FF);
+            }
+        } else if (k == M.CAP) {
+            this.slab(pen, x, y, 14.0, 14.0, rot, z, 13.0, 0x2E6DA4FF, 0x1B3F63FF);
+            this.box(pen, x, y, 8.0, 0.0, 3.0, 9.0, rot, z, 2.0, 0xD6DEE8FF);
+        } else if (k == M.LED) {
+            let lit: float = this.brightness(i) as float;
+            if (lit > 0.05) {
+                pen.circle(x, y, 26.0 * z, 0xFF303000 | ((50.0 * lit) as u32));
+                pen.circle(x, y, 18.0 * z, 0xFF404000 | ((90.0 * lit) as u32));
+            }
+            pen.circle(x + 2.0 * z, y + 3.0 * z, 12.0 * z, 0x00000066);
+            pen.circle(x, y, 12.0 * z, 0x5A1010FF);
+            pen.circle(x, y, 10.0 * z, col);
+            pen.circle(x - 3.5 * z, y - 3.5 * z, 2.5 * z, 0xFFFFFF88);
+        } else if (k == M.GND) {
+            pen.line(x, y - 16.0 * z, x, y, 3.0 * z, 0x9AA0B4FF);
+            this.box(pen, x, y, 0.0, 0.0, 13.0, 1.8, rot, z, 0.0, 0xC9CDDAFF);
+            this.box(pen, x, y, 0.0, 6.0, 8.5, 1.8, rot, z, 0.0, 0xC9CDDAFF);
+            this.box(pen, x, y, 0.0, 12.0, 4.0, 1.8, rot, z, 0.0, 0xC9CDDAFF);
+        } else if (k == M.UNO) {
+            this.box(pen, x, y, 3.0, 5.0, 76.0, 135.0, rot, z, 9.0, 0x00000066);
+            this.box(pen, x, y, 0.0, 0.0, 76.0, 135.0, rot, z, 9.0, 0x14977AFF);
+            this.box(pen, x, y, 0.0, 0.0, 74.0, 133.0, rot, z, 8.0, 0x0B6E5AFF);
+            this.box(pen, x, y, -30.0, -128.0, 20.0, 17.0, rot, z, 2.0, 0xB8BEC9FF);   // USB
+            this.box(pen, x, y, 30.0, -130.0, 14.0, 12.0, rot, z, 3.0, 0x15161CFF);    // power jack
+            this.box(pen, x, y, -68.0, -54.0, 6.0, 66.0, rot, z, 2.0, 0x15161CFF);     // headers
+            this.box(pen, x, y, 68.0, -9.0, 6.0, 126.0, rot, z, 2.0, 0x15161CFF);
+            this.box(pen, x, y, 6.0, 40.0, 17.0, 56.0, rot, z, 2.0, 0x1B1D23FF);       // the MCU
+            pen.circle(x + F.turnX(6.0, -8.0, rot) * z, y + F.turnY(6.0, -8.0, rot) * z, 3.0 * z, 0x555B6EFF);
+            pen.circle(x + F.turnX(-58.0, 118.0, rot) * z, y + F.turnY(-58.0, 118.0, rot) * z, 5.0 * z, 0xD4AF37FF);
+            pen.circle(x + F.turnX(58.0, 124.0, rot) * z, y + F.turnY(58.0, 124.0, rot) * z, 5.0 * z, 0xD4AF37FF);
+            pen.text(x - pen.textWidth("UNO", 1.0) / 2.0, y - 24.0 * z, "UNO", 0xFFFFFFFF);
+        } else if (k == M.ATMEGA || k == M.HC595) {
+            this.slab(pen, x, y, this.halfW(i) - 6.0, this.halfH(i), 0, z, 4.0, 0x1E2026FF, 0x454955FF);
+            pen.circle(x + F.turnX(0.0, 8.0 - hh, rot) * z, y + F.turnY(0.0, 8.0 - hh, rot) * z, 5.0 * z, 0x0C0D11FF);
+        } else {
+            let inw: float = this.halfW(i) - 5.0;
+            let inh: float = this.halfH(i);
+            if (k == M.SUB || M.isBlock(k)) { inw = this.halfW(i); }
+            this.slab(pen, x, y, inw, inh, 0, z, 6.0, col, 0x8A8FA5AA);
+        }
+    }
+
+    // a gold pad with a drill hole; tint marks the wiring start and the probe
+    drawPad(pen: C.Pen2D*, px: float, py: float, z: float, tint: u32) => void {
+        let r: float = 4.5 * z;
+        if (r > 6.0) { r = 6.0; }
+        if (r < 2.5) { r = 2.5; }
+        pen.circle(px, py, r, tint);
+        pen.circle(px, py, r * 0.4, 0x15161CFF);
+    }

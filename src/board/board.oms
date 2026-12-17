@@ -153,6 +153,7 @@ struct Board {
     include "keys.oms"
     include "controls.oms"
     include "draw_parts.oms"
+    include "look.oms"
     include "inspector.oms"
     include "inside.oms"
     include "stepping.oms"

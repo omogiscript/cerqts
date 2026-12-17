@@ -273,3 +273,8 @@ Memory contents: raw bytes in projects/<name>.bin (RAM 256 and ROM 32K).
   Joystick parts instead of two pots each; their pins are unchanged (the stick
   SW pin of the joystick is unwired, L3 / R3 / SW stay buttons). The Pot is drawn
   as a dial and listed as "Dial (pot)". Not compiled. Sent, waiting for a run.
+
+  cerqts-look.patch (17 Dec, on c1ce074): board visuals only. New src/board/look.oms
+  (leads, shadows, resistor colour bands, LED glow, Uno and IC details, pads), edged
+  wires, outline selection, softer grid. Not changed: app UI, look-inside view,
+  drawn chip faces, bus wires. Not compiled. Sent, waiting for a run.
