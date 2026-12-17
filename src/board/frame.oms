@@ -46,7 +46,6 @@
             }
             let col: u32 = 0x3A3F50FF;
             let label: char* = "GND";
-            if (k == M.UNO) { col = 0x0B6E4FFF; label = "UNO"; }
             if (k == M.RES) { col = 0x8D6E45FF; label = "R"; }
             if (k == M.CAP) { col = 0x2E5E8CFF; label = "C"; }
             if (k == M.BTN) { col = 0x555B6EFF; label = ""; }
@@ -204,7 +203,7 @@
                     pen.text(x - w, y + h + 4.0, &t as char*, 0xB0B4C8FF);
                 }
             }
-            if ((k == M.UNO || k == M.ATMEGA) && this.numberOf(i) > 0) {   // which sketch is whose
+            if (this.numberOf(i) > 0) {   // which sketch is whose
                 let tag: char[16];
                 Io.snprintf(&tag as char*, 16, "chip %d", this.numberOf(i));
                 pen.text(x - w, y - h - 18.0, &tag as char*, 0xFFD54FFF);

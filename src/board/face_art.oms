@@ -85,7 +85,7 @@
             let q: F.Shape = this.art.shapes.data[i];
             q.x = (q.x - cx) * s;
             q.y = (q.y - cy) * s;
-            if (q.t != 3) { q.w = q.w * s; q.h = q.h * s; }     // text keeps its packed size
+            if (q.t != 3) { q.w = q.w * s; q.h = q.h * s; q.rad = q.rad * s; q.lw = q.lw * s; }     // text keeps its packed size
             this.face.shapes.push(q);
         }
         let n: int = 0;
@@ -201,8 +201,8 @@
         }
         if (t == 3) {                                  // text keeps its screen size at any zoom
             let n: int = 0;
-            let s: char[12];
-            F.unpackText(this.art.shapes.data[i].a, this.art.shapes.data[i].b, &s as char*);
+            let s: char[20];
+            F.unpackText4(this.art.shapes.data[i].a, this.art.shapes.data[i].b, this.art.shapes.data[i].a2, this.art.shapes.data[i].b2, &s as char*);
             while (s[n] != 0 as char) { n = n + 1; }
             return F.absf(x - sx) <= ((n * 5 + 6) as float) / this.zoom && F.absf(y - sy) <= 10.0 / this.zoom;
         }

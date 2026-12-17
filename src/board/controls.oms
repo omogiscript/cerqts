@@ -192,15 +192,30 @@
         if (this.hit(win, 84) && this.rig.running()) { this.startTyping(TYPE_SERIAL); }   // T
     }
 
+    // a placed chip (such as uno_board) with an Uno or ATmega directly inside it
+    holdsChip(at: int) => bool {
+        if (this.parts.data[at].kind != M.SUB) { return false; }
+        let d: Ch.ChipDef* = this.lib.find(this.parts.data[at].cid);
+        if (d == nullptr) { return false; }
+        for (let j: u64 = 0; j < d.parts.len; j = j + 1) {
+            if (d.parts.data[j].kind == M.UNO || d.parts.data[j].kind == M.ATMEGA) { return true; }
+        }
+        return false;
+    }
+
+    // does this part run a sketch: an Uno, an ATmega, or a chip with one inside
+    isChip(at: int) => bool {
+        let k: int = this.parts.data[at].kind;
+        return k == M.UNO || k == M.ATMEGA || this.holdsChip(at);
+    }
+
     // 1 to 4 for an Uno or ATmega, counted in the order they were placed; 0 for anything else
     numberOf(at: int) => int {
         if (at < 0 || at >= (this.parts.len as int)) { return 0; }
-        let k: int = this.parts.data[at].kind;
-        if (k != M.UNO && k != M.ATMEGA) { return 0; }
+        if (!this.isChip(at)) { return 0; }
         let n: int = 1;
         for (let i: int = 0; i < at; i = i + 1) {
-            let other: int = this.parts.data[i].kind;
-            if (other == M.UNO || other == M.ATMEGA) { n = n + 1; }
+            if (this.isChip(i)) { n = n + 1; }
         }
         if (n > 4) { n = 0; }
         return n;

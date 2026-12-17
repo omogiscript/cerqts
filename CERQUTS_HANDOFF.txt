@@ -283,3 +283,33 @@ Memory contents: raw bytes in projects/<name>.bin (RAM 256 and ROM 32K).
   has a drawn board face at real size (53.4 x 68.6 mm), D0-D13 right, power and analog left,
   inner parts inside the outline. Data only, no code change. The composite has no 3V3 pin (built-in does). Sent, waiting for a run.
   NEXT: after it looks right, remove the built-in Uno (M.UNO) and keep the composite.
+
+  cerqts-boardart.patch (17 Dec, on d907aed): Draw can now make a board look like a real Uno.
+  Shapes gained: 16 colours (0..5 as before; 6 board blue, 7 dark blue, 8 silver, 9 black, 10 gold,
+  11 white, 12 tan, 13 steel, 14 chip grey, 15 orange), corner radius (rectangles, "Corner" button
+  cycles 0/4/8/16/32/64), line width ("Line" button cycles thin/3/5/8/12; applies to outlines, lines,
+  circle rims), text up to 16 characters (Shape.a2 / b2), and "Copy" (a copy 16 units = 2.54 mm to the
+  right). Saved shape is now 14 numbers (old 9 / 10 still load). Palette buttons moved down: Done is at y = 550.
+  chips/uno_board.chip face and art redrawn (data only): blue rounded board, headers with holes, DC jack,
+  regulator, 2 caps, USB-B, reset button, 16U2, ATmega DIP, crystal, LEDs, ICSP, mounting holes, silkscreen.
+  Not compiled. Sent, waiting for a run.
+  STILL MISSING for the photos: text that turns (DIGITAL / ANALOG labels are vertical on the real board),
+  text size, filled polygons (the board's stepped outline, USB / jack shading), a ring in two colours
+  (fill + outline in one shape), send to back / bring to front, drawing the real part bodies (crystal,
+  caps) from the parts themselves instead of by hand.
+  Same patch: the 7 examples that used the built-in Uno (blink, button_serial, buzzer_tone, counter_7seg,
+  oled_checker, pot_dimmer, servo_sweep) now place chips/uno_board.chip (cid 731061814) with their wires
+  remapped (D0..D13 = 0..13, A0..A5 = 14..19, 5V = 20, GND = 21). No 3V3 pin. M.UNO is still in the code.
+  WARNING: rig only runs a TOP-LEVEL M.UNO / M.ATMEGA (sim/rig/wiring.oms:187); an ATMEGA inside a SUB chip
+  is not run yet, so these examples will not run until the rig flattens chips that hold an ATMEGA.
+  Correction: the rig already flattens chips (logic.build puts analog parts found inside chips, such as the
+  ATmega in uno_board, into the flat list), so the nested ATmega may well run. What failed was Code:
+  Board.numberOf counted top-level Uno / ATmega only. Now Board.isChip / holdsChip also count a placed chip
+  with an Uno or ATmega directly inside it, so Code, Build and the "chip n" tag work for uno_board.
+  Untested whether Run drives the pins: check next.
+
+  cerqts-nouno.patch (after codechip; the Uno on uno_board runs sketches, user-confirmed): the built-in Uno is
+  off the palette (Parts tab moved up one slot) and its drawing, size, pin layout, label and help text are
+  removed. M.UNO (kind 0) stays in model.oms so numbers do not move, and the simulator still has its M.UNO
+  branches (rig/wiring, netlist, logic, controls): dead code, remove them in a later patch. Get an Uno from the
+  Chips tab (uno_board). Not compiled. Sent, waiting for a run.

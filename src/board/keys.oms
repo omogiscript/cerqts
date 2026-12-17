@@ -164,7 +164,7 @@
             if (this.typing == TYPE_TAB) {
                 fileSafe = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 32 || c == 45 || c == 95;
             }
-            if (fileSafe && c >= 32 && c < 127 && this.textLen < 63 && ((this.typing != TYPE_LABEL && this.typing != TYPE_SHAPE) || this.textLen < 8)) { this.text[this.textLen] = t[i]; this.textLen = this.textLen + 1; }
+            if (fileSafe && c >= 32 && c < 127 && this.textLen < 63 && ((this.typing != TYPE_LABEL && this.typing != TYPE_SHAPE) || (this.typing == TYPE_LABEL && this.textLen < 8) || (this.typing == TYPE_SHAPE && this.textLen < 16))) { this.text[this.textLen] = t[i]; this.textLen = this.textLen + 1; }
             i = i + 1;
         }
         if (win.backspace() && this.textLen > 0) { this.textLen = this.textLen - 1; }
@@ -186,6 +186,10 @@
                     this.art.shapes.data[this.artSel].a = F.packText(&this.text as char*, 0);
                     this.art.shapes.data[this.artSel].b = 0;
                     if (this.textLen > 4) { this.art.shapes.data[this.artSel].b = F.packText(&this.text as char*, 4); }
+                    this.art.shapes.data[this.artSel].a2 = 0;
+                    this.art.shapes.data[this.artSel].b2 = 0;
+                    if (this.textLen > 8) { this.art.shapes.data[this.artSel].a2 = F.packText(&this.text as char*, 8); }
+                    if (this.textLen > 12) { this.art.shapes.data[this.artSel].b2 = F.packText(&this.text as char*, 12); }
                     this.artTool = 0;
                 }
             }

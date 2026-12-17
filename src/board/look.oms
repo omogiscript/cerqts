@@ -77,19 +77,6 @@
             this.box(pen, x, y, 0.0, 0.0, 13.0, 1.8, rot, z, 0.0, 0xC9CDDAFF);
             this.box(pen, x, y, 0.0, 6.0, 8.5, 1.8, rot, z, 0.0, 0xC9CDDAFF);
             this.box(pen, x, y, 0.0, 12.0, 4.0, 1.8, rot, z, 0.0, 0xC9CDDAFF);
-        } else if (k == M.UNO) {
-            this.box(pen, x, y, 3.0, 5.0, 76.0, 135.0, rot, z, 9.0, 0x00000066);
-            this.box(pen, x, y, 0.0, 0.0, 76.0, 135.0, rot, z, 9.0, 0x14977AFF);
-            this.box(pen, x, y, 0.0, 0.0, 74.0, 133.0, rot, z, 8.0, 0x0B6E5AFF);
-            this.box(pen, x, y, -30.0, -128.0, 20.0, 17.0, rot, z, 2.0, 0xB8BEC9FF);   // USB
-            this.box(pen, x, y, 30.0, -130.0, 14.0, 12.0, rot, z, 3.0, 0x15161CFF);    // power jack
-            this.box(pen, x, y, -68.0, -54.0, 6.0, 66.0, rot, z, 2.0, 0x15161CFF);     // headers
-            this.box(pen, x, y, 68.0, -9.0, 6.0, 126.0, rot, z, 2.0, 0x15161CFF);
-            this.box(pen, x, y, 6.0, 40.0, 17.0, 56.0, rot, z, 2.0, 0x1B1D23FF);       // the MCU
-            pen.circle(x + F.turnX(6.0, -8.0, rot) * z, y + F.turnY(6.0, -8.0, rot) * z, 3.0 * z, 0x555B6EFF);
-            pen.circle(x + F.turnX(-58.0, 118.0, rot) * z, y + F.turnY(-58.0, 118.0, rot) * z, 5.0 * z, 0xD4AF37FF);
-            pen.circle(x + F.turnX(58.0, 124.0, rot) * z, y + F.turnY(58.0, 124.0, rot) * z, 5.0 * z, 0xD4AF37FF);
-            pen.text(x - pen.textWidth("UNO", 1.0) / 2.0, y - 24.0 * z, "UNO", 0xFFFFFFFF);
         } else if (k == M.ATMEGA || k == M.HC595) {
             this.slab(pen, x, y, this.halfW(i) - 6.0, this.halfH(i), 0, z, 4.0, 0x1E2026FF, 0x454955FF);
             pen.circle(x + F.turnX(0.0, 8.0 - hh, rot) * z, y + F.turnY(0.0, 8.0 - hh, rot) * z, 5.0 * z, 0x0C0D11FF);

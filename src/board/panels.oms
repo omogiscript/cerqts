@@ -86,23 +86,22 @@
         }
         this.palBottom = 0.0;
         if (this.tab == 0) {
-            this.tool(win, pen, 126.0, "Uno", M.UNO);
-            this.tool(win, pen, 158.0, "LED", M.LED);
-            this.tool(win, pen, 190.0, "Resistor", M.RES);
-            this.tool(win, pen, 222.0, "Capacitor", M.CAP);
-            this.tool(win, pen, 254.0, "Button", M.BTN);
-            this.tool(win, pen, 286.0, "Dial (pot)", M.POT);
-            this.tool(win, pen, 318.0, "Ground", M.GND);
-            this.tool(win, pen, 350.0, "Servo", M.SERVO);
-            this.tool(win, pen, 382.0, "Buzzer", M.BUZZ);
-            this.tool(win, pen, 414.0, "7-segment", M.SEG7);
-            this.tool(win, pen, 446.0, "OLED", M.OLED);
-            this.tool(win, pen, 478.0, "LED strip", M.STRIP);
-            this.tool(win, pen, 510.0, "74HC595", M.HC595);
-            this.tool(win, pen, 542.0, "ATmega328P", M.ATMEGA);
-            this.tool(win, pen, 574.0, "Crystal", M.XTAL);
-            this.tool(win, pen, 606.0, "5V regulator", M.REG);
-            this.tool(win, pen, 638.0, "Joystick", M.JOY);
+            this.tool(win, pen, 126.0, "LED", M.LED);
+            this.tool(win, pen, 158.0, "Resistor", M.RES);
+            this.tool(win, pen, 190.0, "Capacitor", M.CAP);
+            this.tool(win, pen, 222.0, "Button", M.BTN);
+            this.tool(win, pen, 254.0, "Dial (pot)", M.POT);
+            this.tool(win, pen, 286.0, "Ground", M.GND);
+            this.tool(win, pen, 318.0, "Servo", M.SERVO);
+            this.tool(win, pen, 350.0, "Buzzer", M.BUZZ);
+            this.tool(win, pen, 382.0, "7-segment", M.SEG7);
+            this.tool(win, pen, 414.0, "OLED", M.OLED);
+            this.tool(win, pen, 446.0, "LED strip", M.STRIP);
+            this.tool(win, pen, 478.0, "74HC595", M.HC595);
+            this.tool(win, pen, 510.0, "ATmega328P", M.ATMEGA);
+            this.tool(win, pen, 542.0, "Crystal", M.XTAL);
+            this.tool(win, pen, 574.0, "5V regulator", M.REG);
+            this.tool(win, pen, 606.0, "Joystick", M.JOY);
         } else if (this.tab == 1) {
             this.tool(win, pen, 126.0, "Switch", M.SW);
             this.tool(win, pen, 158.0, "Lamp", M.LAMP);
@@ -209,7 +208,7 @@
             if (this.typing == TYPE_LABEL && this.sel >= 0 && Lg.isProgramMemory(this.parts.data[this.sel].kind)) {
                 prompt = "Program name, up to 8 characters. Empty = the project's main program";
             }
-            if (this.typing == TYPE_SHAPE) { prompt = "Text, up to 8 characters (Enter to set)"; }
+            if (this.typing == TYPE_SHAPE) { prompt = "Text, up to 16 characters (Enter to set)"; }
             if (this.typing == TYPE_TAB) { prompt = "Sub-project name, such as gamepad (Enter to add)"; }
             if (this.typing == TYPE_SERIAL) { prompt = "Send to serial (Enter to send, Esc to cancel)"; }
             pen.fillRoundRect(140.0, 100.0, 420.0, 52.0, 6.0, 0x1B1D26FF);

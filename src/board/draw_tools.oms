@@ -224,6 +224,8 @@
         q.x = this.snapped(x); q.y = this.snapped(y);
         q.w = 0.0; q.h = 0.0; q.a = 0; q.b = 0;
         q.c = this.artColor; q.fill = this.artFill; q.ang = 0.0;
+        q.rad = 0.0; q.lw = this.artLw; q.a2 = 0; q.b2 = 0;
+        if (q.t == 0) { q.rad = this.artRad; }
         this.art.shapes.push(q);
         this.art.on = true;
         this.sel = -1; this.selWire = -1; this.wireFrom = -1;
@@ -314,26 +316,47 @@
             this.artFill = 1 - this.artFill;
             if (chosen) { this.snapshot(); this.art.shapes.data[this.artSel].fill = this.artFill; }
         }
-        for (let c: int = 0; c < 6; c = c + 1) {
-            let x: float = 10.0 + ((c % 3) as float) * 38.0;
-            let y: float = 260.0 + ((c / 3) as float) * 34.0;
-            if (this.artColor == c) { pen.fillRoundRect(x - 2.0, y - 2.0, 38.0, 32.0, 6.0, 0xFFFFFFFF); }
-            pen.fillRoundRect(x, y, 34.0, 28.0, 5.0, F.shapeColor(c));
-            if (win.mousePressed() && win.mx >= x && win.mx < x + 34.0 && win.my >= y && win.my < y + 28.0) {
+        for (let c: int = 0; c < F.NCOLORS; c = c + 1) {
+            let x: float = 10.0 + ((c % 4) as float) * 28.0;
+            let y: float = 260.0 + ((c / 4) as float) * 26.0;
+            if (this.artColor == c) { pen.fillRoundRect(x - 2.0, y - 2.0, 28.0, 26.0, 5.0, 0xFFFFFFFF); }
+            pen.fillRoundRect(x, y, 24.0, 22.0, 4.0, F.shapeColor(c));
+            if (win.mousePressed() && win.mx >= x && win.mx < x + 24.0 && win.my >= y && win.my < y + 22.0) {
                 this.artColor = c;
                 if (chosen) { this.snapshot(); this.art.shapes.data[this.artSel].c = c; }
             }
         }
-        if (button(win, pen, 10.0, 338.0, 110.0, "Delete shape") && chosen) { this.snapshot(); this.removeShape(this.artSel); }
+        let shownRad: float = this.artRad;
+        let shownLw: float = this.artLw;
+        if (chosen) { shownRad = this.art.shapes.data[this.artSel].rad; shownLw = this.art.shapes.data[this.artSel].lw; }
+        let lab: char[24];
+        Io.snprintf(&lab as char*, 24, "Corner: %.0f", shownRad as double);
+        if (button(win, pen, 10.0, 368.0, 110.0, &lab as char*)) {
+            this.artRad = F.nextRad(shownRad);
+            if (chosen) { this.snapshot(); this.art.shapes.data[this.artSel].rad = this.artRad; }
+        }
+        Io.snprintf(&lab as char*, 24, "Line: %.0f", shownLw as double);
+        if (button(win, pen, 10.0, 404.0, 110.0, &lab as char*)) {
+            this.artLw = F.nextLw(shownLw);
+            if (chosen) { this.snapshot(); this.art.shapes.data[this.artSel].lw = this.artLw; }
+        }
+        if (button(win, pen, 10.0, 440.0, 53.0, "Delete") && chosen) { this.snapshot(); this.removeShape(this.artSel); }
+        if (button(win, pen, 67.0, 440.0, 53.0, "Copy") && chosen) {          // a copy one dot pitch (2.54 mm) to the right
+            this.snapshot();
+            let q: F.Shape = this.art.shapes.data[this.artSel];
+            q.x = q.x + 16.0;
+            this.art.shapes.push(q);
+            this.artSel = (this.art.shapes.len as int) - 1;
+        }
         if (this.sel >= 0 && this.sel < (this.parts.len as int) && F.showable(this.parts.data[this.sel].kind)) {
             let label: char* = "Show on face";
             if (this.spotAt(this.sel) >= 0) { label = "Hide on face"; }
-            if (button(win, pen, 10.0, 374.0, 110.0, label)) { this.toggleSpot(); }
+            if (button(win, pen, 10.0, 478.0, 110.0, label)) { this.toggleSpot(); }
         }
         let snapName: char* = "Snap: on";
         if (this.freeDraw) { snapName = "Snap: off"; }
-        if (button(win, pen, 10.0, 414.0, 110.0, snapName)) { this.freeDraw = !this.freeDraw; }
-        if (button(win, pen, 10.0, 454.0, 110.0, "Done")) { this.toggleDraw(); }
+        if (button(win, pen, 10.0, 514.0, 110.0, snapName)) { this.freeDraw = !this.freeDraw; }
+        if (button(win, pen, 10.0, 550.0, 110.0, "Done")) { this.toggleDraw(); }
         pen.text(140.0, 108.0, "Drag squares to resize (Ctrl on a corner: keep proportions), blue dot to move, green dot to turn. R: turn 15. G: snap on/off.", 0x9A9AB0FF);
         pen.text(140.0, 92.0, "Draw the outline around your circuit. Drag Chip pins onto the outline (wire them outside Draw). O: put a control, LED, display or chip on the face.", 0x9A9AB0FF);
     }

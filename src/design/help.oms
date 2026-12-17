@@ -3,7 +3,7 @@ module M = import "design/model.oms";
 
 function partName(k: int) => char* {
     let s: char* = "Part";
-    if (k == M.UNO) { s = "Arduino Uno"; } if (k == M.LED) { s = "LED"; } if (k == M.RES) { s = "Resistor"; }
+    if (k == M.LED) { s = "LED"; } if (k == M.RES) { s = "Resistor"; }
     if (k == M.GND) { s = "Ground"; } if (k == M.BTN) { s = "Button"; } if (k == M.POT) { s = "Dial (potentiometer)"; }
     if (k == M.CAP) { s = "Capacitor"; } if (k == M.SERVO) { s = "Servo"; } if (k == M.BUZZ) { s = "Buzzer"; }
     if (k == M.SEG7) { s = "7-segment digit"; } if (k == M.OLED) { s = "OLED display"; } if (k == M.STRIP) { s = "LED strip"; }
@@ -24,7 +24,6 @@ function partName(k: int) => char* {
 
 function brief(k: int) => char* {
     let s: char* = "";
-    if (k == M.UNO) { s = "Arduino board that runs your sketch."; }
     if (k == M.LED) { s = "Lights up with current. Use a resistor in series."; }
     if (k == M.RES) { s = "Limits current. Up/Down or Enter sets the value."; }
     if (k == M.GND) { s = "0 volts. Analog circuits need one."; }

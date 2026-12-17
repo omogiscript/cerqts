@@ -54,7 +54,6 @@ function drawSegment(pen: C.Pen2D*, x: float, y: float, z: float, s: int, lvl: d
 // ---- part shapes (unrotated, relative to the part centre) ----
 function baseHalfW(k: int) => float {
     let w: float = 30.0;
-    if (k == M.UNO) { w = 80.0; }
     if (k == M.SERVO) { w = 30.0; }
     if (k == M.BUZZ) { w = 22.0; }
     if (k == M.SEG7) { w = 40.0; }
@@ -78,7 +77,6 @@ function baseHalfW(k: int) => float {
 }
 function baseHalfH(k: int, bits: int) => float {
     let h: float = 12.0;
-    if (k == M.UNO) { h = 135.0; }
     if (k == M.SERVO) { h = 26.0; }
     if (k == M.BUZZ) { h = 22.0; }
     if (k == M.SEG7) { h = 52.0; }
@@ -112,7 +110,6 @@ function pinDx(k: int, n: int, bits: int) => float {
     if (k == M.GND) { dx = 0.0; }
     if (k == M.JOY) { dx = -32.0 + (n as float) * 16.0; }
     if (k == M.POT) { dx = -36.0; if (n == 1) { dx = 0.0; } if (n == 2) { dx = 36.0; } }
-    if (k == M.UNO) { dx = 80.0; if (M.unoDigital(n) < 0 || M.unoAnalog(n) >= 0) { dx = -80.0; } }
     if (k == M.SERVO) { dx = -30.0; }
     if (k == M.BUZZ) { dx = -22.0; if (n != 0) { dx = 22.0; } }
     if (k == M.SEG7) { dx = -40.0; if (n >= 5) { dx = 40.0; } }
@@ -141,15 +138,6 @@ function pinDy(k: int, n: int, bits: int) => float {
     if (k == M.GND) { dy = -16.0; }
     if (k == M.JOY) { dy = 36.0; }
     if (k == M.POT && n == 1) { dy = -16.0; }
-    if (k == M.UNO) {
-        // right side: D13 at the top down to D0.  left side: 5V, 3V3, GND, then A0..A5
-        let d: int = M.unoDigital(n);
-        if (d >= 0 && d < 14) { dy = -117.0 + ((13 - d) as float) * 18.0; }
-        if (d >= 14) { dy = -9.0 + ((d - 14) as float) * 18.0; }
-        if (n == 5) { dy = -99.0; }
-        if (n == 22) { dy = -81.0; }
-        if (n == 4) { dy = -63.0; }
-    }
     if (k == M.SERVO) { dy = -16.0 + (n as float) * 16.0; }
     if (k == M.ATMEGA) {
         dy = -91.0 + (n as float) * 14.0;

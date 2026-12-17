@@ -102,6 +102,8 @@ struct Board {
     artTool: int = 0;            // 0 move, 1 rectangle, 2 line, 3 circle, 4 text
     artColor: int = 0;
     artFill: int = 0;
+    artRad: float = 0.0;         // corner radius and line width given to the next shapes drawn
+    artLw: float = 0.0;
     artSel: int = -1;            // selected shape
     artMoving: bool = false;
     artDrawing: bool = false;
