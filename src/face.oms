@@ -36,6 +36,7 @@ struct Face {
     placed: bool = false;            // drawn on the workspace: ox, oy is where its middle was
     ox: float = 0.0;
     oy: float = 0.0;
+    k: float = 0.0;                  // drawn face: face units per drawing unit, so inside pins meet outside pins
     w: float = 44.0;                 // half width of the body
     h: float = 40.0;                 // half height
     pins: int = 0;                   // how many entries of px / py are set
@@ -132,7 +133,7 @@ function pinY(f: Face*, n: int, pins: int) => float {
 }
 
 function reset(f: Face*) => void {
-    f.on = false; f.board = false; f.placed = false; f.ox = 0.0; f.oy = 0.0; f.w = 44.0; f.h = 40.0; f.pins = 0;
+    f.on = false; f.board = false; f.placed = false; f.ox = 0.0; f.oy = 0.0; f.k = 0.0; f.w = 44.0; f.h = 40.0; f.pins = 0;
     f.shapes.clear();
     f.spots.clear();
 }
@@ -301,6 +302,7 @@ function writeFaceAs(f: Face*, root: J.JsonValue*, key: char*) => void {
         J.setNum(o, "placed", 1.0);
         J.setNum(o, "ox", f.ox as double);
         J.setNum(o, "oy", f.oy as double);
+        J.setNum(o, "k", f.k as double);
     }
     J.setNum(o, "w", f.w as double);
     J.setNum(o, "h", f.h as double);
@@ -349,6 +351,7 @@ function readFaceFrom(f: Face*, root: J.JsonValue*, key: char*) => void {
     f.placed = J.getNum(o, "placed", 0.0) > 0.5;
     f.ox = J.getNum(o, "ox", 0.0) as float;
     f.oy = J.getNum(o, "oy", 0.0) as float;
+    f.k = J.getNum(o, "k", 0.0) as float;
     f.w = clampf(J.getNum(o, "w", 44.0) as float, 16.0, MAX_HALF);
     f.h = clampf(J.getNum(o, "h", 40.0) as float, 16.0, MAX_HALF);
     let ps: J.JsonValue* = o.get("pins");

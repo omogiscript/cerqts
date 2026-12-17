@@ -7,4 +7,4 @@ This project adds only a clock and the displays.
 2. Press Code, open `Memory program`, change `ADD 2`, press Build, go back and Run.
 3. Select the chip and press Enter to look inside.
 
-To change the chip itself, copy `cpu8`, edit it (Shape changes its look), then press Make chip.
+To change the chip itself, copy `cpu8`, press Draw to change its outline or move its pins, then press Make chip.

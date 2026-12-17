@@ -170,3 +170,18 @@ Memory contents: raw bytes in projects/<name>.bin (RAM 256 and ROM 32K).
   3. Define-your-own instruction set with an assembler in the Code view, for a
      CPU the user built.
   4. Faster logic core, so hand-built machines stay usable.
+  cerqts-shapes.patch (after handles): side handles on rectangles, move / radius
+  handles on circle, line and text; drawing returns to Move. A Chip pin is now just
+  its connector (drag its rim, or anywhere on it in Draw). cpu8 has an outline with
+  its pins on it; chips/cpu8.chip is now tracked. Sent, waiting for a run.
+
+  cerqts-wide.patch (after shapes): a drawn chip keeps the drawing's shape (Face.k,
+  uniform scale), so see-through pins sit exactly on the outside pins. cpu8 is wide.
+  Sent, waiting for a run.
+
+  cerqts-snap.patch (after wide): inner wires never thinner than 1.25 px; Snap
+  on/off in Draw (button or G), Chip pins snap too. Sent, waiting for a run.
+
+  cerqts-grid.patch (after snap): parts snap on the workspace too: to a wired
+  pin's line, else first pin on an 8-unit grid. Dots are 16 units (2.54 mm). G
+  toggles everywhere. Sent, waiting for a run.
