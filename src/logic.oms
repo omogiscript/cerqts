@@ -27,7 +27,7 @@ struct Gate {
     halfNs: i64 = 0;            // CLK: half period in ns ("half" is a type name)
     acc: i64 = 0;
     link: int = -1;             // next driver of the same net
-    dirty: bool = true;         // an input changed since it was last evaluated
+    dirty: bool = true;         // waiting in the work queue: an input changed since it was last evaluated
 }
 
 // parts that load a program file when the circuit starts
@@ -62,6 +62,8 @@ struct Block {
     next: int = 0;
     last: int = 0;              // clock or WE level last seen
     mem: u8*;                   // MEM_SIZE bytes: memory contents or screen pixels
+    g0: int = 0;                // its first output gate; they are consecutive
+    gn: int = 0;                // how many output gates
 }
 
 struct Logic {
@@ -83,6 +85,10 @@ struct Logic {
     useGate: L.List<int>;       // reader entry: the gate
     useNext: L.List<int>;       // reader entry: next one for the same net
     blocks: L.List<Block*>;
+    work: L.List<int>;          // gates waiting to be evaluated (each at most once, see Gate.dirty)
+    clks: L.List<int>;          // the clock, flip-flop and switch gates, so nothing has to scan every gate
+    dffs: L.List<int>;
+    sws: L.List<int>;
     blockN: int = 0;
     brSlot: L.List<int>;            // analog slot of a bridge
     brNet: L.List<int>;
@@ -188,7 +194,12 @@ struct Logic {
         let g: Gate;
         g.kind = kind; g.a = a; g.b = b; g.y = y;
         g.out = Z; g.last = 0; g.next = 0; g.top = -1; g.bit = 0; g.block = 0; g.halfNs = 0; g.acc = 0; g.link = -1; g.dirty = true;
-        if (y >= 0) { g.link = this.head.data[y]; this.head.data[y] = this.gates.len as int; }
+        let at: int = this.gates.len as int;
+        if (y >= 0) { g.link = this.head.data[y]; this.head.data[y] = at; }
+        this.work.push(at);
+        if (kind == M.CLK) { this.clks.push(at); }
+        if (kind == M.DFF) { this.dffs.push(at); }
+        if (kind == M.SW) { this.sws.push(at); }
         this.gates.push(g);
         return &this.gates.data[this.gates.len - 1];
     }
@@ -219,12 +230,24 @@ struct Logic {
         }
     }
 
+    // gate i must be evaluated again
+    mark(i: int) => void {
+        let g: Gate* = &this.gates.data[i];
+        if (!g.dirty) { g.dirty = true; this.work.push(i); }
+    }
+
     // a block's contents changed, so its outputs need another look
     touch(block: int) => void {
-        for (let i: u64 = 0; i < this.gates.len; i = i + 1) {
-            let g: Gate* = &this.gates.data[i];
-            if (g.kind == OUTBIT && g.block == block) { g.dirty = true; }
-        }
+        let m: Block* = this.blocks.data[block];
+        for (let k: int = 0; k < m.gn; k = k + 1) { this.mark(m.g0 + k); }
+    }
+
+    // the analog side now reads this net at level v
+    setExt(net: int, v: int) => void {
+        if (net < 0 || net >= (this.ext.len as int) || this.ext.data[net] == v) { return; }
+        this.ext.data[net] = v;
+        this.stale = true;
+        this.resolve(net);
     }
 
     loadRom(mem: u8*, size: int, lbl0: int, lbl1: int) => void {
@@ -255,6 +278,8 @@ struct Logic {
                 m.p[k] = -1;
                 if (k < M.pins(kind)) { m.p[k] = this.netFor(n, k); }
             }
+            m.g0 = this.gates.len as int;
+            m.gn = outs;
             for (let k: int = 0; k < outs; k = k + 1) {
                 let g: Gate* = this.addGate(OUTBIT, -1, -1, m.p[out + k]);
                 g.block = this.blockN; g.bit = k;
@@ -265,6 +290,7 @@ struct Logic {
     build(parts: L.List<M.Part>*, wires: L.List<M.Wire>*, lib: Ch.Library*, flat: L.List<M.Part>*, flatW: L.List<M.Wire>*) => void {
         this.gates.clear(); this.val.clear(); this.ext.clear(); this.head.clear(); this.uf.clear(); this.netOf.clear();
         this.useHead.clear(); this.useGate.clear(); this.useNext.clear();
+        this.work.clear(); this.clks.clear(); this.dffs.clear(); this.sws.clear();
         this.childBase.clear(); this.base.clear(); this.cnt.clear(); this.chain.clear(); this.brSlot.clear(); this.brNet.clear(); this.topNet.clear(); this.inst.clear(); this.topOf.clear(); this.stack.clear(); flat.clear(); flatW.clear();
         this.blockN = 0; this.brN = 0; this.tooBig = false; this.nLamp = 0;
         this.uf.push(0);
@@ -374,7 +400,7 @@ struct Logic {
         this.val.data[net] = v;
         if (changed) {
             let u: int = this.useHead.data[net];
-            while (u >= 0) { this.gates.data[this.useGate.data[u]].dirty = true; u = this.useNext.data[u]; }
+            while (u >= 0) { this.mark(this.useGate.data[u]); u = this.useNext.data[u]; }
         }
         return changed;
     }
@@ -434,9 +460,9 @@ struct Logic {
     // ns until the next clock edge, -1 = there is no clock
     nextEdge() => i64 {
         let best: i64 = -1;
-        for (let i: u64 = 0; i < this.gates.len; i = i + 1) {
-            let g: Gate* = &this.gates.data[i];
-            if (g.kind == M.CLK && g.halfNs > 0) {
+        for (let q: int = 0; q < (this.clks.len as int); q = q + 1) {
+            let g: Gate* = &this.gates.data[this.clks.data[q]];
+            if (g.halfNs > 0) {
                 let left: i64 = g.halfNs - g.acc;
                 if (left < 1) { left = 1; }
                 if (best < 0 || left < best) { best = left; }
@@ -465,43 +491,40 @@ struct Logic {
     }
 
     // run the combinational logic until nothing changes (bounded, so an oscillator cannot hang the app).
-    // Only gates marked dirty are evaluated.
+    // Only gates in the work queue are evaluated; a net that changes queues the gates reading it.
     comb(parts: L.List<M.Part>*) => void {
-        // pick up what changed outside: clocks, flip-flops, switches and the analog side
-        for (let n: int = 0; n < (this.val.len as int); n = n + 1) { this.resolve(n); }
-        for (let i: u64 = 0; i < this.gates.len; i = i + 1) {
-            if (this.gates.data[i].kind == M.SW) { this.gates.data[i].dirty = true; }
-        }
-        let changed: bool = true;
-        for (let pass: int = 0; pass < 64 && changed; pass = pass + 1) {
-            changed = false;
-            for (let i: u64 = 0; i < this.gates.len; i = i + 1) {
-                let g: Gate* = &this.gates.data[i];
-                if (g.dirty) {
-                    g.dirty = false;
-                    let y: int = this.compute(g, parts);
-                    if (y != g.out) {
-                        g.out = y;
-                        changed = true;
-                        if (g.y >= 0) { this.resolve(g.y); }
-                    }
-                }
+        // switches can change without any notice
+        for (let q: int = 0; q < (this.sws.len as int); q = q + 1) { this.mark(this.sws.data[q]); }
+        let budget: int = 64 * (this.gates.len as int) + 1024;
+        let at: int = 0;
+        while (at < (this.work.len as int) && budget > 0) {
+            let i: int = this.work.data[at];
+            at = at + 1;
+            budget = budget - 1;
+            let g: Gate* = &this.gates.data[i];
+            g.dirty = false;
+            let y: int = this.compute(g, parts);
+            if (y != g.out) {
+                g.out = y;
+                if (g.y >= 0) { this.resolve(g.y); }
             }
         }
-        if (changed) { this.stale = true; }      // still oscillating: carry on next slice
+        // keep what is left (still oscillating, or too deep for one slice) for the next slice
+        let rest: int = (this.work.len as int) - at;
+        for (let k: int = 0; k < rest; k = k + 1) { this.work.data[k] = this.work.data[at + k]; }
+        this.work.len = rest as u64;
+        if (rest > 0) { this.stale = true; }
     }
 
     // flip-flops and RAM writes on rising edges: sample everything first, then update
     edges() => bool {
         let any: bool = false;
-        for (let i: u64 = 0; i < this.gates.len; i = i + 1) {
-            let g: Gate* = &this.gates.data[i];
-            if (g.kind == M.DFF) {
-                let c: int = this.read(g.b);
-                g.next = g.out;
-                if (c == 1 && g.last == 0) { g.next = this.read(g.a); }
-                g.last = c;
-            }
+        for (let q: int = 0; q < (this.dffs.len as int); q = q + 1) {
+            let g: Gate* = &this.gates.data[this.dffs.data[q]];
+            let c: int = this.read(g.b);
+            g.next = g.out;
+            if (c == 1 && g.last == 0) { g.next = this.read(g.a); }
+            g.last = c;
         }
         // blocks sample their inputs before anything changes
         for (let r: int = 0; r < this.blockN; r = r + 1) {
@@ -539,9 +562,9 @@ struct Logic {
             let m: Block* = this.blocks.data[r];
             if (m.next != m.state) { m.state = m.next; any = true; this.touch(r); }
         }
-        for (let i: u64 = 0; i < this.gates.len; i = i + 1) {
-            let g: Gate* = &this.gates.data[i];
-            if (g.kind == M.DFF && g.next != g.out) { g.out = g.next; any = true; }
+        for (let q: int = 0; q < (this.dffs.len as int); q = q + 1) {
+            let g: Gate* = &this.gates.data[this.dffs.data[q]];
+            if (g.next != g.out) { g.out = g.next; any = true; if (g.y >= 0) { this.resolve(g.y); } }
         }
         return any;
     }
@@ -558,15 +581,16 @@ struct Logic {
     advance(ns: i64, parts: L.List<M.Part>*) => void {
         if (this.stale) { this.settle(parts); }      // nothing to do while inputs and clocks hold still
         let more: bool = true;
-        for (let i: u64 = 0; i < this.gates.len; i = i + 1) { if (this.gates.data[i].kind == M.CLK) { this.gates.data[i].acc = this.gates.data[i].acc + ns; } }
+        for (let q: int = 0; q < (this.clks.len as int); q = q + 1) { let c: Gate* = &this.gates.data[this.clks.data[q]]; c.acc = c.acc + ns; }
         for (let step: int = 0; step < 64 && more; step = step + 1) {
             more = false;
-            for (let i: u64 = 0; i < this.gates.len; i = i + 1) {
-                let g: Gate* = &this.gates.data[i];
-                if (g.kind == M.CLK && g.halfNs > 0 && g.acc >= g.halfNs) {
+            for (let q: int = 0; q < (this.clks.len as int); q = q + 1) {
+                let g: Gate* = &this.gates.data[this.clks.data[q]];
+                if (g.halfNs > 0 && g.acc >= g.halfNs) {
                     g.acc = g.acc - g.halfNs;
                     g.out = 1 - g.out;
                     if (g.out < 0) { g.out = 1; }
+                    if (g.y >= 0) { this.resolve(g.y); }
                     more = true;
                 }
             }
@@ -585,7 +609,8 @@ struct Logic {
     // power-on: flip-flops at 0, RAM cleared then loaded from the project's ROM file if there is one
     reset() => void {
         this.stale = true;
-        for (let i: u64 = 0; i < this.gates.len; i = i + 1) { let g: Gate* = &this.gates.data[i]; g.out = Z; g.last = 0; g.acc = 0; g.dirty = true; }
+        this.work.clear();
+        for (let i: int = 0; i < (this.gates.len as int); i = i + 1) { let g: Gate* = &this.gates.data[i]; g.out = Z; g.last = 0; g.acc = 0; g.dirty = true; this.work.push(i); }
         for (let n: u64 = 0; n < this.val.len; n = n + 1) { this.val.data[n] = 0; this.ext.data[n] = 0; }
         for (let r: int = 0; r < this.blockN; r = r + 1) {
             let m: Block* = this.blocks.data[r];

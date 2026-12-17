@@ -21,8 +21,6 @@ module CMem = import "standard/1/c/mem.oms";
 
 const DEFAULT_CLOCK: i64 = 16000000;    // Hz; the Uno crystal. A bare chip takes it from its XTAL net or the 8 MHz internal oscillator
 const SCOPE_N: int = 300;
-const MAX_METERS: int = 16;       // servos and buzzers that can follow a pin at once
-const MAX_SIDES: int = 3;         // AVR chips that can run beside the first one
 
 // an extra AVR chip: its own core and program, on the same circuit and the same time.
 // Devices that decode pin edges stay with the first chip.
@@ -52,22 +50,22 @@ struct Rig {
     seg: L.List<int>;              // LED element of seven-segment part i, segment s, at i * 8 + s
     segAcc: L.List<double>;
     segLvl: L.List<double>;
-    meter: P.Meter[16];          // pulse meters on the Uno pins that drive servos and buzzers
+    meter: L.List<P.Meter*>;     // pulse meters on the chip pins that drive servos and buzzers (grows as needed)
     meterOf: L.List<int>;           // meter of a part, -1 = its signal is not wired straight to an Uno pin
     meters: int = 0;
     angle: L.List<int>;             // servo position in degrees, held when pulses stop
     hz: L.List<int>;                // buzzer tone, 0 = not toggling
     powered: L.List<bool>;          // servo has 5 V and ground; buzzer has voltage across it
     snd: Bz.Buzzers;             // audible buzzer tones
-    shift: D.Shift[4];
-    strip: D.Strip[4];
-    oled: O.Oled[2];
+    shift: L.List<D.Shift*>;
+    strip: L.List<D.Strip*>;
+    oled: L.List<O.Oled*>;
     dev: L.List<int>;               // index of a part in shift, strip or oled; -1 = none left
     shifts: int = 0;
     strips: int = 0;
     oleds: int = 0;
-    qI: int[32];                 // 74HC595 output drivers, chip * 8 + n
-    qR: int[32];
+    qI: L.List<int>;             // 74HC595 output drivers, chip * 8 + n
+    qR: L.List<int>;
     lv: int[3];                  // port levels as of the last event decoded
     evSeen: i64 = 0;
     drvI: int[32];               // per Uno pin slot: Norton current source, -1 = pin not in the circuit
@@ -98,7 +96,7 @@ struct Rig {
     lg: Lg.Logic*;               // the digital side, set by the board; its bridges join gates to this circuit
     brI: L.List<int>;                // per bridge: Norton source driven by a gate output, -1 = the gate side only listens
     brR: L.List<int>;
-    side: Side*[3];
+    side: L.List<Side*>;         // the AVR chips beyond the first
     sides: int = 0;
     hexPath: char[128];          // the first chip's HEX file, empty = built-in demo
     base: char[128];             // projects/<name>.hex, whether or not that file exists
@@ -111,6 +109,33 @@ struct Rig {
             this.regI.push(-1); this.regR.push(-1);
             for (let s: int = 0; s < 8; s = s + 1) { this.seg.push(-1); this.segAcc.push(0.0); this.segLvl.push(0.0); }
         }
+    }
+
+
+    // pooled devices: made the first time they are needed, then reused (calloc gives no field defaults, so callers init)
+    meterAt(n: int) => P.Meter* {
+        while ((this.meter.len as int) <= n) { let f: P.Meter* = nullptr; this.meter.push(f); }
+        let m: P.Meter* = this.meter.data[n];
+        if (m == nullptr) { m = CMem.calloc(1, sizeof(P.Meter) as u64) as P.Meter*; this.meter.data[n] = m; }
+        return m;
+    }
+    shiftAt(n: int) => D.Shift* {
+        while ((this.shift.len as int) <= n) { let f: D.Shift* = nullptr; this.shift.push(f); }
+        let m: D.Shift* = this.shift.data[n];
+        if (m == nullptr) { m = CMem.calloc(1, sizeof(D.Shift) as u64) as D.Shift*; this.shift.data[n] = m; }
+        return m;
+    }
+    stripAt(n: int) => D.Strip* {
+        while ((this.strip.len as int) <= n) { let f: D.Strip* = nullptr; this.strip.push(f); }
+        let m: D.Strip* = this.strip.data[n];
+        if (m == nullptr) { m = CMem.calloc(1, sizeof(D.Strip) as u64) as D.Strip*; this.strip.data[n] = m; }
+        return m;
+    }
+    oledAt(n: int) => O.Oled* {
+        while ((this.oled.len as int) <= n) { let f: O.Oled* = nullptr; this.oled.push(f); }
+        let m: O.Oled* = this.oled.data[n];
+        if (m == nullptr) { m = CMem.calloc(1, sizeof(O.Oled) as u64) as O.Oled*; this.oled.data[n] = m; }
+        return m;
     }
 
     // a Rig inside a Board may not get its field defaults, so a clock of 0 falls back to the Uno's 16 MHz
@@ -152,14 +177,14 @@ struct Rig {
     // An Uno keeps whatever clockHz is (16 MHz unless a test sets it).
     updateClock(parts: L.List<M.Part>*) => void {
         for (let j: int = 0; j < this.sides; j = j + 1) {
-            let s: Side* = this.side[j];
+            let s: Side* = this.side.data[j];
             s.hz = DEFAULT_CLOCK;
             if (s.kind == M.ATMEGA) { s.hz = this.bareClock(parts, s.part); }
         }
         if (this.chipKind != M.ATMEGA || this.chip < 0) { return; }
         let hz: i64 = this.bareClock(parts, this.chip);
         this.clockHz = hz;
-        for (let m: int = 0; m < this.meters; m = m + 1) { this.meter[m].clock = hz; }
+        for (let m: int = 0; m < this.meters; m = m + 1) { this.meter.data[m].clock = hz; }
     }
 
     // bare chip power and reset, read from the last solve
@@ -178,7 +203,7 @@ struct Rig {
     // after the chip comes out of reset or power-up: forget everything that watched its pins
     afterReset() => void {
         for (let p: int = 0; p < 32; p = p + 1) { this.lastIn[p] = -1; this.hiPrev[p] = 0; }
-        for (let m: int = 0; m < this.meters; m = m + 1) { this.meter[m].init(this.meter[m].port, this.meter[m].bit); }
+        for (let m: int = 0; m < this.meters; m = m + 1) { this.meter.data[m].init(this.meter.data[m].port, this.meter.data[m].bit); }
         this.sess.seen = 0;
         this.attachDevices();
     }
@@ -190,8 +215,8 @@ struct Rig {
         this.topo = -1;
         this.hexPath[0] = 0 as char;
         if (path != nullptr) { Io.snprintf(&this.hexPath as char*, 128, "%s", path); }
-        for (let j: int = 0; j < MAX_SIDES; j = j + 1) {
-            if (this.side[j] != nullptr) { let s: Side* = this.side[j]; s.part = -1; }
+        for (let j: int = 0; j < (this.side.len as int); j = j + 1) {
+            if (this.side.data[j] != nullptr) { let s: Side* = this.side.data[j]; s.part = -1; }
         }
         this.carry = 0;
         this.paused = false;
@@ -204,7 +229,7 @@ struct Rig {
 
     stop() => void {
         this.sess.stop();
-        for (let j: int = 0; j < this.sides; j = j + 1) { let s: Side* = this.side[j]; s.sess.stop(); }
+        for (let j: int = 0; j < this.sides; j = j + 1) { let s: Side* = this.side.data[j]; s.sess.stop(); }
         this.paused = false;
         this.snd.silence();
         for (let i: int = 0; i < (this.angle.len as int); i = i + 1) { this.ledLvl.data[i] = 0.0; this.ledAcc.data[i] = 0.0; this.angle.data[i] = 90; this.hz.data[i] = 0; this.powered.data[i] = false; }
@@ -251,15 +276,16 @@ struct Rig {
     // find the extra chips and load any that are not already running
     findSides(parts: L.List<M.Part>*) => void {
         let n: int = 0;
-        for (let i: int = 0; i < this.nparts && n < MAX_SIDES; i = i + 1) {
+        for (let i: int = 0; i < this.nparts; i = i + 1) {
             let k: int = this.kind.data[i];
             if (i == this.chip || (k != M.UNO && k != M.ATMEGA)) { continue; }
-            if (this.side[n] == nullptr) {
-                this.side[n] = CMem.calloc(1, sizeof(Side) as u64) as Side*;
-                let fresh: Side* = this.side[n];
+            while ((this.side.len as int) <= n) { let none: Side* = nullptr; this.side.push(none); }
+            if (this.side.data[n] == nullptr) {
+                this.side.data[n] = CMem.calloc(1, sizeof(Side) as u64) as Side*;
+                let fresh: Side* = this.side.data[n];
                 fresh.part = -1;
             }
-            let s: Side* = this.side[n];
+            let s: Side* = this.side.data[n];
             if (s.part != i || s.kind != k) {
                 s.part = i;
                 s.kind = k;
@@ -277,7 +303,7 @@ struct Rig {
     // the session whose serial port part i uses: its own if it is an extra chip, else the first chip's
     sessFor(i: int) => Sess.Session* {
         for (let j: int = 0; j < this.sides; j = j + 1) {
-            let s: Side* = this.side[j];
+            let s: Side* = this.side.data[j];
             if (s.part == i) { return &s.sess; }
         }
         return &this.sess;
@@ -287,7 +313,7 @@ struct Rig {
     cpuFor(i: int) => Cpu.Avr* {
         if (i == this.chip && i >= 0) { return &this.sess.cpu; }
         for (let j: int = 0; j < this.sides; j = j + 1) {
-            let s: Side* = this.side[j];
+            let s: Side* = this.side.data[j];
             if (s.part == i) { return &s.sess.cpu; }
         }
         return nullptr;
@@ -297,7 +323,7 @@ struct Rig {
     chipOn(i: int) => bool {
         if (i == this.chip) { return this.live; }
         for (let j: int = 0; j < this.sides; j = j + 1) {
-            let s: Side* = this.side[j];
+            let s: Side* = this.side.data[j];
             if (s.part == i) { return s.live; }
         }
         return false;
@@ -407,7 +433,7 @@ struct Rig {
         this.findSides(parts);
         this.updateClock(parts);
         this.shifts = 0; this.strips = 0; this.oleds = 0;
-        for (let i: int = 0; i < 32; i = i + 1) { this.qI[i] = -1; this.qR[i] = -1; }
+        this.qI.clear(); this.qR.clear();
 
         // a pin that only feeds gates still needs a solver node
         if (this.lg != nullptr) {
@@ -444,17 +470,18 @@ struct Rig {
                         if (this.seg.data[i * 8 + s] < 0) { full = true; }
                     }
                 }
-            } else if (k == M.HC595 && this.shifts < 4) {
+            } else if (k == M.HC595) {
                 let n: int = this.shifts;
+                while ((this.qI.len as int) < (n + 1) * 8) { this.qI.push(-1); this.qR.push(-1); }
                 this.dev.data[i] = n;
                 this.shifts = n + 1;
                 for (let q: int = 0; q < 8; q = q + 1) {
                     if (this.nl.isWired(b + 3 + q)) {
                         let node: int = this.nl.nodeOf(b + 3 + q);
                         if (node > 0) {
-                            this.qI[n * 8 + q] = this.ckt.add(4, node, 0, 0.0);
-                            this.qR[n * 8 + q] = this.ckt.add(0, node, 0, 1000000000.0);
-                            if (this.qR[n * 8 + q] < 0) { full = true; }
+                            this.qI.data[n * 8 + q] = this.ckt.add(4, node, 0, 0.0);
+                            this.qR.data[n * 8 + q] = this.ckt.add(0, node, 0, 1000000000.0);
+                            if (this.qR.data[n * 8 + q] < 0) { full = true; }
                         }
                     }
                 }
@@ -472,7 +499,7 @@ struct Rig {
                 if (!this.addDrivers(i, k, &this.pinNode as int*, &this.drvI as int*, &this.drvR as int*)) { full = true; }
             } else if (k == M.UNO || k == M.ATMEGA) {
                 for (let j: int = 0; j < this.sides; j = j + 1) {
-                    let s: Side* = this.side[j];
+                    let s: Side* = this.side.data[j];
                     if (s.part == i && !this.addDrivers(i, k, &s.pinNode as int*, &s.drvI as int*, &s.drvR as int*)) { full = true; }
                 }
             }
@@ -507,7 +534,7 @@ struct Rig {
             if (this.pPort(p) >= 0) { this.hiPrev[p] = c.highTime(this.pPort(p), this.pBit(p)); }
         }
         for (let j: int = 0; j < this.sides; j = j + 1) {
-            let s: Side* = this.side[j];
+            let s: Side* = this.side.data[j];
             let sc: Cpu.Avr* = &s.sess.cpu;
             for (let p: int = 0; p < 32; p = p + 1) {
                 if (M.slotPort(s.kind, p) >= 0) { s.hiPrev[p] = sc.highTime(M.slotPort(s.kind, p), M.slotBit(s.kind, p)); }
@@ -521,9 +548,9 @@ struct Rig {
         for (let u: int = 0; u < this.nparts; u = u + 1) {
             if (u == this.chip) {
                 for (let p: int = 0; p < M.pins(this.chipKind); p = p + 1) {
-                    let free: bool = this.meterOf.data[part] < 0 && this.meters < MAX_METERS;
+                    let free: bool = this.meterOf.data[part] < 0;
                     if (free && this.pPort(p) >= 0 && this.nl.root(u * M.SLOTS + p) == sig) {
-                        let m: P.Meter* = &this.meter[this.meters];
+                        let m: P.Meter* = this.meterAt(this.meters);
                         m.init(this.pPort(p), this.pBit(p));
                         m.clock = this.hz();
                         m.seen = this.sess.cpu.evCount;
@@ -552,11 +579,12 @@ struct Rig {
     // connect shift registers, strips and displays to the pins that feed them
     attachDevices() => void {
         let c: Cpu.Avr* = &this.sess.cpu;
+        this.strips = 0; this.oleds = 0;
         for (let i: int = 0; i < this.nparts; i = i + 1) {
             let k: int = this.kind.data[i];
             let b: int = i * M.SLOTS;
             if (k == M.HC595 && this.dev.data[i] >= 0) {
-                let s: D.Shift* = &this.shift[this.dev.data[i]];
+                let s: D.Shift* = this.shiftAt(this.dev.data[i]);
                 s.init();
                 let ser: int = this.unoPinOn(b);
                 let clk: int = this.unoPinOn(b + 1);
@@ -565,20 +593,20 @@ struct Rig {
                 if (clk >= 0) { s.clkPort = this.pPort(clk); s.clkBit = this.pBit(clk); }
                 if (lat >= 0) { s.latPort = this.pPort(lat); s.latBit = this.pBit(lat); }
             }
-            if (k == M.STRIP && this.strips < 4) {
-                let s: D.Strip* = &this.strip[this.strips];
+            if (k == M.STRIP) {
+                let s: D.Strip* = this.stripAt(this.strips);
                 s.init();
                 let din: int = this.unoPinOn(b);
                 if (din >= 0) { s.port = this.pPort(din); s.bit = this.pBit(din); }
                 this.dev.data[i] = this.strips;
                 this.strips = this.strips + 1;
             }
-            if (k == M.OLED && this.oleds < 2) {
+            if (k == M.OLED) {
                 // TWI only exists on PC5 (SCL) and PC4 (SDA): Uno slots 21 and 20, ATmega slots 27 and 26 (DIP pins 28 and 27)
                 let scl: int = 21; let sda: int = 20;
                 if (this.chipKind == M.ATMEGA) { scl = 27; sda = 26; }
                 if (this.unoPinOn(b + 2) == scl && this.unoPinOn(b + 3) == sda) {
-                    let d: O.Oled* = &this.oled[this.oleds];
+                    let d: O.Oled* = this.oledAt(this.oleds);
                     d.init();
                     d.seen = c.i2cN;
                     this.dev.data[i] = this.oleds;
@@ -602,11 +630,11 @@ struct Rig {
             this.lv[port] = now;
             this.evSeen = this.evSeen + 1;
             for (let i: int = 0; i < this.shifts; i = i + 1) {
-                let s: D.Shift* = &this.shift[i];
+                let s: D.Shift* = this.shift.data[i];
                 s.edge(port, was, now, &this.lv as int*);
             }
             for (let i: int = 0; i < this.strips; i = i + 1) {
-                let s: D.Strip* = &this.strip[i];
+                let s: D.Strip* = this.strip.data[i];
                 s.edge(port, was, now, t);
             }
         }
@@ -623,7 +651,7 @@ struct Rig {
         for (let i: int = 0; i < this.nparts; i = i + 1) {
             let k: int = this.kind.data[i];
             if (k == M.OLED && this.dev.data[i] >= 0) {
-                let d: O.Oled* = &this.oled[this.dev.data[i]];
+                let d: O.Oled* = this.oled.data[this.dev.data[i]];
                 d.update(c);
             }
             if (k == M.SERVO || k == M.BUZZ) {
@@ -631,7 +659,7 @@ struct Rig {
                 let n: int = this.meterOf.data[i];
                 let hertz: int = 0;
                 if (n >= 0) {
-                    let m: P.Meter* = &this.meter[n];
+                    let m: P.Meter* = this.meter.data[n];
                     m.update(c);
                     hertz = m.hertz(c);
                     if (k == M.SERVO && this.powered.data[i] && m.active(c) && m.width > 0) { this.angle.data[i] = m.angle(); }
@@ -696,7 +724,7 @@ struct Rig {
 
         // the extra chips run for the same stretch of time
         for (let j: int = 0; j < this.sides; j = j + 1) {
-            let s: Side* = this.side[j];
+            let s: Side* = this.side.data[j];
             let sc: Cpu.Avr* = &s.sess.cpu;
             let had: i64 = sc.cycles;
             if (s.live && s.sess.running && sc.fault == 0) {
@@ -716,13 +744,13 @@ struct Rig {
                 let n: int = this.dev.data[i];
                 let on: bool = this.powered.data[i];
                 for (let q: int = 0; q < 8; q = q + 1) {
-                    let e: int = this.qI[n * 8 + q];
-                    if (e >= 0 && this.qR[n * 8 + q] >= 0) {
+                    let e: int = this.qI.data[n * 8 + q];
+                    if (e >= 0 && this.qR.data[n * 8 + q] >= 0) {
                         this.ckt.val[e] = 0.0;
-                        this.ckt.val[this.qR[n * 8 + q]] = 1000000000.0;
+                        this.ckt.val[this.qR.data[n * 8 + q]] = 1000000000.0;
                         if (on) {
-                            this.ckt.val[this.qR[n * 8 + q]] = 25.0;
-                            if ((this.shift[n].out & (1 << q)) != 0) { this.ckt.val[e] = 5.0 / 25.0; }
+                            this.ckt.val[this.qR.data[n * 8 + q]] = 25.0;
+                            if ((this.shift.data[n].out & (1 << q)) != 0) { this.ckt.val[e] = 5.0 / 25.0; }
                         }
                     }
                 }
@@ -786,7 +814,7 @@ struct Rig {
                 if (!this.lg.driven(net)) {
                     let hv: int = 0;
                     if (this.vAt(this.lg.brSlot.data[j]) > 2.5) { hv = 1; }
-                    if (this.lg.ext.data[net] != hv) { this.lg.ext.data[net] = hv; this.lg.stale = true; }
+                    this.lg.setExt(net, hv);
                 }
             }
         }
@@ -794,7 +822,7 @@ struct Rig {
         // pin voltages back into the chips
         if (this.live) { this.sensePins(c, this.chipKind, &this.pinNode as int*, &this.lastIn as int*); }
         for (let j: int = 0; j < this.sides; j = j + 1) {
-            let s: Side* = this.side[j];
+            let s: Side* = this.side.data[j];
             let sc: Cpu.Avr* = &s.sess.cpu;
             if (s.kind == M.ATMEGA) {
                 let up: bool = this.chipLive(s.part);
@@ -852,7 +880,7 @@ struct Rig {
         this.updateParts();
         this.sess.pumpSerial();
         for (let j: int = 0; j < this.sides; j = j + 1) {
-            let s: Side* = this.side[j];
+            let s: Side* = this.side.data[j];
             if (s.sess.running) { s.sess.pumpSerial(); }
         }
     }

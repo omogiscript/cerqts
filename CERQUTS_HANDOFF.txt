@@ -108,7 +108,8 @@ Memory contents: raw bytes in projects/<name>.bin (RAM 256 and ROM 32K).
 6. LIMITS
 
 - No fixed limit on chips, parts, depth, blocks, nets or solver elements.
-  Still counted: 4 AVR chips, 16 servos/buzzers, 4 74HC595, 4 strips, 2 OLEDs.
+  AVR chips, servos/buzzers (and their tones), 74HC595s, strips and OLEDs are
+  growable pools too (cerqts-devices.patch).
 - Chip 1 is the first Uno or ATmega placed. Only it has
   servo, buzzer, OLED, LED strip and 74HC595.
 - Chips 2-4 load projects/<name>.chip2.hex (chip3, chip4), else chip 1's HEX.
@@ -189,4 +190,18 @@ Memory contents: raw bytes in projects/<name>.bin (RAM 256 and ROM 32K).
   cerqts-nolimits.patch (after grid): arrays in solver, netlist, logic, rig,
   chips and face are growable lists. Pins named part * 4096 + pin. Only a chip
   inside itself is refused. Sent, waiting for a run.
-  NEXT: the 4 AVR and device counts, faster solver (sparse) and logic core, wide buses.
+  cerqts-devices.patch (after nolimits): no count limit on AVR chips, servos /
+  buzzers (and their tones), 74HC595s, LED strips or OLEDs; rig.oms pools are
+  List<T*> made on demand (meterAt / shiftAt / stripAt / oledAt), buzzer.oms uses
+  Voice structs. Sent, waiting for a run.
+  cerqts-sparse.patch (after devices): spice.oms solves by sparse LU (ordered,
+  dense fallback up to 1000 unknowns on a zero pivot). Works unless noted.
+  cerqts-logic.patch (after sparse): logic.oms is event-driven: a work queue of
+  gates (Gate.dirty = queued), clock / DFF / switch gate lists, Block.g0/gn,
+  Logic.setExt used by rig.oms. Sent, waiting for a run.
+  cerqts-logic.patch works.
+  cerqts-buses.patch (after logic): no 8-bit limit when wiring a bus (Ctrl+click
+  pin, pin): as many bits as both sides have. Numbered pins are NAME + digits
+  (D3, ADDR12), so wide chips can be grouped. Sent, waiting for a run.
+  NEXT: the face limits (16 lamps/displays, 48 shapes), built-in blocks wider
+  than 8 bits (Block.p is 32 pins, Logic.bus is an int).

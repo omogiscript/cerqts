@@ -1527,15 +1527,30 @@ struct Board {
     // ---- buses: wires between numbered pins that run side by side (D0-D0, D1-D1, ...) act as one ----
     // They are still saved and simulated as single wires; only drawing, picking and deleting group them.
 
-    // the letter of a numbered pin such as D3, 0 for any other pin
+    // the name part of a numbered pin such as D3 or ADDR12 (a number of its own: the letter's code for one letter), 0 for any other pin.
+    // The number must be the last thing in the label and there must be a name in front of it
     pinLetter(i: int, p: int) => int {
         let c: int = 0;
         if (p >= 0 && p < this.pinCount(i)) {
             let s: char* = this.pinLabel(i, p);
-            if (s[0] != 0 as char) {
-                let d: int = s[1] as int;
-                if (d >= 48 && d <= 57) { c = s[0] as int; }
+            let n: int = 0;
+            while (s[n] != 0 as char && n < 40) { n = n + 1; }
+            let digits: int = 0;
+            while (digits < n && (s[n - 1 - digits] as int) >= 48 && (s[n - 1 - digits] as int) <= 57) { digits = digits + 1; }
+            if (digits > 0 && digits < n) {
+                for (let k: int = 0; k < n - digits; k = k + 1) { c = c * 31 + (s[k] as int); }
+                if (c == 0) { c = 1; }
             }
+        }
+        return c;
+    }
+
+    // what pins must share to be bits of one bus: the name part of a numbered pin, else minus the first letter
+    busKey(i: int, p: int) => int {
+        let c: int = this.pinLetter(i, p);
+        if (c == 0 && p >= 0 && p < this.pinCount(i)) {
+            let s: char* = this.pinLabel(i, p);
+            c = 0 - (s[0] as int);
         }
         return c;
     }
@@ -2029,23 +2044,15 @@ struct Board {
     addBus(a: int, b: int) => void {
         let ia: int = a / M.SLOTS;
         let ib: int = b / M.SLOTS;
-        let first: char* = this.pinLabel(ia, a % M.SLOTS);
-        let la: char = first[0];
-        let second: char* = this.pinLabel(ib, b % M.SLOTS);
-        let lb: char = second[0];
+        let la: int = this.busKey(ia, a % M.SLOTS);
+        let lb: int = this.busKey(ib, b % M.SLOTS);
         let going: bool = true;
-        for (let k: int = 0; k < 8 && going; k = k + 1) {
+        // as many bits as both sides have: no fixed width
+        for (let k: int = 0; going && k < M.SLOTS; k = k + 1) {
             let pa: int = a % M.SLOTS + k;
             let pb: int = b % M.SLOTS + k;
             going = pa < this.pinCount(ia) && pb < this.pinCount(ib);
-            if (going) {
-                let x: char* = this.pinLabel(ia, pa);
-                going = x[0] == la;
-            }
-            if (going) {
-                let y: char* = this.pinLabel(ib, pb);
-                going = y[0] == lb;
-            }
+            if (going) { going = this.busKey(ia, pa) == la && this.busKey(ib, pb) == lb; }
             if (going) { this.addWire(a + k, b + k); }
         }
     }
@@ -3266,7 +3273,7 @@ struct Board {
                         let start: int = -1;
                         for (let cx: int = 0; cx <= 128; cx = cx + 1) {
                             let lit: bool = false;
-                            if (cx < 128) { lit = ((this.rig.oled[d].fb[(row / 8) * 128 + cx] as int) & (1 << (row % 8))) != 0; }
+                            if (cx < 128) { lit = ((this.rig.oled.data[d].fb[(row / 8) * 128 + cx] as int) & (1 << (row % 8))) != 0; }
                             if (lit && start < 0) { start = cx; }
                             if (!lit && start >= 0) {
                                 pen.fillRect(ox + (start as float) * s, oy + (row as float) * s, ((cx - start) as float) * s, s, 0x8FD8FFFF);
@@ -3279,7 +3286,7 @@ struct Board {
                 let d: int = this.rig.dev.data[i];
                 for (let n: int = 0; n < 8; n = n + 1) {
                     let col2: u32 = 0x3A3A3AFF;
-                    if (this.rig.running() && d >= 0 && this.rig.powered.data[i]) { col2 = this.rig.strip[d].rgb[n]; }
+                    if (this.rig.running() && d >= 0 && this.rig.powered.data[i]) { col2 = this.rig.strip.data[d].rgb[n]; }
                     let off: float = (-56.0 + (n as float) * 16.0) * z;
                     if (this.parts.data[i].rot % 2 == 0) { pen.circle(x + off, y, 6.0 * z, col2); }
                     else { pen.circle(x, y + off, 6.0 * z, col2); }
