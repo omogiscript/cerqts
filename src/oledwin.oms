@@ -14,7 +14,7 @@ function main() => int {
     let d: O.Oled; d.init();
     let app: C.Canvas;
     if (!app.init()) { return 1; }
-    let win: C.Win* = app.createWindow("Cerquts - OLED", 688, 400);
+    let win: C.Win* = app.createWindow("cerqts - OLED", 688, 400);
     if (win == nullptr) { return 2; }
     let pen: C.Pen2D* = win.context2d();
     let pot: int = 512;

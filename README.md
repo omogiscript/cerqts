@@ -1,4 +1,4 @@
-# Cerquts
+# cerqts
 
 A circuit simulator written in OmniScript, for people building their own Arduinos and computers. Draw a circuit, write a sketch and run both together. The Arduino is a prebuilt part, and you can make your own chips, CPUs and consoles inside the app.
 

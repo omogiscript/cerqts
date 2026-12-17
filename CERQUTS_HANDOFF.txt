@@ -1,4 +1,4 @@
-0. WHAT CERQUTS IS (read first; if anything below disagrees, this wins)
+0. WHAT CERQTS IS (read first; if anything below disagrees, this wins)
 
 An app for building any computing device (console, laptop, phone, or something
 new) from low-level parts upward.
@@ -17,18 +17,18 @@ new) from low-level parts upward.
   model. Fast built-in stand-ins are fine if the part can also be built by hand.
 - The Game Boy and PS5 were only examples. No emulators.
 
-CERQUTS - GUIDE AND HANDOFF (17 December 2026)
+CERQTS - GUIDE AND HANDOFF (17 December 2026)
 
 Paste or attach this at the start of the next chat, together with OMOGISCRIPT_SYNTAX_GUIDE.md.
 
 
 1. PROJECT
 
-Cerquts: a circuit simulator written in OmniScript, for people building their
+cerqts: a circuit simulator written in OmniScript, for people building their
 own Arduinos and computers. Arduino is a prebuilt composite, and people can
 build their own bare-metal chips, CPUs and consoles inside the app.
 Repo: github.com/omogiscript/cerqts      Local folder: C:\dev\cerqts
-The product name is Cerquts, not "Omni Sim".
+The product name is cerqts, not "Omni Sim".
 
 
 2. HOW TO WORK WITH ME
@@ -131,8 +131,16 @@ Memory contents: raw bytes in projects/<name>.bin (RAM 256 and ROM 32K).
   cerquts-asm.patch sent, waiting: user-defined assembler (src/asm.oms),
   projects/<n>.asm -> <n>.bin on Run. NEXT: a file list in the Code view (sketches, .asm) with Build for each.
 
-  BUG: in sketchpad only X reaches the pad; arrows do not (suspect win.keyDown;
-  asked the user for that function).
+  cerquts-asm.patch is committed (9dede6a). The gamepad buttons all work.
+  cerquts-livewires.patch: analog wires light above 2.5 V - sent.
+  cerquts-files.patch: file list in the Code view (each chip sketch and the
+  .asm), Build for each - sent, waiting for a run.
+  cerquts-programs.patch: Code lists only what the circuit uses; Enter on a
+  RAM / ROM 32K names its own program (projects/<n>.<name>.asm and .bin).
+  Sent, waiting for a run.
+  cerqts-chip.patch: name is cerqts; chips/cpu8.chip and the plotter example
+  that uses it. Sent, waiting for a run.
+
   1. Key part (clickable, tied to a keyboard key); gamepad becomes a chip of Keys.
   2. Remove what stops parts nesting: chip pins, faces and limits (16 chips,
      32 pins, 32 blocks, 128 parts), wide buses.

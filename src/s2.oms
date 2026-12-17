@@ -17,7 +17,7 @@ function main() => int {
 
     let app: C.Canvas;
     if (!app.init()) { return 1; }
-    let win: C.Win* = app.createWindow("Cerquts - S2", 900, 460);
+    let win: C.Win* = app.createWindow("cerqts - S2", 900, 460);
     if (win == nullptr) { return 2; }
     let pen: C.Pen2D* = win.context2d();
 

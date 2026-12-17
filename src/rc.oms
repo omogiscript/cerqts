@@ -19,7 +19,7 @@ function main() => int {
 
     let app: C.Canvas;
     if (!app.init()) { return 1; }
-    let win: C.Win* = app.createWindow("Cerquts - S3 RC", 720, 420);
+    let win: C.Win* = app.createWindow("cerqts - S3 RC", 720, 420);
     if (win == nullptr) { return 2; }
     let pen: C.Pen2D* = win.context2d();
     let trace: [300]double;

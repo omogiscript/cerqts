@@ -28,7 +28,7 @@ function run(argc: int, argv: char**) => int {
 
     let app: C.Canvas;
     if (!app.init()) { return 1; }
-    let win: C.Win* = app.createWindow("Cerquts   (M = next demo)", 900, 520);
+    let win: C.Win* = app.createWindow("cerqts   (M = next demo)", 900, 520);
     if (win == nullptr) { return 2; }
     let pen: C.Pen2D* = win.context2d();
 

@@ -831,6 +831,10 @@ struct Board {
         for (let i: u64 = 0; i < this.parts.len; i = i + 1) {
             h = (h * 31 + (this.parts.data[i].kind as i64) + 1) & 2147483647;
             h = (h * 31 + (this.parts.data[i].cid as i64)) & 2147483647;
+            if (Lg.isProgramMemory(this.parts.data[i].kind)) {      // a new program name reloads the memory
+                h = (h * 31 + (this.parts.data[i].lbl0 as i64)) & 2147483647;
+                h = (h * 31 + (this.parts.data[i].lbl1 as i64)) & 2147483647;
+            }
             if (this.parts.data[i].kind == M.CLK) { h = (h * 31 + ((this.parts.data[i].val * 10.0) as i64)) & 2147483647; }
         }
         for (let i: u64 = 0; i < this.wires.len; i = i + 1) {
@@ -859,7 +863,11 @@ struct Board {
     // is a top-level pin's net high right now
     high(id: int) => bool {
         let on: bool = false;
-        if (this.rig.running() && id >= 0 && id < (this.lg.topNet.len as int)) { on = this.lg.read(this.lg.topNet.data[id]) == 1; }
+        if (this.rig.running() && id >= 0 && id < (this.lg.topNet.len as int)) {
+            let net: int = this.lg.topNet.data[id];
+            if (net >= 0) { on = this.lg.read(net) == 1; }
+            else if (!M.isDigital(this.parts.data[id / M.SLOTS].kind)) { on = this.rig.vAt(id) > 2.5; }   // analog wires
+        }
         return on;
     }
 
@@ -1389,7 +1397,11 @@ struct Board {
         let i: int = 0;
         while (t[i] != 0 as char) {
             let c: int = t[i] as int;
-            if (c >= 32 && c < 127 && this.textLen < 63 && (this.typing != TYPE_LABEL || this.textLen < 8)) { this.text[this.textLen] = t[i]; this.textLen = this.textLen + 1; }
+            let fileSafe: bool = true;                     // a program name becomes part of a file name
+            if (this.typing == TYPE_LABEL && this.sel >= 0 && Lg.isProgramMemory(this.parts.data[this.sel].kind)) {
+                fileSafe = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 45 || c == 95;
+            }
+            if (fileSafe && c >= 32 && c < 127 && this.textLen < 63 && (this.typing != TYPE_LABEL || this.textLen < 8)) { this.text[this.textLen] = t[i]; this.textLen = this.textLen + 1; }
             i = i + 1;
         }
         if (win.backspace() && this.textLen > 0) { this.textLen = this.textLen - 1; }
@@ -1599,7 +1611,7 @@ struct Board {
         if (!pad && win.keyPressed(257) && this.sel >= 0) {                  // Enter: type a value
             let k: int = this.parts.data[this.sel].kind;
             if (k == M.RES || k == M.CAP || k == M.XTAL || k == M.REG || k == M.CLK) { this.startTyping(TYPE_VALUE); }
-            if (k == M.PIN) { this.startTyping(TYPE_LABEL); }
+            if (k == M.PIN || Lg.isProgramMemory(k)) { this.startTyping(TYPE_LABEL); }
         }
         if (win.keyPressed(84) && this.rig.running()) { this.startTyping(TYPE_SERIAL); }   // T
     }
@@ -1625,16 +1637,24 @@ struct Board {
         return n;
     }
 
-    // projects/<name>.asm, if there is one, becomes projects/<name>.bin before a run
+    // every program named by a memory part: its .asm, if there is one, becomes its .bin before a run
     buildProgram() => bool {
-        let path: char[128];
-        let n: int = 0;
-        while (n < 127 && this.romPath[n] != 0 as char) { path[n] = this.romPath[n]; n = n + 1; }
-        path[n] = 0 as char;
-        if (n < 3) { return true; }
-        path[n - 3] = 'a'; path[n - 2] = 's'; path[n - 1] = 'm';
-        if (!Fs.exists(&path as char*)) { return true; }
-        return As.assemble(&path as char*, this.romPath, &this.asmError as char*, 128);
+        let ok: bool = true;
+        this.prepare();
+        for (let i: int = 0; i < (this.lg.inst.len as int); i = i + 1) {
+            if (ok && Lg.isProgramMemory(this.lg.inst.data[i].kind)) {
+                let l0: int = this.lg.inst.data[i].lbl0;
+                let l1: int = this.lg.inst.data[i].lbl1;
+                let from: char[128];
+                let to: char[128];
+                Lg.programPath(&this.romPath as char*, l0, l1, "asm", &from as char*);
+                Lg.programPath(&this.romPath as char*, l0, l1, "bin", &to as char*);
+                if (Fs.exists(&from as char*)) {
+                    ok = As.assemble(&from as char*, &to as char*, &this.asmError as char*, 128);
+                }
+            }
+        }
+        return ok;
     }
 
     // Run loads projects/<name>.hex when it exists, else the built-in demo
@@ -2335,7 +2355,7 @@ struct Board {
                 if (k == M.PAD) { name = "PAD"; }
                 if (k == M.SW) { name = "SW"; } if (k == M.LAMP) { name = "LAMP"; } if (k == M.RAM) { name = "RAM"; }
                 let own: char[12];
-                if (k == M.PIN) {
+                if (k == M.PIN || Lg.isProgramMemory(k)) {
                     Ch.unpackLabel(this.parts.data[i].lbl0, this.parts.data[i].lbl1, 0, &own as char*);
                     if (this.parts.data[i].lbl0 != 0) { name = &own as char*; }
                 }
@@ -2675,6 +2695,9 @@ struct Board {
         if (this.typing != TYPE_NONE) {
             let prompt: char* = "Value (Enter to set, Esc to cancel)";
             if (this.typing == TYPE_LABEL) { prompt = "Pin name, up to 8 characters (Enter to set)"; }
+            if (this.typing == TYPE_LABEL && this.sel >= 0 && Lg.isProgramMemory(this.parts.data[this.sel].kind)) {
+                prompt = "Program name, up to 8 characters. Empty = the project's main program";
+            }
             if (this.typing == TYPE_SERIAL) { prompt = "Send to serial (Enter to send, Esc to cancel)"; }
             pen.fillRoundRect(140.0, 100.0, 420.0, 52.0, 6.0, 0x1B1D26FF);
             pen.text(150.0, 108.0, prompt, 0x9A9AB0FF);

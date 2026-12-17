@@ -34,7 +34,30 @@ struct Gate {
     dirty: bool = true;         // an input changed since it was last evaluated
 }
 
+// parts that load a program file when the circuit starts
+function isProgramMemory(k: int) => bool { return k == M.RAM || k == M.ROM32; }
+
+// projects/<n>.bin, or projects/<n>.<program>.bin for a memory part with a program name. ext is "bin" or "asm"
+function programPath(rom: char*, lbl0: int, lbl1: int, ext: char*, out: char*) => void {
+    let n: int = 0;
+    while (rom[n] != 0 as char && n < 110) { out[n] = rom[n]; n = n + 1; }
+    if (n >= 4) { n = n - 4; }                        // drop ".bin"
+    if (lbl0 != 0) {
+        out[n] = '.'; n = n + 1;
+        for (let i: int = 0; i < 8; i = i + 1) {
+            let word: int = lbl0;
+            if (i >= 4) { word = lbl1; }
+            let c: int = (word >> ((i % 4) * 8)) & 255;
+            if (c != 0) { out[n] = c as char; n = n + 1; }
+        }
+    }
+    out[n] = '.'; n = n + 1;
+    for (let i: int = 0; i < 3; i = i + 1) { out[n] = ext[i]; n = n + 1; }
+    out[n] = 0 as char;
+}
+
 struct Block {
+    lbl0: int = 0; lbl1: int = 0;     // program name of a memory part
     kind: int = 0;
     p: int[32];                 // net of each pin, -1 = not used
     top: int = -1;              // top-level part index, -1 = inside a chip
@@ -183,8 +206,10 @@ struct Logic {
         }
     }
 
-    loadRom(mem: u8*, size: int) => void {
-        let f: void* = CIO.fopen(this.romPath, "rb");
+    loadRom(mem: u8*, size: int, lbl0: int, lbl1: int) => void {
+        let path: char[128];
+        programPath(this.romPath, lbl0, lbl1, "bin", &path as char*);
+        let f: void* = CIO.fopen(&path as char*, "rb");
         if (f != nullptr) { CIO.fread(mem as void*, 1, size as u64, f); CIO.fclose(f); }
     }
 
@@ -196,6 +221,7 @@ struct Logic {
                 m.mem = CMem.calloc(MEM_SIZE as u64, 1) as u8*;
                 this.blocks[this.blockN] = m;
             }
+            m.lbl0 = this.inst.data[n].lbl0; m.lbl1 = this.inst.data[n].lbl1;
             m.kind = kind; m.top = top; m.inst = n; m.state = 0; m.next = 0; m.last = 0;
             let out: int = M.outStart(kind);
             if (kind == M.RAM) { out = 16; }
@@ -539,8 +565,8 @@ struct Logic {
             let m: Block* = this.blocks[r];
             m.last = 0; m.state = 0; m.next = 0;
             for (let a: int = 0; a < MEM_SIZE; a = a + 1) { m.mem[a] = 0 as u8; }
-            if (m.kind == M.RAM) { this.loadRom(m.mem, 256); }
-            if (m.kind == M.ROM32) { this.loadRom(m.mem, MEM_SIZE); }
+            if (m.kind == M.RAM) { this.loadRom(m.mem, 256, m.lbl0, m.lbl1); }
+            if (m.kind == M.ROM32) { this.loadRom(m.mem, MEM_SIZE, m.lbl0, m.lbl1); }
         }
     }
 }

@@ -32,6 +32,19 @@ function copyFile(from: char*, to: char*) => bool {
     return ok;
 }
 
+// replaces the file with `text`
+function writeText(path: char*, text: char*) => bool {
+    let ok: bool = false;
+    let f: void* = CIO.fopen(path, "wb");
+    if (f != nullptr) {
+        let n: u64 = 0;
+        while (text[n] != 0 as char) { n = n + 1; }
+        ok = (CIO.fwrite(text as void*, 1, n, f) as u64) == n;
+        CIO.fclose(f);
+    }
+    return ok;
+}
+
 struct Builder {
     child: Proc.Child;
     busy: bool = false;

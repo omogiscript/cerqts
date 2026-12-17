@@ -221,7 +221,7 @@ function assemble(from: char*, to: char*, message: char*, size: int) => bool {
     else { a.fail("could not read the file"); }
     a.pass(src, false, out);
     if (!a.bad) { a.pass(src, true, out); }
-    if (!a.bad) {
+    if (!a.bad && a.top > 0) {            // a file with no code must not wipe an existing .bin
         let w: void* = CIO.fopen(to, "wb");
         if (w != nullptr) { CIO.fwrite(out as void*, 1, a.top as u64, w); CIO.fclose(w); }
         else { a.fail("could not write the .bin file"); }

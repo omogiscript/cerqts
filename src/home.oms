@@ -43,7 +43,7 @@ struct Home {
 
         let page: UI.Node* = this.ui.root().box();
         page.setAttr("class", "page");
-        let t: UI.Node* = page.label("Cerquts");
+        let t: UI.Node* = page.label("cerqts");
         t.setAttr("class", "title");
         let s: UI.Node* = page.paragraph("Arduino circuit simulator");
         s.setAttr("class", "dim");
