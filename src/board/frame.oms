@@ -68,6 +68,9 @@
             if (k == M.ATMEGA) { col = 0x202226FF; label = "328P"; }
             if (k == M.XTAL) { col = 0x8E93A8FF; label = "XT"; }
             if (k == M.REG) { col = 0x7A2E2EFF; label = "REG"; }
+            if (k == M.SUPPLY) { col = 0x2E6B3AFF; label = "DC"; }
+            if (k == M.DIODE) { col = 0x202226FF; label = "D"; }
+            if (k == M.USB) { col = 0x6B7080FF; label = "USB"; }
             if (M.isDigital(k)) { col = 0x26304AFF; label = ""; }
             if (k == M.SUB) { col = 0x202226FF; }
             if ((k == M.SW && this.parts.data[i].down) || (k == M.KEY && this.rig.running() && this.high(i * M.SLOTS))) { col = 0x2E7D4FFF; }
@@ -216,7 +219,7 @@
                     pen.text(x - 18.0, y + 10.0, st, 0xB0B4C8FF);
                 }
             }
-            if (k == M.RES || k == M.CAP || k == M.XTAL || k == M.REG || k == M.CLK) {
+            if (k == M.RES || k == M.CAP || k == M.XTAL || k == M.REG || k == M.SUPPLY || k == M.CLK) {
                 let t: char[24];
                 fmtVal(k, this.parts.data[i].val as double, &t as char*);
                 pen.text(x - w, y + h + 4.0, &t as char*, 0xB0B4C8FF);

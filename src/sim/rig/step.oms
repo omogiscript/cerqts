@@ -45,8 +45,12 @@
             if (k == M.REG && this.regI.data[i] >= 0) {
                 let v: double = parts.data[i].val as double;
                 if (v < 0.5) { v = 0.5; }
-                this.ckt.val[this.regI.data[i]] = v;      // 1 ohm in series: V / 1 ohm
-                this.ckt.val[this.regR.data[i]] = 1.0;
+                this.ckt.val[this.regI.data[i]] = v;
+            }
+            if (k == M.SUPPLY && e >= 0) {
+                let v: double = parts.data[i].val as double;
+                if (v < 0.0) { v = 0.0; }
+                this.ckt.val[e] = v / 0.1;
             }
             if (e >= 0) {
                 let v: double = parts.data[i].val as double;
@@ -93,7 +97,7 @@
         if (took < 1) { took = 1; }
         this.simNs = this.simNs + took;
 
-        this.drivePins(c, this.chipKind, this.live, span, &this.drvI as int*, &this.drvR as int*, &this.hiPrev as i64*);
+        this.drivePins(c, this.chipKind, this.supplyOf(this.chip, this.chipKind), this.live, span, &this.drvI as int*, &this.drvR as int*, &this.hiPrev as i64*);
 
         // the extra chips run for the same stretch of time
         for (let j: int = 0; j < this.sides; j = j + 1) {
@@ -108,7 +112,7 @@
                 if (s.target > sc.cycles) { sc.run(s.target); }
             }
             s.span = sc.cycles - had;
-            this.drivePins(sc, s.kind, s.live && s.sess.running, s.span, &s.drvI as int*, &s.drvR as int*, &s.hiPrev as i64*);
+            this.drivePins(sc, s.kind, this.supplyOf(s.part, s.kind), s.live && s.sess.running, s.span, &s.drvI as int*, &s.drvR as int*, &s.hiPrev as i64*);
         }
 
         this.decode();
@@ -143,6 +147,15 @@
                         if (this.lg.read(net) == 1) { this.ckt.val[this.brI.data[j]] = 5.0 / 25.0; }
                     }
                 }
+            }
+        }
+
+        // USB power gives way to VIN, as of the last solve
+        for (let i: int = 0; i < this.nparts; i = i + 1) {
+            if (this.kind.data[i] == M.USB && this.regI.data[i] >= 0) {
+                let v: double = parts.data[i].val as double;
+                if (this.vAt(i * M.SLOTS) > 6.6) { v = 0.0; }
+                this.ckt.val[this.regI.data[i]] = v;
             }
         }
 
@@ -193,7 +206,7 @@
         }
 
         // pin voltages back into the chips
-        if (this.live) { this.sensePins(c, this.chipKind, &this.pinNode as int*, &this.lastIn as int*); }
+        if (this.live) { this.sensePins(c, this.chip, this.chipKind, &this.pinNode as int*, &this.lastIn as int*); }
         for (let j: int = 0; j < this.sides; j = j + 1) {
             let s: Side* = this.side.data[j];
             let sc: Cpu.Avr* = &s.sess.cpu;
@@ -207,7 +220,7 @@
                 }
                 s.live = up;
             }
-            if (s.live && s.sess.running) { this.sensePins(sc, s.kind, &s.pinNode as int*, &s.lastIn as int*); }
+            if (s.live && s.sess.running) { this.sensePins(sc, s.part, s.kind, &s.pinNode as int*, &s.lastIn as int*); }
         }
 
         if (this.probeNode >= 0) {

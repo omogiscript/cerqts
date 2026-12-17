@@ -23,7 +23,7 @@ The counters only count up, so there is no left or up yet. That is intentional a
 | **NOT** | Inverts B so the screen draws dark while B is held. |
 | **Clock** | ~100 Hz; clocks the screen write-enable so each move sticks. |
 | **Screen 64** | 64×64, 4 shades. Writes pixel at X,Y when WE rises. |
-| **5V regulator + Ground** | Power for the gamepad chip. |
+| **Power supply (5 V) + Ground** | Power for the gamepad chip. |
 
 ## How to extend it
 

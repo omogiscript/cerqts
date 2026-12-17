@@ -159,6 +159,9 @@
             } else if (k == M.REG) {
                 this.snapshot();
                 this.parts.data[this.sel].val = stepReg(this.parts.data[this.sel].val as double, dir) as float;
+            } else if (k == M.SUPPLY) {
+                this.snapshot();
+                this.parts.data[this.sel].val = stepSupply(this.parts.data[this.sel].val as double, dir) as float;
             } else if (k == M.CLK) {
                 this.snapshot();
                 let v: double = this.parts.data[this.sel].val as double;

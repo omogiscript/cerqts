@@ -18,6 +18,7 @@ function partName(k: int) => char* {
     if (k == M.RAM32) { s = "RAM 32K"; } if (k == M.SCREEN) { s = "Screen 64x64"; }
     if (k == M.LCD) { s = "Screen 160x144"; }
     if (k == M.JOY) { s = "Joystick"; }
+    if (k == M.SUPPLY) { s = "Power supply"; } if (k == M.DIODE) { s = "Diode"; } if (k == M.USB) { s = "USB power"; }
     if (k == M.KEY) { s = "Key"; }
     return s;
 }
@@ -38,7 +39,10 @@ function brief(k: int) => char* {
     if (k == M.HC595) { s = "Shift register: serial in, 8 outputs."; }
     if (k == M.ATMEGA) { s = "The bare chip. Needs power; add a crystal for speed."; }
     if (k == M.XTAL) { s = "Sets the clock speed of a bare ATmega328P."; }
-    if (k == M.REG) { s = "Gives a steady supply voltage."; }
+    if (k == M.REG) { s = "Steady output from a higher input. Needs IN and GND."; }
+    if (k == M.SUPPLY) { s = "A DC source. Up/Down or Enter sets the volts."; }
+    if (k == M.DIODE) { s = "Current flows from A to K only."; }
+    if (k == M.USB) { s = "5 V from a computer. Off when VIN is above 6.6 V."; }
     if (k == M.PIN) { s = "Becomes a pin of your chip. Enter names it."; }
     if (k == M.SUB) { s = "A chip you made. Edit its project to change it."; }
     if (k == M.NAND) { s = "Output is 0 only when both inputs are 1."; }

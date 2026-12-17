@@ -94,8 +94,7 @@ struct Rig {
     paused: bool = false;        // running, but time only moves through stepInsn / stepClock
     simNs: i64 = 0;              // simulated time since Run
     live: bool = true;           // bare chip: VCC and GND on separate nets with 4 V or more across them, and RESET not held low
-    regI: L.List<int>;              // regulator output source element of a part, -1 = none
-    regR: L.List<int>;
+    regI: L.List<int>;              // solver element of a regulator or USB power part, -1 = none
     lg: Lg.Logic*;               // the digital side, set by the board; its bridges join gates to this circuit
     brI: L.List<int>;                // per bridge: Norton source driven by a gate output, -1 = the gate side only listens
     brR: L.List<int>;

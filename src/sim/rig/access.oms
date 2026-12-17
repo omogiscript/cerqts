@@ -4,7 +4,7 @@
         while ((this.kind.len as int) < n) {
             this.kind.push(-1); this.elem.push(-1); this.elem2.push(-1); this.joyYa.push(-1); this.joyYb.push(-1); this.joySw.push(-1); this.meterOf.push(-1); this.angle.push(90);
             this.hz.push(0); this.powered.push(false); this.dev.push(-1); this.ledAcc.push(0.0); this.ledLvl.push(0.0);
-            this.regI.push(-1); this.regR.push(-1);
+            this.regI.push(-1);
             for (let s: int = 0; s < 8; s = s + 1) { this.seg.push(-1); this.segAcc.push(0.0); this.segLvl.push(0.0); }
         }
     }

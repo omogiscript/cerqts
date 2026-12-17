@@ -65,7 +65,7 @@ function baseHalfW(k: int) => float {
     if (k == M.POT) { w = 36.0; }
     if (k == M.JOY) { w = 40.0; }
     if (k == M.ATMEGA) { w = 24.0; }
-    if (k == M.REG) { w = 30.0; }
+    if (k == M.REG || k == M.USB) { w = 30.0; }
     if (M.isDigital(k)) { w = 28.0; }
     if (k == M.PIN) { w = 14.0; }
     if (k == M.RAM) { w = 40.0; }
@@ -89,7 +89,7 @@ function baseHalfH(k: int, bits: int) => float {
     if (k == M.JOY) { h = 36.0; }
     if (k == M.BTN) { h = 14.0; }
     if (k == M.ATMEGA) { h = 100.0; }
-    if (k == M.REG) { h = 20.0; }
+    if (k == M.REG || k == M.USB) { h = 20.0; }
     if (M.isDigital(k)) { h = 22.0; }
     if (k == M.PIN) { h = 14.0; }
     if (k == M.RAM) { h = 122.0; }
@@ -117,7 +117,7 @@ function pinDx(k: int, n: int, bits: int) => float {
     if (k == M.STRIP) { dx = -80.0; }
     if (k == M.HC595) { dx = -32.0; if (n >= 3 && n <= 10) { dx = 32.0; } }
     if (k == M.ATMEGA) { dx = -24.0; if (n >= 14) { dx = 24.0; } }     // DIP: pins 1..14 down the left, 15..28 up the right
-    if (k == M.REG) { dx = -30.0; if (n == 1) { dx = 0.0; } if (n == 2) { dx = 30.0; } }
+    if (k == M.REG || k == M.USB) { dx = -30.0; if (n == 1) { dx = 0.0; } if (n == 2) { dx = 30.0; } }
     if (k == M.PIN) { dx = 0.0; }          // the part is the connector
     if (M.isDigital(k) && k != M.PIN) {
         dx = -28.0;
@@ -143,7 +143,7 @@ function pinDy(k: int, n: int, bits: int) => float {
         dy = -91.0 + (n as float) * 14.0;
         if (n >= 14) { dy = 91.0 - ((n - 14) as float) * 14.0; }
     }
-    if (k == M.REG && n == 1) { dy = 20.0; }
+    if ((k == M.REG || k == M.USB) && n == 1) { dy = 20.0; }
     if (k == M.SEG7) {
         dy = -40.0 + (n as float) * 20.0;
         if (n >= 5) { dy = -30.0 + ((n - 5) as float) * 20.0; }
@@ -235,6 +235,14 @@ function packLabel(s: char*, from: int) => int {
     return out;
 }
 
+// supply voltages stepped with the arrow keys
+function stepSupply(v: double, dir: int) => double {
+    let out: double = v + (dir as double) * 0.5;
+    if (out < 0.0) { out = 0.0; }
+    if (out > 24.0) { out = 24.0; }
+    return out;
+}
+
 function stepReg(v: double, dir: int) => double {
     let out: double = 3.3;
     if (dir > 0) { out = 5.0; }
@@ -245,7 +253,7 @@ function fmtVal(k: int, v: double, out: char*) => void {
     if (k == M.XTAL) {
         if (v >= 1000000.0) { Io.snprintf(out, 24, "%.3f MHz", v / 1000000.0); }
         else { Io.snprintf(out, 24, "%.1f kHz", v / 1000.0); }
-    } else if (k == M.REG) {
+    } else if (k == M.REG || k == M.SUPPLY || k == M.USB) {
         Io.snprintf(out, 24, "%.1f V", v);
     } else if (k == M.CLK) {
         Io.snprintf(out, 24, "%.1f Hz", v);
@@ -304,6 +312,7 @@ function clampValue(k: int, v: double) => double {
     if (k == M.CAP) { if (out < 0.000000000001) { out = 0.000000000001; } if (out > 0.01) { out = 0.01; } }
     if (k == M.XTAL) { if (out < 1000.0) { out = 1000.0; } if (out > 24000000.0) { out = 24000000.0; } }
     if (k == M.CLK) { if (out < 0.1) { out = 0.1; } if (out > 20000.0) { out = 20000.0; } }
+    if (k == M.SUPPLY) { if (out > 24.0) { out = 24.0; } }
     if (k == M.REG) { if (out < 1.0) { out = 1.0; } if (out > 12.0) { out = 12.0; } }
     return out;
 }

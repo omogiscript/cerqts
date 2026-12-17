@@ -116,7 +116,7 @@
     }
 
     // a chip's outputs and pull-ups become sources
-    drivePins(c: Cpu.Avr*, k: int, live: bool, span: i64, drvI: int*, drvR: int*, hiPrev: i64*) => void {
+    drivePins(c: Cpu.Avr*, k: int, vcc: double, live: bool, span: i64, drvI: int*, drvR: int*, hiPrev: i64*) => void {
         for (let p: int = 0; p < 32; p = p + 1) {
             let e: int = drvI[p];
             let port: int = M.slotPort(k, p);
@@ -132,10 +132,10 @@
                 } else if ((ddr & (1 << bit)) != 0) {
                     let duty: double = 0.0;
                     if (span > 0) { duty = ((hi - hiPrev[p]) as double) / (span as double); }
-                    this.ckt.val[e] = 5.0 * duty / 25.0;
+                    this.ckt.val[e] = vcc * duty / 25.0;
                     this.ckt.val[drvR[p]] = 25.0;
                 } else if ((prt & (1 << bit)) != 0) {
-                    this.ckt.val[e] = 5.0 / 30000.0;
+                    this.ckt.val[e] = vcc / 30000.0;
                     this.ckt.val[drvR[p]] = 30000.0;
                 } else {
                     this.ckt.val[e] = 0.0;
@@ -146,13 +146,35 @@
         }
     }
 
+    // supply voltage of chip part at: VCC to GND for a bare chip, 5 V for the old built-in Uno
+    supplyOf(at: int, k: int) => double {
+        if (k != M.ATMEGA || at < 0) { return 5.0; }
+        let v: double = this.vAt(at * M.SLOTS + M.CH_VCC) - this.vAt(at * M.SLOTS + M.CH_GND);
+        if (v < 0.0) { v = 0.0; }
+        if (v > 6.0) { v = 6.0; }
+        return v;
+    }
+
+    // ADC reference picked by REFS1:0 in ADMUX: 0 = AREF pin, 1 = AVCC, 3 = internal 1.1 V
+    adcRef(c: Cpu.Avr*, at: int, k: int) => double {
+        if (k != M.ATMEGA) { return 5.0; }
+        let sel: int = ((c.DATA[0x7C] as int) >> 6) & 3;
+        if (sel == 3) { return 1.1; }
+        if (sel == 0) { return this.vAt(at * M.SLOTS + M.CH_AREF); }
+        let v: double = this.vAt(at * M.SLOTS + M.CH_AVCC);
+        if (v < 0.5) { v = this.supplyOf(at, k); }
+        return v;
+    }
+
     // pin voltages back into a chip
-    sensePins(c: Cpu.Avr*, k: int, pinNode: int*, lastIn: int*) => void {
+    sensePins(c: Cpu.Avr*, at: int, k: int, pinNode: int*, lastIn: int*) => void {
+        let half: double = this.supplyOf(at, k) * 0.5;
+        let ref: double = this.adcRef(c, at, k);
         for (let p: int = 0; p < 32; p = p + 1) {
             let port: int = M.slotPort(k, p);
             if (port >= 0 && pinNode[p] >= 0) {
                 let hv: int = 0;
-                if (this.ckt.volt(pinNode[p]) > 2.5) { hv = 1; }
+                if (this.ckt.volt(pinNode[p]) > half) { hv = 1; }
                 if (hv != lastIn[p]) { c.drivePin(port, M.slotBit(k, p), hv == 1); lastIn[p] = hv; }
             }
             let ch: int = M.slotAnalog(k, p);
@@ -160,7 +182,8 @@
                 let node: int = pinNode[p];
                 let code: int = 0;
                 if (node >= 0) {
-                    code = (this.ckt.volt(node) * 1023.0 / 5.0) as int;
+                    if (ref < 0.1) { code = 1023; }
+                    else { code = (this.ckt.volt(node) * 1023.0 / ref) as int; }
                     if (code < 0) { code = 0; }
                     if (code > 1023) { code = 1023; }
                 }
@@ -177,7 +200,7 @@
         this.nparts = np;
         for (let p: int = 0; p < 32; p = p + 1) { this.drvI[p] = -1; this.drvR[p] = -1; this.pinNode[p] = -1; this.lastIn[p] = -1; this.hiPrev[p] = 0; }
         this.grow(np);
-        for (let i: int = 0; i < np; i = i + 1) { this.elem.data[i] = -1; this.elem2.data[i] = -1; this.joyYa.data[i] = -1; this.joyYb.data[i] = -1; this.joySw.data[i] = -1; this.kind.data[i] = -1; this.ledAcc.data[i] = 0.0; this.meterOf.data[i] = -1; this.hz.data[i] = 0; this.powered.data[i] = false; this.regI.data[i] = -1; this.regR.data[i] = -1; this.dev.data[i] = -1; }
+        for (let i: int = 0; i < np; i = i + 1) { this.elem.data[i] = -1; this.elem2.data[i] = -1; this.joyYa.data[i] = -1; this.joyYb.data[i] = -1; this.joySw.data[i] = -1; this.kind.data[i] = -1; this.ledAcc.data[i] = 0.0; this.meterOf.data[i] = -1; this.hz.data[i] = 0; this.powered.data[i] = false; this.regI.data[i] = -1; this.dev.data[i] = -1; }
         for (let i: int = 0; i < np * 8; i = i + 1) { this.seg.data[i] = -1; this.segAcc.data[i] = 0.0; this.segLvl.data[i] = 0.0; }
         this.meters = 0;
         this.chip = -1; this.chipKind = -1;
@@ -251,16 +274,27 @@
                         }
                     }
                 }
-            } else if (k == M.REG) {
-                // ideal source with 1 ohm in series at OUT; needs its GND pin on ground. IN is ignored for now
+            } else if (k == M.REG || k == M.USB) {
+                // needs its GND pin on ground. A regulator takes its current from IN; USB has its own source
                 if (this.nl.root(b + 1) == this.nl.groundRoot()) {
                     let node: int = this.nl.nodeOf(b + 2);
                     if (node > 0) {
-                        let ci: int = this.ckt.add(4, node, 0, 0.0);
-                        let cr: int = this.ckt.add(0, node, 0, 1.0);
-                        if (ci >= 0 && cr >= 0) { this.regI.data[i] = ci; this.regR.data[i] = cr; } else { full = true; }
+                        let e: int = this.ckt.add(10, node, this.nl.nodeOf(b), 0.0);
+                        if (k == M.USB) { this.ckt.setReg(e, 0.0, 0.5, 0.3, true); }
+                        else if (parts.data[i].lbl0 == 1) { this.ckt.setReg(e, 0.3, 0.15, 0.1, false); }
+                        else {
+                            this.ckt.setReg(e, 1.1, 1.0, 0.05, false);
+                            // a 1117 draws a few mA just by being powered
+                            if (this.ckt.add(0, this.nl.nodeOf(b), 0, 1800.0) < 0) { full = true; }
+                        }
+                        this.regI.data[i] = e;
                     }
                 }
+            } else if (k == M.SUPPLY) {
+                // a source with 0.1 ohm in series, as a current source and resistor across its two pins
+                this.elem.data[i] = this.ckt.add(4, this.nl.nodeOf(b), this.nl.nodeOf(b + 1), 0.0);
+                this.elem2.data[i] = this.ckt.add(0, this.nl.nodeOf(b), this.nl.nodeOf(b + 1), 0.1);
+            } else if (k == M.DIODE) { this.elem.data[i] = this.ckt.add(3, this.nl.nodeOf(b), this.nl.nodeOf(b + 1), 0.0);
             } else if ((k == M.UNO || k == M.ATMEGA) && i == this.chip) {
                 if (!this.addDrivers(i, k, &this.pinNode as int*, &this.drvI as int*, &this.drvR as int*)) { full = true; }
             } else if (k == M.UNO || k == M.ATMEGA) {

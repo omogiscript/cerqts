@@ -313,3 +313,10 @@ Memory contents: raw bytes in projects/<name>.bin (RAM 256 and ROM 32K).
   removed. M.UNO (kind 0) stays in model.oms so numbers do not move, and the simulator still has its M.UNO
   branches (rig/wiring, netlist, logic, controls): dead code, remove them in a later patch. Get an Uno from the
   Chips tab (uno_board). Not compiled. Sent, waiting for a run.
+
+  cerqts-power.patch (17 Dec, on 6c75b46): realistic Uno power path. New parts Power supply (43), Diode (44),
+  USB power (45). The regulator uses IN now (dropout, current limit, input current; spice kind 10). uno_board has
+  pins 22..29 = 3V3, VIN, IOREF, AREF, RESET, GND, GND, JACK (0..21 unchanged), separate power and analog
+  headers in real order, D0..D13 in real order, diode JACK -> VIN, 5 V and 3.3 V regulators, USB that switches
+  off above 6.6 V on VIN, 10 k RESET pull-up. ATmega output, input threshold and ADC reference follow its supply
+  and ADMUX. An old saved regulator with nothing on IN now gives no output. Not compiled. Sent, waiting for a run.

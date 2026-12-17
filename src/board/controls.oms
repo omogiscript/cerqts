@@ -185,7 +185,7 @@
         if (this.hit(win, 73)) { this.inspecting = !this.inspecting; }  // I: inspector
         if (this.hit(win, 257) && this.sel >= 0) {                  // Enter: type a value
             let k: int = this.parts.data[this.sel].kind;
-            if (k == M.RES || k == M.CAP || k == M.XTAL || k == M.REG || k == M.CLK) { this.startTyping(TYPE_VALUE); }
+            if (k == M.RES || k == M.CAP || k == M.XTAL || k == M.REG || k == M.SUPPLY || k == M.CLK) { this.startTyping(TYPE_VALUE); }
             if (bindable(k)) { this.startTyping(TYPE_KEY); this.note = "Press a key or a combination such as Ctrl+A (Backspace: none, Esc: cancel)"; }
             if (k == M.PIN || Lg.isProgramMemory(k)) { this.startTyping(TYPE_LABEL); }
         }
