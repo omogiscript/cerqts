@@ -336,7 +336,7 @@ struct App {
     }
 
     openCode() => void {
-        if (!this.build.busy) { this.build.setProject(&this.current as char*); }
+        if (!this.build.busy) { this.build.setProject(&this.current as char*, this.board.chipNumber()); }
         this.canBuild = Hs.canBuild();
         this.toolsOk = this.canBuild && Hs.cliFound();
         if (this.build.ensureSketch()) {
@@ -383,7 +383,12 @@ struct App {
             pen.text(16.0, top + (row as float) * 16.0, &line as char*, color);
         }
 
-        if (!this.editor.ok) { pen.text(300.0, 17.0, "Sketch not loaded. Use Open in editor.", 0xFF8A80FF); }
+        if (this.build.chip > 1) {
+            let which: char[32];
+            Io.snprintf(&which as char*, 32, "Sketch for chip %d", this.build.chip);
+            pen.text(300.0, 30.0, &which as char*, 0xFFD54FFF);
+        }
+        if (!this.editor.ok) { pen.text(300.0, 8.0, "Sketch not loaded. Use Open in editor.", 0xFF8A80FF); }
 
         // right-hand buttons are laid out from the right edge, left of the window buttons, each as wide as its label
         let right: float = W - 146.0;

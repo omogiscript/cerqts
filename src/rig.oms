@@ -101,6 +101,7 @@ struct Rig {
     side: Side*[3];
     sides: int = 0;
     hexPath: char[128];          // the first chip's HEX file, empty = built-in demo
+    base: char[128];             // projects/<name>.hex, whether or not that file exists
 
     // a Rig inside a Board may not get its field defaults, so a clock of 0 falls back to the Uno's 16 MHz
     // (with 0 the CPU would be asked to run 0 cycles per slice and never move)
@@ -222,18 +223,18 @@ struct Rig {
     loadSide(s: Side*, n: int) => void {
         let path: char[160];
         let len: int = 0;
-        while (len < 127 && this.hexPath[len] != 0 as char) { len = len + 1; }
+        while (len < 127 && this.base[len] != 0 as char) { len = len + 1; }
         let own: bool = false;
         if (len > 4) {
             let stem: char[128];
-            for (let k: int = 0; k < len - 4; k = k + 1) { stem[k] = this.hexPath[k]; }
+            for (let k: int = 0; k < len - 4; k = k + 1) { stem[k] = this.base[k]; }
             stem[len - 4] = 0 as char;
             Io.snprintf(&path as char*, 160, "%s.chip%d.hex", &stem as char*, n);
             own = Fs.exists(&path as char*);
         }
         let ok: bool = false;
         if (own) { ok = s.sess.start(&path as char*); }
-        else if (len > 0) { ok = s.sess.start(&this.hexPath as char*); }
+        else if (this.hexPath[0] != 0 as char) { ok = s.sess.start(&this.hexPath as char*); }
         else { ok = s.sess.start(nullptr); }
     }
 

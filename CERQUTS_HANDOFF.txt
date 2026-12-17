@@ -39,7 +39,8 @@ Patches on top of it, in order:
                               - applied
   cerquts-routing.patch       square wires go round parts - applied, works, fast
   cerquts-cores.patch         up to 4 AVR chips in one circuit
-                              - sent, waiting for a run
+                              - pushed
+  cerquts-chipcode.patch      Code/Build for chips 2-4 - sent, waiting for a run
 Once the last one works, commit and push.
 
 
@@ -86,8 +87,8 @@ Memory contents: raw bytes in projects/<name>.bin (RAM 256 and ROM 32K).
 - Chip 1 is the first Uno or ATmega placed. Only it has the serial monitor, T,
   servo, buzzer, OLED, LED strip and 74HC595.
 - Chips 2-4 load projects/<name>.chip2.hex (chip3, chip4), else chip 1's HEX.
-  Select one to see it in the inspector. No Build button for them yet. Their HEX is only
-  read once chip 1 has a HEX of its own.
+  Select one to see it in the inspector, or press Code to
+  write and build its sketch (projects/sketches/s_<name>.chip2).
 - Only parts placed directly in a chip can show on its face.
 - Deleting a Chip pin shifts the positions of later pins on the face.
 - Shape text does not scale or rotate.
@@ -105,5 +106,5 @@ Memory contents: raw bytes in projects/<name>.bin (RAM 256 and ROM 32K).
   1. A GIF for the README (needs the app running).
   2. Faster logic core, when bigger computers feel slow.
   3. Better wire routing, if the current one is not enough.
-  4. A sketch and Build button for chips 2-4.
+  4. Serial monitor for the selected chip.
   5. Game Boy work: built-in CPU part, 160x144 screen, buttons, ROM picking.

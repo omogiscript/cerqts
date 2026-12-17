@@ -1587,6 +1587,20 @@ struct Board {
         if (win.keyPressed(84) && this.rig.running()) { this.startTyping(TYPE_SERIAL); }   // T
     }
 
+    // which chip Code edits: the selected Uno or ATmega, counted in the order they were placed, else 1
+    chipNumber() => int {
+        if (this.sel < 0 || this.sel >= (this.parts.len as int)) { return 1; }
+        let k: int = this.parts.data[this.sel].kind;
+        if (k != M.UNO && k != M.ATMEGA) { return 1; }
+        let n: int = 1;
+        for (let i: int = 0; i < this.sel; i = i + 1) {
+            let other: int = this.parts.data[i].kind;
+            if (other == M.UNO || other == M.ATMEGA) { n = n + 1; }
+        }
+        if (n > 4) { n = 1; }
+        return n;
+    }
+
     // Run loads projects/<name>.hex when it exists, else the built-in demo
     toggle() => void {
         if (this.rig.running()) { this.rig.stop(); }
@@ -1594,6 +1608,7 @@ struct Board {
             this.lg.reset();                     // power-on: flip-flops cleared, ROM file re-read
             let ok: bool = false;
             this.note = "";
+            Io.snprintf(&this.rig.base as char*, 128, "%s", &this.hexPath as char*);   // names the extra chips' HEX files
             if (this.hexPath[0] != 0 as char && Fs.exists(&this.hexPath as char*)) {
                 ok = this.rig.start(&this.hexPath as char*);
                 this.fw = &this.hexPath as char*;

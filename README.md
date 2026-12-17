@@ -31,7 +31,7 @@ Build and run `src/main.oms` with the OmniScript engine, from the repository roo
 
 ## More than one chip
 
-Place a second Uno or ATmega328P and wire it up. The first chip placed uses the project's sketch. Chips 2 to 4 load `projects/<name>.chip2.hex` (`chip3`, `chip4`), or the first chip’s program if there is no such file. Build the first chip’s sketch first: without its HEX, every chip runs the built-in demo. Select a chip to see it in the inspector. The serial monitor and the servo, buzzer, display, LED strip and shift register work with the first chip only.
+Place a second Uno or ATmega328P and wire it up. The first chip placed uses the project's sketch. Chips 2 to 4 load `projects/<name>.chip2.hex` (`chip3`, `chip4`), or the first chip’s program if there is no such file. To write a chip’s sketch, select it and press **Code**, then **Build**. With nothing selected, **Code** edits the first chip’s sketch. Select a chip to see it in the inspector. The serial monitor and the servo, buzzer, display, LED strip and shift register work with the first chip only.
 
 ## Keys
 
