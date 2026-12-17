@@ -1,4 +1,4 @@
-// src/editor.oms -- the sketch editor: textkit's EditorView plus what the app needs around it. NOT compiled or run yet.
+// src/editor.oms -- the sketch editor: textkit's EditorView plus what the app needs around it.
 module C = import "standard/1/Canvas.oms";
 module TK = import "textkit_oms";
 

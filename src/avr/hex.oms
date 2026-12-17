@@ -1,7 +1,7 @@
 // src/avr/hex.oms -- Intel HEX loader. Writes bytes into the core's flash through Avr.poke().
 // Returns the number of data bytes loaded, or a negative error: -1 bad character, -2 bad checksum, -3 truncated line,
 // -4 unsupported record. Records 02/04 (extended addresses) are rejected: an ATmega328P image never needs them.
-// NOT compiled or run yet.
+//
 module Cpu = import "cpu.oms";
 module Fio = import "standard/1/FileIo.oms";
 

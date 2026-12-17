@@ -1,4 +1,4 @@
-// src/help.oms -- names, one-line descriptions and the help pages. Text only. NOT compiled or run yet.
+// src/help.oms -- names, one-line descriptions and the help pages. Text only.
 module M = import "model.oms";
 
 function partName(k: int) => char* {
@@ -107,6 +107,7 @@ function topicLine(t: int, n: int) => char* {
         if (n == 2) { s = "Ctrl+Z undo    Ctrl+Y redo    Ctrl+S save"; }
         if (n == 3) { s = "Drag empty space: pan    Wheel: zoom    F: show all"; }
         if (n == 4) { s = "P probe a pin    T send serial text    H help"; }
+        if (n == 5) { s = "Arrows: scroll    W: straight or square wires"; }
     }
     return s;
 }

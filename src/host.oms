@@ -1,5 +1,5 @@
 // src/host.oms -- everything that differs between operating systems: where the compiler is, how to run it,
-// how to open a file in an editor, and the first-run installer for the Arduino tools. NOT compiled or run yet.
+// how to open a file in an editor, and the first-run installer for the Arduino tools.
 // The OS is found at run time (the language has no conditional compilation): Windows sets the OS variable,
 // Android has /system/bin/sh, anything else is treated as Linux/macOS.
 // Android cannot compile sketches (see canBuild); everything else needs arduino-cli.

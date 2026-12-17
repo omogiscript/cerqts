@@ -1,5 +1,5 @@
 // src/chip.oms -- when a bare ATmega328P runs, and at what clock. Pure functions: no solver, no drawing.
-// NOT compiled or run yet. Voltages are in volts, measured between the chip's own pins.
+// Voltages are in volts, measured between the chip's own pins.
 const MIN_VCC: double = 4.0;
 const MAX_VCC: double = 5.5;
 const INTERNAL_HZ: i64 = 8000000;     // internal RC oscillator (CKSEL factory default); the Uno bootloader fuses use the crystal

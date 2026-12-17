@@ -1,0 +1,52 @@
+# Cerquts
+
+A circuit simulator written in OmniScript, for people building their own Arduinos and computers. Draw a circuit, write a sketch and run both together. The Arduino is a prebuilt part, and you can make your own chips, CPUs and consoles inside the app.
+
+## Running it
+
+Build and run `src/main.oms` with the OmniScript engine, from the repository root (the app looks for `examples/`, `chips/` and `projects/` there). Building sketches needs `arduino-cli`; the app offers to install it.
+
+## First circuit
+
+1. On the home screen, copy an example such as `blink`.
+2. Press **Code**, then **Build**, and go back to the circuit.
+3. Press **Run** (or Space).
+
+`computer8` is an 8-bit computer made from logic parts. It runs without a sketch; see [examples/computer8.md](examples/computer8.md).
+
+## What works
+
+| Area | What you get | State |
+| --- | --- | --- |
+| Editor | Place, wire, buses, multi-select, copy and paste, undo and redo, save and load | Works |
+| Sketches | Code view, build to HEX, serial monitor | Works |
+| AVR | ATmega328P core, as an Uno or a bare chip | Works; no SPI, watchdog, EEPROM, input capture or TWI receive |
+| Analog parts | LED, resistor, capacitor, pot, button, scope probe | Works |
+| Devices | Servo, buzzer, 7-segment, OLED, LED strip, 74HC595 | Works, with wiring limits (see [GAPS.md](GAPS.md)) |
+| Logic | Gates, flip-flop, clock, registers, adder, counter, mux, RAM, ROM, screen | Works |
+| Your own chips | Make chip, custom shape and displays | Works |
+| Debugging | Pause, instruction and clock stepping, CPU inspector | Works |
+| Look inside a chip | Live read-only view of its circuit | Works |
+| SRAM viewer | SRAM tab in the inspector | Works |
+
+## Keys
+
+| Key | Action |
+| --- | --- |
+| Space | Run or stop |
+| K / N / M | Pause, one instruction, next clock edge |
+| I | Inspector (CPU and SRAM tabs) |
+| R | Rotate the selected part |
+| Up / Down, Enter | Change or type a value |
+| F | Fit the circuit to the window |
+| Arrows | Scroll the view (Up / Down only with nothing selected) |
+| W | Switch between square and straight wires |
+| P | Probe |
+| T | Send a line over serial |
+| H | Help |
+
+In the SRAM tab, the mouse wheel scrolls, **Stack** jumps to the stack pointer, yellow bytes were changed by the last step and blue bytes are on the stack.
+
+## Limits
+
+16 chips, 32 pins per chip, nesting 8 deep, and one AVR core per circuit. Logic advances in 1 ms slices and PWM is averaged over each slice. The full list is in [GAPS.md](GAPS.md).

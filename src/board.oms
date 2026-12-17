@@ -1,4 +1,4 @@
-// src/board.oms -- parts, wires, editing, save/load, and the live view of the running circuit. NOT compiled or run yet.
+// src/board.oms -- parts, wires, editing, save/load, and the live view of the running circuit.
 // Electrical behaviour lives in rig.oms / netlist.oms; this file draws and edits.
 // No `return` inside loop bodies (compiler quirk, see app.oms).
 module C = import "standard/1/Canvas.oms";
@@ -377,6 +377,7 @@ struct Board {
     potDrag: int = -1;           // pot being turned by the mouse (run mode)
     probeMode: bool = false;
     helpOpen: bool = false;      // the help window is showing
+    straight: bool = false;      // W: wires as straight lines instead of right angles
     helpTopic: int = 0;
     helpNew: bool = false;       // opened this frame: ignore that click inside it
     helpKind: int = -1;          // part the help window describes, -1 = none
@@ -404,6 +405,9 @@ struct Board {
     inFit: bool = false;         // centre the view on the next frame
     inspecting: bool = false;    // the inspector panel is showing
     prevRegs: int[32];           // registers before the last step, to highlight what changed
+    prevRam: u8[2048];           // the same for SRAM (0x100-0x8FF)
+    sramOpen: bool = false;      // the inspector shows SRAM instead of the CPU
+    sramRow: int = 0;            // first SRAM row on screen, 8 bytes per row
     typing: int = 0;             // TYPE_*; while not 0 the keyboard goes to the text box, not to shortcuts
     text: char[64];
     textLen: int = 0;
@@ -917,6 +921,138 @@ struct Board {
         return out;
     }
 
+    // where a square wire turns. Each left-hand pin gets its own lane, so wires from
+    // different pins do not share a track and wires from the same pin do
+    bendX(ax: float, ay: float, a: int, bx: float, by: float, b: int, z: float) => float {
+        let key: int = a;
+        if (bx < ax) { key = b; }
+        let off: float = ((((key * 5) % 9) - 4) as float) * 7.0 * z;
+        let room: float = bx - ax;
+        if (room < 0.0) { room = 0.0 - room; }
+        if (room < 80.0 * z) { off = off * room / (80.0 * z); }      // short wires stay between their ends
+        return (ax + bx) * 0.5 + off;
+    }
+
+    // how many parts the piece of wire from (x0, y0) to (x1, y1) runs over. Pieces are level or upright
+    segParts(x0: float, y0: float, x1: float, y1: float) => int {
+        let lx: float = x0; let hx: float = x1;
+        let ly: float = y0; let hy: float = y1;
+        if (x1 < x0) { lx = x1; hx = x0; }
+        if (y1 < y0) { ly = y1; hy = y0; }
+        let hits: int = 0;
+        for (let i: int = 0; i < (this.parts.len as int); i = i + 1) {
+            let cx: float = this.sx(this.parts.data[i].x);
+            let cy: float = this.sy(this.parts.data[i].y);
+            let w: float = (this.halfW(i) - 3.0) * this.zoom;      // pins sit on the edge, so shrink a little
+            let h: float = (this.halfH(i) - 3.0) * this.zoom;
+            if (lx < cx + w && hx > cx - w && ly < cy + h && hy > cy - h) { hits = hits + 1; }
+        }
+        return hits;
+    }
+
+    // lower is better: running over a part costs far more than any length
+    pathCost(p: float*, n: int) => float {
+        let cost: float = 0.0;
+        for (let k: int = 0; k + 1 < n; k = k + 1) {
+            let dx: float = p[k * 2 + 2] - p[k * 2];
+            let dy: float = p[k * 2 + 3] - p[k * 2 + 1];
+            if (dx < 0.0) { dx = 0.0 - dx; }
+            if (dy < 0.0) { dy = 0.0 - dy; }
+            cost = cost + dx + dy + (this.segParts(p[k * 2], p[k * 2 + 1], p[k * 2 + 2], p[k * 2 + 3]) as float) * 100000.0;
+        }
+        return cost;
+    }
+
+    // which way a wire leaves a pin: -1 left of its part, 1 right
+    pinSide(id: int, x: float) => float {
+        if (x < this.sx(this.parts.data[id / M.SLOTS].x)) { return -1.0; }
+        return 1.0;
+    }
+
+    // fill out (12 floats) with the corner points of a square wire and return how many points.
+    // avoid = look for a way round the parts of this circuit
+    route(ax: float, ay: float, a: int, bx: float, by: float, b: int, z: float, avoid: bool, out: float*) => int {
+        let mid: float = this.bendX(ax, ay, a, bx, by, b, z);
+        out[0] = ax; out[1] = ay; out[2] = mid; out[3] = ay; out[4] = mid; out[5] = by; out[6] = bx; out[7] = by;
+        if (!avoid) { return 4; }
+        let best: float = this.pathCost(out, 4);
+        if (best < 100000.0) { return 4; }
+        let count: int = 4;
+        let t: float[12];
+        let p: float* = &t as float*;
+
+        // 1: the same shape, turning somewhere else
+        p[0] = ax; p[1] = ay; p[3] = ay; p[5] = by; p[6] = bx; p[7] = by;
+        for (let k: int = 1; k <= 8; k = k + 1) {
+            let step: float = (((k + 1) / 2) as float) * 28.0 * z;
+            if (k % 2 == 1) { step = 0.0 - step; }
+            p[2] = mid + step; p[4] = mid + step;
+            let c: float = this.pathCost(p, 4);
+            if (c < best) { best = c; count = 4; for (let n: int = 0; n < 8; n = n + 1) { out[n] = p[n]; } }
+        }
+        if (best < 100000.0) { return count; }
+
+        // 2: leave each pin sideways and run along a channel above or below a part
+        let key: int = a;
+        if (bx < ax) { key = b; }
+        let lane: float = ((key * 5) % 9) as float;
+        let stubA: float = ax + this.pinSide(a, ax) * (12.0 + lane * 2.0) * z;
+        let stubB: float = bx + this.pinSide(b, bx) * (12.0 + lane * 2.0) * z;
+        let lo: float = stubA; let hi: float = stubB;
+        if (stubB < stubA) { lo = stubB; hi = stubA; }
+        p[0] = ax; p[1] = ay; p[2] = stubA; p[3] = ay; p[4] = stubA; p[6] = stubB; p[8] = stubB; p[9] = by; p[10] = bx; p[11] = by;
+        for (let i: int = 0; i < (this.parts.len as int); i = i + 1) {
+            let px: float = this.sx(this.parts.data[i].x);
+            let pw: float = this.halfW(i) * this.zoom;
+            if (px + pw < lo || px - pw > hi) { continue; }         // not in the way
+            let py: float = this.sy(this.parts.data[i].y);
+            let gap: float = this.halfH(i) * this.zoom + (8.0 + lane * 2.0) * z;
+            for (let side: int = 0; side < 2; side = side + 1) {
+                let cy: float = py - gap;
+                if (side == 1) { cy = py + gap; }
+                p[5] = cy; p[7] = cy;
+                let c: float = this.pathCost(p, 6);
+                if (c < best) { best = c; count = 6; for (let n: int = 0; n < 12; n = n + 1) { out[n] = p[n]; } }
+            }
+        }
+        return count;
+    }
+
+    // a wire on screen. a and b are the pins at each end
+    wireLine(pen: C.Pen2D*, ax: float, ay: float, a: int, bx: float, by: float, b: int, z: float, avoid: bool, w: float, col: u32) => void {
+        if (this.straight) { pen.line(ax, ay, bx, by, w, col); return; }
+        let t: float[12];
+        let p: float* = &t as float*;
+        let n: int = this.route(ax, ay, a, bx, by, b, z, avoid, p);
+        for (let k: int = 0; k + 1 < n; k = k + 1) {
+            pen.line(p[k * 2], p[k * 2 + 1], p[k * 2 + 2], p[k * 2 + 3], w, col);
+            if (k > 0) { pen.circle(p[k * 2], p[k * 2 + 1], w * 0.5, col); }   // round off the corners
+        }
+    }
+
+    // is the mouse within 7 pixels of the line between two points
+    segHit(mx: float, my: float, ax: float, ay: float, bx: float, by: float) => bool {
+        let dx: float = bx - ax;
+        let dy: float = by - ay;
+        let len: float = dx * dx + dy * dy;
+        let t: float = 0.0;
+        if (len > 0.0) { t = ((mx - ax) * dx + (my - ay) * dy) / len; }
+        if (t < 0.0) { t = 0.0; }
+        if (t > 1.0) { t = 1.0; }
+        return near(mx, my, ax + dx * t, ay + dy * t, 7.0);
+    }
+
+    wireHit(mx: float, my: float, ax: float, ay: float, a: int, bx: float, by: float, b: int) => bool {
+        if (this.straight) { return this.segHit(mx, my, ax, ay, bx, by); }
+        let t: float[12];
+        let p: float* = &t as float*;
+        let n: int = this.route(ax, ay, a, bx, by, b, this.zoom, true, p);
+        for (let k: int = 0; k + 1 < n; k = k + 1) {
+            if (this.segHit(mx, my, p[k * 2], p[k * 2 + 1], p[k * 2 + 2], p[k * 2 + 3])) { return true; }
+        }
+        return false;
+    }
+
     drawBus(pen: C.Pen2D*, w: int, width: int) => void {
         let a: int = this.wireEnd(w, true);
         let b: int = this.wireEnd(w, false);
@@ -935,7 +1071,7 @@ struct Board {
             pen.line(this.pinX(a + k, false), this.pinX(a + k, true), ax, ay, 1.5, col);
             pen.line(this.pinX(b + k, false), this.pinX(b + k, true), bx, by, 1.5, col);
         }
-        pen.line(ax, ay, bx, by, 6.0, col);
+        this.wireLine(pen, ax, ay, a, bx, by, b, this.zoom, true, 6.0, col);
         if (this.zoom >= 0.5) {
             let t: char[24];
             if (this.rig.running()) { Io.snprintf(&t as char*, 24, "0x%02X", value); }
@@ -1198,7 +1334,7 @@ struct Board {
             this.sel = -1;
             this.selWire = -1;
             this.wireFrom = -1;
-            // a wire is hit when the click is near one of 33 points along it
+            // a wire is hit when the click is near its route
             for (let i: int = 0; i < (this.wires.len as int); i = i + 1) {
                 let a: int = this.wires.data[i].a * M.SLOTS + this.wires.data[i].ap;
                 let b: int = this.wires.data[i].b * M.SLOTS + this.wires.data[i].bp;
@@ -1217,10 +1353,7 @@ struct Board {
                     bx = this.busEnd(hi, width, false);
                     by = this.busEnd(hi, width, true);
                 }
-                for (let s: int = 0; s <= 64; s = s + 1) {
-                    let t: float = (s as float) / 64.0;
-                    if (lowest && near(mx, my, ax + (bx - ax) * t, ay + (by - ay) * t, 7.0)) { this.selWire = i; }
-                }
+                if (lowest && this.wireHit(mx, my, ax, ay, a, bx, by, b)) { this.selWire = i; }
             }
             if (this.selWire >= 0) { this.mark.clear(); }
             else if (this.busClick) { this.boxing = true; this.boxX = mx; this.boxY = my; }
@@ -1346,7 +1479,12 @@ struct Board {
         this.lastX = mx;
         this.lastY = my;
         let turn: float = win.wheelY();
-        if (turn != 0.0 && mx < 130.0 && my > 48.0) {
+        if (turn != 0.0 && this.overInspect(mx, my, win.width() as float)) {     // the panel keeps the wheel
+            if (this.sramOpen) {
+                if (turn > 0.0) { this.scrollSram(win, this.sramRow - 3); }
+                else { this.scrollSram(win, this.sramRow + 3); }
+            }
+        } else if (turn != 0.0 && mx < 130.0 && my > 48.0) {
             let most: float = this.palBottom + 8.0 - (win.height() as float);
             this.palScroll = this.palScroll - turn * 32.0;
             if (this.palScroll > most) { this.palScroll = most; }
@@ -1414,8 +1552,16 @@ struct Board {
             this.snapshot();
             this.parts.data[this.sel].rot = (this.parts.data[this.sel].rot + 1) % 4;
         }
-        if (win.keyPressed(265)) { this.adjust(1); }               // Up
-        if (win.keyPressed(264)) { this.adjust(-1); }              // Down
+        if (this.sel >= 0) {
+            if (win.keyPressed(265)) { this.adjust(1); }           // Up
+            if (win.keyPressed(264)) { this.adjust(-1); }          // Down
+        } else {                                                   // nothing selected: scroll the view
+            if (win.keyPressed(265)) { this.panY = this.panY + 64.0; }
+            if (win.keyPressed(264)) { this.panY = this.panY - 64.0; }
+        }
+        if (win.keyPressed(263)) { this.panX = this.panX + 64.0; }     // Left
+        if (win.keyPressed(262)) { this.panX = this.panX - 64.0; }     // Right
+        if (win.keyPressed(87)) { this.straight = !this.straight; }    // W: wire style
         if (win.keyPressed(70)) { this.fit(win); }                   // F: show the whole circuit
         if (win.keyPressed(80)) { this.probeMode = !this.probeMode; }   // P
         if (win.keyPressed(261) || win.backspace()) { this.erase(); }
@@ -1552,7 +1698,10 @@ struct Board {
         x = x + 10.0;
         let t: char[80];
         pen.text(x, y, "Inspector (I)", 0xE8ECF8FF);
+        if (this.smallButton(win, pen, x + 196.0, 100.0, 48.0, "CPU", !this.sramOpen)) { this.sramOpen = false; }
+        if (this.smallButton(win, pen, x + 250.0, 100.0, 50.0, "SRAM", this.sramOpen)) { this.sramOpen = true; }
         y = y + 22.0;
+        if (this.sramOpen) { this.sramView(win, pen, x, y); return; }
         if (this.rig.running() && this.rig.chip >= 0) {
             let c: Cpu.Avr* = &this.rig.sess.cpu;
             c.sync();                                                    // bring the timers up to date
@@ -1622,6 +1771,76 @@ struct Board {
                 pen.text(px, py, &t as char*, 0x9A9AB0FF);
                 pen.text(px + 70.0, py, &v as char*, 0x7CFC9AFF);
             }
+        }
+    }
+
+    // a button low enough for the inspector
+    smallButton(win: C.Win*, pen: C.Pen2D*, x: float, y: float, w: float, label: char*, on: bool) => bool {
+        let over: bool = win.mx >= x && win.mx < x + w && win.my >= y && win.my < y + 20.0;
+        let col: u32 = 0x1E2230FF;
+        if (over) { col = 0x2B3148FF; }
+        if (on) { col = 0x4B7BF2FF; }
+        pen.fillRoundRect(x, y, w, 20.0, 5.0, col);
+        pen.text(x + 8.0, y + (20.0 - pen.textHeight(1.0)) / 2.0, label, 0xE8ECF8FF);
+        return over && win.mousePressed();
+    }
+
+    // SRAM rows that fit in the panel and in the window
+    sramRows(win: C.Win*) => int {
+        let bottom: float = win.height() as float;
+        if (bottom > 614.0) { bottom = 614.0; }
+        let n: int = ((bottom - 174.0) / 14.0) as int;
+        if (n < 1) { n = 1; }
+        return n;
+    }
+
+    scrollSram(win: C.Win*, row: int) => void {
+        let most: int = 256 - this.sramRows(win);
+        let r: int = row;
+        if (r > most) { r = most; }
+        if (r < 0) { r = 0; }
+        this.sramRow = r;
+    }
+
+    // the 2 KB of SRAM: yellow = changed by the last step, blue = on the stack
+    sramView(win: C.Win*, pen: C.Pen2D*, x: float, y: float) => void {
+        if (!this.rig.running() || this.rig.chip < 0) {
+            let why: char* = "Press Run to see the chip";
+            if (this.rig.running()) { why = "No AVR chip in this circuit"; }
+            pen.text(x, y, why, 0x666A7AFF);
+            return;
+        }
+        let c: Cpu.Avr* = &this.rig.sess.cpu;
+        let sp: int = (c.DATA[0x5D] as int) | ((c.DATA[0x5E] as int) << 8);
+        let t: char[48];
+        Io.snprintf(&t as char*, 48, "SP 0x%04X", sp);
+        pen.text(x, y + 3.0, &t as char*, 0xFFD54FFF);
+        if (this.smallButton(win, pen, x + 196.0, y, 48.0, "Start", false)) { this.scrollSram(win, 0); }
+        if (this.smallButton(win, pen, x + 250.0, y, 50.0, "Stack", false)) {
+            this.scrollSram(win, (sp + 1 - 256) / 8 - 2);            // the newest entry, two rows down
+        }
+        this.scrollSram(win, this.sramRow);                          // the window may have shrunk
+        let rows: int = this.sramRows(win);
+        let ry: float = y + 26.0;
+        for (let n: int = 0; n < rows; n = n + 1) {
+            let base: int = 256 + (this.sramRow + n) * 8;
+            Io.snprintf(&t as char*, 48, "%04X", base);
+            pen.text(x, ry, &t as char*, 0x9A9AB0FF);
+            for (let b: int = 0; b < 8; b = b + 1) {
+                let addr: int = base + b;
+                let v: int = c.DATA[addr] as int;
+                let col: u32 = 0xB0B4C8FF;
+                if (v == 0) { col = 0x4A5068FF; }
+                if (addr > sp) { col = 0x82AAFFFF; }
+                if (this.rig.paused && v != (this.prevRam[addr - 256] as int)) { col = 0xFFD54FFF; }
+                Io.snprintf(&t as char*, 48, "%02X", v);
+                pen.text(x + 44.0 + (b as float) * 24.0, ry, &t as char*, col);
+                let ch: int = 46;                                    // '.'
+                if (v >= 32 && v < 127) { ch = v; }
+                Io.snprintf(&t as char*, 48, "%c", ch);
+                pen.text(x + 240.0 + (b as float) * 8.0, ry, &t as char*, col);
+            }
+            ry = ry + 14.0;
         }
     }
 
@@ -1860,7 +2079,7 @@ struct Board {
             if (a >= 0 && a < (d.parts.len as int) && b >= 0 && b < (d.parts.len as int)) {
                 let col: u32 = 0x5B7CFAFF;
                 if (this.inHigh(this.lg.childInst(inst, a), d.parts.data[a].kind, ap)) { col = 0x7CFC9AFF; }
-                pen.line(this.inPin(d, a, ap, false), this.inPin(d, a, ap, true), this.inPin(d, b, bp, false), this.inPin(d, b, bp, true), 2.0, col);
+                this.wireLine(pen, this.inPin(d, a, ap, false), this.inPin(d, a, ap, true), a * M.SLOTS + ap, this.inPin(d, b, bp, false), this.inPin(d, b, bp, true), b * M.SLOTS + bp, z, false, 2.0, col);
             }
         }
 
@@ -1912,13 +2131,20 @@ struct Board {
     }
 
     togglePause() => void {
-        if (this.rig.running()) { this.rig.setPaused(!this.rig.paused); }
+        if (!this.rig.running()) { return; }
+        if (!this.rig.paused) { this.remember(); }                   // nothing is highlighted until a step
+        this.rig.setPaused(!this.rig.paused);
+    }
+    // keep what the chip holds now, so the inspector can show what a step changed
+    remember() => void {
+        for (let r: int = 0; r < 32; r = r + 1) { this.prevRegs[r] = this.rig.sess.cpu.DATA[r] as int; }
+        for (let i: int = 0; i < 2048; i = i + 1) { this.prevRam[i] = this.rig.sess.cpu.DATA[256 + i]; }
     }
     step(clock: bool) => void {
         if (!this.rig.running()) { return; }
         if (!this.rig.paused) { this.rig.setPaused(true); }
         this.note = "";
-        for (let r: int = 0; r < 32; r = r + 1) { this.prevRegs[r] = this.rig.sess.cpu.DATA[r] as int; }
+        this.remember();
         if (clock) { if (!this.rig.stepClock(&this.flat)) { this.note = "No Clock part to step"; } }
         else if (this.rig.chip < 0) { this.note = "No chip to step. Use Clock"; }
         else { this.rig.stepInsn(&this.flat); }
@@ -2125,7 +2351,7 @@ struct Board {
             let width: int = 1 + this.busRun(i, 1);
             if (this.busRun(i, -1) == 0) {
                 if (width > 1) { this.drawBus(pen, i, width); }
-                else { pen.line(this.pinX(a, false), this.pinX(a, true), this.pinX(b, false), this.pinX(b, true), 3.0, col); }
+                else { this.wireLine(pen, this.pinX(a, false), this.pinX(a, true), a, this.pinX(b, false), this.pinX(b, true), b, this.zoom, true, 3.0, col); }
             }
         }
         if (this.wireFrom >= 0) { pen.line(this.pinX(this.wireFrom, false), this.pinX(this.wireFrom, true), win.mx, win.my, 2.0, 0xFFFFFF99); }
@@ -2306,12 +2532,12 @@ struct Board {
             pen.text(140.0, 124.0, &t as char*, 0xFFD54FFF);
         }
 
-        pen.text(140.0, 74.0, "Click pin, pin: wire   R: rotate   Del: delete   Space: run   Up/Down: value   Ctrl+click: wire a bus   Drag space: pan   F: show all", 0x666A7AFF);
-        pen.text(140.0, 92.0, "Ctrl+click part or Ctrl+drag space: select several   Ctrl+A: all   Ctrl+C / Ctrl+V: copy, paste", 0x666A7AFF);
+        pen.text(140.0, (win.height() as float) - 62.0, "Click pin, pin: wire   R: rotate   Del: delete   Space: run   Up/Down: value   Ctrl+click: wire a bus   Drag space: pan   F: show all", 0x666A7AFF);
+        pen.text(140.0, (win.height() as float) - 44.0, "Ctrl+click part or Ctrl+drag space: select several   Ctrl+A: all   Ctrl+C / Ctrl+V: copy, paste", 0x666A7AFF);
         if (this.lg.tooBig) { pen.text(140.0, 110.0, "Circuit too large: some chips or RAM parts are not simulated", 0xFFB74DFF); }
 
         // warnings, most important first
-        let wy: float = H - 22.0;
+        let wy: float = H - 84.0;                 // above the two hint lines
         if ((this.rig.nl.warn & N.W_SHORT) != 0) { pen.text(140.0, wy, "Short circuit: an Uno power pin is joined to ground", 0xFF8A80FF); wy = wy - 16.0; }
         if ((this.rig.nl.warn & N.W_NOGROUND) != 0) { pen.text(140.0, wy, "No ground: add a Ground part or an Uno", 0xFFB74DFF); wy = wy - 16.0; }
         if ((this.rig.nl.warn & N.W_TOOBIG) != 0) { pen.text(140.0, wy, "Too many nets for the solver", 0xFFB74DFF); wy = wy - 16.0; }

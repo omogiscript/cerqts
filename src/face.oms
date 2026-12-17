@@ -1,6 +1,6 @@
 // src/face.oms -- the look of a custom chip (body size, drawn shapes, where each pin sits) and the editor for it.
 // Saved as a "face" object inside the project / .chip file. A chip without one is drawn as a plain box.
-// NOT compiled or run yet. Shape and pin coordinates are in part units, relative to the chip centre, unrotated.
+// Shape and pin coordinates are in part units, relative to the chip centre, unrotated.
 module C = import "standard/1/Canvas.oms";
 module J = import "standard/1/Json.oms";
 module L = import "standard/1/List.oms";

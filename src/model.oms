@@ -1,5 +1,5 @@
 // src/model.oms -- what a project contains: part kinds, pin tables, Part and Wire. No drawing, no solver.
-// NOT compiled or run yet.
+//
 
 const UNO: int = 0;      // kinds 0-3 keep their numbers: older .omni files stay valid
 const LED: int = 1;

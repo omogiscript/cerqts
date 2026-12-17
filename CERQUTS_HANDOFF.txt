@@ -20,7 +20,9 @@ The product name is Cerquts, not "Omni Sim".
 - Give changes as a .patch file. I apply it from PowerShell:
     git apply --ignore-whitespace "$env:USERPROFILE\Downloads\NAME.patch"
 - A new patch must not clash with patches I have already applied.
-- Write no tests. Do not build the engine. Work on the app only.
+- Write no tests. Do not build the engine. Work on the app only. Just give the
+  code; I compile and paste any errors.
+- Update this handoff with every patch, in case usage runs out.
   (The AI-written tests were deleted on purpose. Maybe again later.)
 - I run it and send back the errors.
 - Present the files before my usage runs out.
@@ -28,12 +30,16 @@ The product name is Cerquts, not "Omni Sim".
 
 3. WHERE THINGS STAND
 
-GitHub was at 0912e2f "pause, step, inspector". Everything up to and including
-that compiles and works.
+GitHub was at fb64c40 "look inside chips". Everything compiles when run.
 
-One patch is on top of it:
-  cerquts-inside.patch   (look inside a chip) - NOT confirmed compiled or run.
-If it is applied and works, commit and push it.
+Patches on top of it, in order:
+  cerquts-sram-readme.patch   README and SRAM viewer - applied, works
+  cerquts-wires.patch         square wires, arrow scrolling, docs - applied, works
+  cerquts-lanes.patch         separate wire lanes, hints moved to the bottom
+                              - applied
+  cerquts-routing.patch       square wires go round parts
+                              - sent, waiting for a run
+Once the last one works, commit and push.
 
 
 4. FILES
@@ -80,16 +86,18 @@ Memory contents: raw bytes in projects/<name>.bin (RAM 256 and ROM 32K).
 - Deleting a Chip pin shifts the positions of later pins on the face.
 - Shape text does not scale or rotate.
 - Clock stepping needs a Clock part; switches are stepped by clicking.
-- Inspector: no SRAM view, top-level parts only.
+- Inspector: SRAM tab is read-only; top-level parts only.
+- Square wires go round parts where one of a few simple shapes allows it, but
+  not inside the look-inside view. Wires can still cross each other.
+  Routes are worked out every frame; cache them if big circuits get slow.
+- W (straight wires) is not saved.
 - Chips are found by file name; renaming a .chip breaks projects using it.
 
 
 7. WHAT NEXT (suggested order)
 
-  1. README with a GIF and a "what works" table; clean up GAPS.md (its
-     "not compiled" notes are out of date).
-  2. RAM / SRAM viewer in the inspector.
-  3. Faster logic core, when bigger computers feel slow.
-  4. Editing comforts: scrolling and wire routing.
-  5. More than one AVR core per circuit.
-  6. Game Boy work: built-in CPU part, 160x144 screen, buttons, ROM picking.
+  1. A GIF for the README (needs the app running).
+  2. Faster logic core, when bigger computers feel slow.
+  3. Better wire routing, if the current one is not enough.
+  4. More than one AVR core per circuit.
+  5. Game Boy work: built-in CPU part, 160x144 screen, buttons, ROM picking.

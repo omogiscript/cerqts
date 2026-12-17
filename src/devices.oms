@@ -1,5 +1,5 @@
 // src/devices.oms -- digital parts that decode the edges of Uno pins. No drawing, no solver.
-// Port levels come from the core's event log, one event at a time. NOT compiled or run yet.
+// Port levels come from the core's event log, one event at a time.
 
 // true when the masked bit went from low to high between two port values
 function rose(port: int, was: int, now: int, wantPort: int, bit: int) => bool {

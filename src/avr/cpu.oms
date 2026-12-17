@@ -1,8 +1,6 @@
 // src/avr/cpu.oms -- ATmega328P core (S0): table-driven decode, classic instruction set, cycle counts,
 // GPIO port events with timestamps. Knows nothing about screens or parts: it only emits pin events.
 //
-// NOT compiled or run yet (written without access to the engine). Send compile errors back.
-//
 // Implemented: classic instruction set incl. MUL family, GPIO, Timer0/1/2 (normal, CTC, fast and phase-correct PWM, compare
 // output pins), the timer interrupts with vectors, SEI/RETI one-instruction delay.
 // Not implemented (they set `fault` to the opcode + 0x10000 and stop the run): SPM, ELPM, DES, XCH/LAS/LAC/LAT.

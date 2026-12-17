@@ -1,5 +1,5 @@
 // src/sketch.oms -- a project's Arduino sketch on disk, and building it with arduino-cli. No drawing code.
-// NOT compiled or run yet.
+//
 // Layout: projects/sketches/s_<name>/s_<name>.ino, built into build/, then copied to projects/<name>.hex.
 // arduino-cli is taken from PATH, or from the OMNISIM_ARDUINO_CLI environment variable.
 module Proc = import "standard/1/Process.oms";

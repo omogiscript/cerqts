@@ -1,6 +1,6 @@
 // src/netlist.oms -- which pins are joined by wires. No drawing code and no solver: it only groups pins into nets.
 // Ground is one virtual slot (GROUND) that every Ground part and every Uno GND pin is joined to.
-// NOT compiled or run yet.
+//
 module M = import "model.oms";
 module L = import "standard/1/List.oms";
 

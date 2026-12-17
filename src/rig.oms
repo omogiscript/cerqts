@@ -3,7 +3,7 @@
 // then feed the pin voltages back (digital inputs, ADC). LED current is averaged over the frame.
 // Chip outputs are modelled as a Norton source (current + resistor to ground), so they need no extra
 // node or branch row in the solver: D pins 25 ohm, 5V rail 1 ohm, input pull-up 30 kohm.
-// NOT compiled or run yet.
+//
 module Cpu = import "avr/cpu.oms";
 module Sess = import "session.oms";
 module P = import "parts.oms";

@@ -1,5 +1,5 @@
 // src/chips.oms -- the library of user-made chips: every chips/<name>.chip file. A chip file is a saved project;
-// its "Chip pin" parts, in the order they were placed, are the pins. NOT compiled or run yet.
+// its "Chip pin" parts, in the order they were placed, are the pins.
 module J = import "standard/1/Json.oms";
 module L = import "standard/1/List.oms";
 module Fs = import "standard/1/fs.oms";

@@ -1,4 +1,4 @@
-// src/project.oms -- reading parts and wires from project / chip JSON. NOT compiled or run yet.
+// src/project.oms -- reading parts and wires from project / chip JSON.
 module J = import "standard/1/Json.oms";
 module L = import "standard/1/List.oms";
 module M = import "model.oms";

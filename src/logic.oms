@@ -2,7 +2,7 @@
 // flatten() produces (a) a plain analog part and wire list for rig.oms and (b) a gate list run here.
 // Top-level parts keep their indices in the analog list; digital ones become empty placeholders.
 // A net touched by both sides is a "bridge": the rig drives it from a gate output, or reads it as a gate input.
-// NOT compiled or run yet.
+//
 module L = import "standard/1/List.oms";
 module CIO = import "standard/1/c/stdio_extra.oms";
 module CMem = import "standard/1/c/mem.oms";
