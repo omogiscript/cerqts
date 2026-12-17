@@ -66,7 +66,7 @@ function brief(k: int) => char* {
     if (k == M.SCREEN) { s = "WE rising draws shade C at X, Y."; }
     if (k == M.LCD) { s = "160x144, 4 shades. WE rising draws shade C at X, Y."; }
     if (k == M.KEY) { s = "1 while its key or the mouse is held. Enter picks the key."; }
-    if (k == M.PAD) { s = "Select, Up / Down: type. Arrows, Z X C, Enter."; }
+    if (k == M.PAD) { s = "Plays from the keyboard: arrows, Z X C, Enter."; }
     if (k == M.JOY) { s = "Drag in Run. X, Y: analog volts. SW: bind a key."; }
     if (k == M.KBD) { s = "D0..D7: character code. DOWN: 1 while held."; }
     return s;

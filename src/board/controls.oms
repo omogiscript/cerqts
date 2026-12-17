@@ -73,7 +73,7 @@
             if (!win.mousePressed()) { this.typeInput(win); return; }
             this.typing = TYPE_NONE;                                 // a click cancels, then acts as usual
         }
-        if (win.mousePressed() && mx > 130.0 && my > 48.0 && !this.overInspect(mx, my, win.width() as float)) {
+        if (win.mousePressed() && mx > 130.0 && my > 48.0 && !(my >= 72.0 && my < 98.0) && !this.overInspect(mx, my, win.width() as float)) {
             this.busClick = win.ctrlDown();
             let taken: bool = false;
             if (this.drawMode && !this.probeMode) { taken = this.artPress(mx, my); }

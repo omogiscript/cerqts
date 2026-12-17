@@ -235,3 +235,8 @@ Memory contents: raw bytes in projects/<name>.bin (RAM 256 and ROM 32K).
   gamepad types: PS pad (16 buttons + 2 sticks, 8 bits per axis) and one Stick.
   Sent, waiting for a run.
   Not done: clicking pad parts inside a made chip's face.
+
+  cerqts-tabs.patch (after joystick): one palette button per gamepad type (Up / Down no
+  longer changes it); sub-project tabs (src/app/tabs.oms, chips/<project>.<tab>.chip).
+  Not compiled. Sent, waiting for a run.
+  NEXT: clickable buttons on a chip face, then the keyboard.

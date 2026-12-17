@@ -145,22 +145,6 @@
         this.wireFrom = -1;
     }
 
-    // next / previous gamepad type; wires on pins the new type lacks are removed
-    padCycle(i: int, dir: int) => void {
-        this.snapshot();
-        let t: int = (M.padType(this.parts.data[i].val) + dir + M.PAD_TYPES) % M.PAD_TYPES;
-        this.parts.data[i].val = t as float;
-        let n: int = M.padPins(t);
-        let kept: u64 = 0;
-        for (let q: u64 = 0; q < this.wires.len; q = q + 1) {
-            let w: M.Wire = this.wires.data[q];
-            if ((w.a != i || w.ap < n) && (w.b != i || w.bp < n)) { this.wires.data[kept] = w; kept = kept + 1; }
-        }
-        this.wires.len = kept;
-        this.selWire = -1;
-        this.wireFrom = -1;
-    }
-
     // arrow keys: next / previous E12 value for R and C, wiper for a pot
     adjust(dir: int) => void {
         if (this.sel >= 0) {
@@ -180,8 +164,6 @@
                 let v: double = this.parts.data[this.sel].val as double;
                 if (dir > 0) { v = v * 2.0; } else { v = v / 2.0; }
                 this.parts.data[this.sel].val = clampValue(k, v) as float;
-            } else if (k == M.PAD) {
-                this.padCycle(this.sel, dir);
             } else if (M.sizable(k)) {
                 this.resize(this.sel, dir);
             } else if (k == M.POT) {

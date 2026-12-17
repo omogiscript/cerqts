@@ -91,6 +91,7 @@ function charOf(k: int, shift: bool) => int {
 function bindable(k: int) => bool { return k == M.BTN || k == M.SW || k == M.KEY || k == M.JOY; }
 const TYPE_SHAPE: int = 9;      // text on the drawing
 const TYPE_LABEL: int = 3;       // naming a chip pin
+const TYPE_TAB: int = 11;        // naming a new sub-project tab
 
 struct Board {
     parts: L.List<M.Part>;
@@ -177,6 +178,8 @@ struct Board {
     askMake: bool = false;       // Make chip was pressed: asking board or chip
     makeName: char* = nullptr;
     makeNote: char[160];
+    newTab: bool = false;        // a tab name was entered, in text
+    selfHash: int = 0;           // chip hash of the open sub-project, 0 = the main circuit
     inHoverJ: int = -1;          // set by drawInside
     inHoverP: int = -1;
     inUnder: int = -1;

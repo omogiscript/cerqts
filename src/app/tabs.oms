@@ -1,0 +1,108 @@
+// app.oms: sub-project tabs. A sub-project is the chip file chips/<project>.<sub>.chip
+    mainDoc() => void {
+        Io.snprintf(&this.doc as char*, NAME_LEN, "%s", &this.current as char*);
+        this.onSub = false;
+        this.board.selfHash = 0;
+    }
+
+    docPath(out: char*) => void {
+        if (this.onSub) { Io.snprintf(out, 128, "chips/%s.chip", &this.doc as char*); }
+        else { this.path(&this.current as char*, out); }
+    }
+
+    // save the open tab, then load another: name = a sub-project's full name, nullptr = main
+    openTab(name: char*) => void {
+        if (this.save()) {
+            if (name == nullptr) { this.mainDoc(); }
+            else {
+                Io.snprintf(&this.doc as char*, NAME_LEN, "%s", name);
+                this.onSub = true;
+                this.board.selfHash = Ch.nameHash(&this.doc as char*);
+            }
+            let p: char[128];
+            this.docPath(&p as char*);
+            let r: char[128];
+            this.recoverPath(&this.doc as char*, &r as char*);
+            let got: bool = Fs.exists(&r as char*) && this.board.load(&r as char*);
+            if (got) { this.board.dirty = true; this.board.note = "Recovered unsaved changes. Ctrl+S keeps them"; }
+            else if (!this.board.load(&p as char*)) { this.board.note = "Could not read that tab"; }
+            this.board.flatKey = 0;
+        } else { this.board.note = "Could not save this tab"; }
+    }
+
+    // is s "<current project>.something"?
+    isSub(s: char*) => bool {
+        let i: int = 0;
+        while (this.current[i] != 0 as char && s[i] == this.current[i]) { i = i + 1; }
+        return this.current[i] == 0 as char && s[i] == 46 as char;
+    }
+
+    // add the entered name as a new empty sub-project and switch to it
+    addTab() => void {
+        this.board.newTab = false;
+        let full: char[128];
+        Io.snprintf(&full as char*, 128, "%s.%s", &this.current as char*, &this.board.text as char*);
+        let n: int = 0;
+        while (full[n] != 0 as char) { n = n + 1; }
+        let p: char[160];
+        Io.snprintf(&p as char*, 160, "chips/%s.chip", &full as char*);
+        if (n >= NAME_LEN) { this.board.note = "That name is too long"; }
+        else if (Fs.exists(&p as char*)) { this.board.note = "A tab with that name already exists"; }
+        else if (this.save()) {
+            Fs.createDirAll("chips");
+            // start from an empty board, written straight to the new file
+            this.board.clear();
+            if (this.board.save(&p as char*)) {
+                Io.snprintf(&this.doc as char*, NAME_LEN, "%s", &full as char*);
+                this.onSub = true;
+                this.board.selfHash = Ch.nameHash(&this.doc as char*);
+                this.board.lib.reload();
+            } else {
+                let back: char[128];
+                this.docPath(&back as char*);
+                this.board.load(&back as char*);
+                this.board.note = "Could not create that tab";
+            }
+        }
+    }
+
+    // one tab in the strip; returns true when clicked
+    tab(win: C.Win*, pen: C.Pen2D*, x: float, label: char*, on: bool) => bool {
+        let w: float = fitW(pen, label, 56.0);
+        let col: u32 = 0x1E2230FF;
+        if (on) { col = 0x3563D9FF; }
+        pen.fillRoundRect(x, 72.0, w, 26.0, 5.0, col);
+        pen.text(x + 12.0, 77.0, label, 0xE8ECF8FF);
+        return win.mousePressed() && win.mx >= x && win.mx < x + w && win.my >= 72.0 && win.my < 98.0;
+    }
+
+    tabs(win: C.Win*, pen: C.Pen2D*) => void {
+        if (this.board.newTab) { this.addTab(); }
+        let x: float = 140.0;
+        let pick: int = -1;          // -2 main, -3 new, else library index
+        if (this.tab(win, pen, x, "Main", !this.onSub)) { pick = -2; }
+        x = x + fitW(pen, "Main", 56.0) + 4.0;
+        for (let c: int = 0; c < this.board.lib.count; c = c + 1) {
+            let name: char* = &this.board.lib.chips.data[c].name as char*;
+            if (this.isSub(name)) {
+                let n: int = 0;
+                while (this.current[n] != 0 as char) { n = n + 1; }
+                let label: char* = name + n + 1;
+                let on: bool = this.onSub && this.board.lib.chips.data[c].hash == this.board.selfHash;
+                if (this.tab(win, pen, x, label, on)) { pick = c; }
+                x = x + fitW(pen, label, 56.0) + 4.0;
+            }
+        }
+        if (this.tab(win, pen, x, "+", false)) { pick = -3; }
+        if (pick == -2 && this.onSub) { this.openTab(nullptr); }
+        if (pick == -3) {
+            this.board.typing = B.TYPE_TAB;
+            this.board.textLen = 0;
+            this.board.text[0] = 0 as char;
+        }
+        if (pick >= 0 && this.board.lib.chips.data[pick].hash != this.board.selfHash) {
+            let full: char[48];      // the library reloads on save, so copy the name first
+            Io.snprintf(&full as char*, NAME_LEN, "%s", &this.board.lib.chips.data[pick].name as char*);
+            this.openTab(&full as char*);
+        }
+    }

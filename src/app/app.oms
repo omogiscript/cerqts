@@ -37,6 +37,8 @@ struct App {
     isOpen: bool = false;
     confirm: int = -1;           // project waiting for a second Delete click
     board: B.Board;
+    doc: char[48];               // open tab: the project name, or <project>.<sub>
+    onSub: bool = false;
     message: char* = "";
     build: Sk.Builder;
     editor: Ed.Editor;
@@ -69,6 +71,7 @@ struct App {
     include "projects.oms"
     include "screens.oms"
     include "code_view.oms"
+    include "tabs.oms"
     workspace(win: C.Win*, pen: C.Pen2D*) => void {
         this.dragH = 48.0;
         this.dragL = 700.0;
@@ -90,12 +93,13 @@ struct App {
         else {
             this.board.frame(win, pen);
             if (!this.board.insideOpen) {
-                if (this.button(win, pen, (win.width() as float) - 104.0, 56.0, 96.0, "Code")) { this.openCode(); }
-                if (this.button(win, pen, (win.width() as float) - 216.0, 56.0, 104.0, "Make chip")) { this.board.askChip(&this.current as char*); }
+                if (!this.onSub && this.button(win, pen, (win.width() as float) - 104.0, 56.0, 96.0, "Code")) { this.openCode(); }
+                if (this.button(win, pen, (win.width() as float) - 216.0, 56.0, 104.0, "Make chip")) { this.board.askChip(&this.doc as char*); }
                 if (this.button(win, pen, (win.width() as float) - 312.0, 56.0, 88.0, "Draw")) { this.board.toggleDraw(); }
                 if (this.button(win, pen, (win.width() as float) - 416.0, 56.0, 96.0, "Inspect")) { this.board.inspecting = !this.board.inspecting; }
             }
         }
+        if (!this.coding && !this.board.insideOpen) { this.tabs(win, pen); }
         let nameW: float = pen.textWidth(&this.current as char*, 1.0);
         pen.text(120.0, 17.0, &this.current as char*, 0xE8ECF8FF);
         if (this.board.dirty || (this.coding && this.editor.isDirty())) {

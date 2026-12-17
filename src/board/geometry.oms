@@ -195,7 +195,10 @@
     }
 
     addChip(cid: int, win: C.Win*) => void {
-        this.add(M.SUB, win);
-        this.parts.data[this.sel].cid = cid;
+        if (cid == this.selfHash) { this.note = "A chip cannot contain itself"; }
+        else {
+            this.add(M.SUB, win);
+            this.parts.data[this.sel].cid = cid;
+        }
     }
 

@@ -30,6 +30,10 @@ Build and run `src/main.oms` with the OmniScript engine, from the repository roo
 | See through a chip | Its circuit drawn live inside its own shape, among the other parts | New |
 | SRAM viewer | SRAM tab in the inspector | Works |
 
+## Tabs
+
+The **+** tab adds a sub-project (gamepad, keyboard...). Give it Chip pins, then place it in **Main** from the Chips tab. Tabs are saved as `chips/<project>.<tab>.chip`. Switching tabs saves, and starts a new undo history.
+
 ## Screen and gamepad
 
 Under **Blocks**, **Screen GB** is a 160x144 screen with 4 shades and **Gamepad** turns the keyboard into eight outputs: arrows, Z (A), X (B), C (Select) and Enter (Start). While a circuit with a gamepad runs, the arrows and Enter go to the gamepad instead of scrolling and editing. Neither part can be shown on a chip’s face yet.
@@ -73,7 +77,7 @@ Chips, parts, nesting depth and analog circuit size have no fixed limit; memory 
 
 ## Input
 
-Gamepad (Blocks tab): select it and press Up / Down to change its type while not running.
+Gamepads (Blocks tab): each type has its own button.
 
 | Type | Pins | Keys |
 |---|---|---|
