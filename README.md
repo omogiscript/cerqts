@@ -70,3 +70,42 @@ With **Move**, a selected shape has handles. Drag a square to resize it (**Ctrl*
 ## Limits
 
 Chips, parts, nesting depth and analog circuit size have no fixed limit; memory and speed set the ceiling (a pin name allows 4096 pins per chip). Four AVR chips per circuit, and some devices are still counted: see GAPS. Logic advances in 1 ms slices and PWM is averaged over each slice. The full list is in [GAPS.md](GAPS.md).
+
+## Input
+
+Gamepad (Blocks tab): select it and press Up / Down to change its type while not running.
+
+| Type | Pins | Keys |
+|---|---|---|
+| Classic | 8 | arrows, Z = A, X = B, C = Select, Enter = Start |
+| SNES | 12 | Classic, plus A = X, S = Y, Q = L, W = R |
+| Arcade | 12 | arrows, Z X C A S D = buttons 1-6, Enter = Start, 5 = Coin |
+| D-pad | 4 | arrows |
+| Keypad | 16 | 0-9 and A-F |
+| Player 2 | 8 | J L I K = move, N = A, M = B, U = Select, O = Start |
+| PS pad | 48 | arrows, Z X C V = Cross Circle Square Triangle, Q E = L1 R1, 1 3 = L2 R2, 5 = Select, Enter = Start, F H = L3 R3, sticks WASD and IJKL |
+| Stick | 17 | F = SW, stick WASD |
+
+Sticks give 8 bits per axis (128 = centre, 0 = left or up). Drag them with the mouse or use the keys.
+
+Joystick (Parts tab): the analog module for an Arduino. Wire GND and 5V; X and Y give 0 to 5 V, SW connects to ground while its bound key is held (select it, press Enter).
+
+Keyboard: D0..D7 hold the character code of the last key (Up 17, Down 18, Left 19, Right 20, Enter 13, Backspace 8), DOWN is 1 while it is held. While it runs, keys go to the circuit: stop with the Run button.
+
+## Layout
+
+```
+  src/main.oms    entry point
+  src/app/        home screen, projects, title bar, Code view, workspace
+  src/board/      the editor: board.oms holds struct Board's fields and includes
+                  one file per job (file, geometry, wires, edit, keys, inside, ...)
+  src/design/     part kinds and pins (model), saved projects, chips, faces, help
+  src/sim/        rig (+ rig/), logic, netlist, analog solver (spice), session, chip
+  src/devices/    pulse meter, 74HC595 and strips, buzzer, OLED
+  src/code/       assembler, sketch build, host OS, text editor
+  src/avr/        AVR core (cpu.oms + cpu/) and HEX loader
+  src/tools/      demo runners (demo, s2, rc, oledwin)
+  examples/       sketches, circuits and the 8-bit computer (computer8.md)
+  chips/          saved chips
+  docs/           plan
+```

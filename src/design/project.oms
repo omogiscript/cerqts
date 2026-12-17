@@ -1,0 +1,52 @@
+// src/design/project.oms -- reading parts and wires from project / chip JSON.
+module J = import "standard/1/Json.oms";
+module L = import "standard/1/List.oms";
+module M = import "design/model.oms";
+
+function readCircuit(root: J.JsonValue*, parts: L.List<M.Part>*, wires: L.List<M.Wire>*) => void {
+    parts.clear(); wires.clear();
+    let ps: J.JsonValue* = root.get("parts");
+    if (ps != nullptr) {
+        for (let i: u64 = 0; i < ps.length(); i = i + 1) {
+            let v: J.JsonValue* = ps.at(i);
+            if (v.length() == 4 || v.length() == 6 || v.length() == 9 || v.length() == 10) {
+                let p: M.Part;
+                p.kind = v.at(0).asNum(0.0) as int;
+                p.x = v.at(1).asNum(0.0) as float;
+                p.y = v.at(2).asNum(0.0) as float;
+                p.rot = v.at(3).asNum(0.0) as int;
+                p.val = M.defaultVal(p.kind);
+                p.pos = 0.5;
+                p.down = false;
+                p.cid = 0; p.lbl0 = 0; p.lbl1 = 0; p.see = 0.0;
+                p.posY = 0.5; p.rx = 0.5; p.ry = 0.5;
+                if (v.length() >= 6) {
+                    p.val = v.at(4).asNum(0.0) as float;
+                    p.pos = v.at(5).asNum(0.5) as float;
+                }
+                if (v.length() >= 9) {
+                    p.cid = v.at(6).asNum(0.0) as int;
+                    p.lbl0 = v.at(7).asNum(0.0) as int;
+                    p.lbl1 = v.at(8).asNum(0.0) as int;
+                }
+                if (v.length() == 10) { p.see = v.at(9).asNum(0.0) as float; }
+                parts.push(p);
+            }
+        }
+    }
+    let ws: J.JsonValue* = root.get("wires");
+    if (ws != nullptr) {
+        for (let i: u64 = 0; i < ws.length(); i = i + 1) {
+            let v: J.JsonValue* = ws.at(i);
+            if (v.length() == 4) {
+                let w: M.Wire;
+                w.a = v.at(0).asNum(0.0) as int;
+                w.ap = v.at(1).asNum(0.0) as int;
+                w.b = v.at(2).asNum(0.0) as int;
+                w.bp = v.at(3).asNum(0.0) as int;
+                let n: int = parts.len as int;
+                if (w.a >= 0 && w.a < n && w.b >= 0 && w.b < n && w.ap >= 0 && w.ap < M.SLOTS && w.bp >= 0 && w.bp < M.SLOTS) { wires.push(w); }
+            }
+        }
+    }
+}

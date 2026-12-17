@@ -1,0 +1,340 @@
+// Draw mode: handles, mouse, palette
+    // ---- handles on the selected shape ----
+    handleCount() => int {
+        if (!this.drawMode || this.artTool != 0 || this.artSel < 0 || this.artSel >= (this.art.shapes.len as int)) { return 0; }
+        let t: int = this.art.shapes.data[this.artSel].t;
+        let n: int = 0;
+        if (t == 0) { n = 9; }     // 0..3 corners, 4 turn, 5..8 top right bottom left
+        if (t == 1) { n = 3; }     // 0, 1 ends, 2 move
+        if (t == 2) { n = 5; }     // 0..3 radius (right bottom left top), 4 move
+        if (t == 3) { n = 1; }     // move
+        return n;
+    }
+
+    // handles that drag the whole shape
+    moveHandle(k: int) => bool {
+        let t: int = this.art.shapes.data[this.artSel].t;
+        return (t == 1 && k == 2) || (t == 2 && k == 4) || t == 3;
+    }
+
+    // where part i should go when put at at[0], at[1]. Across and down separately: line up with a pin it is
+    // wired to if one is within 8 pixels, else put its first pin on the half-pitch grid
+    snapPart(i: int, at: float*) => void {
+        let n: int = this.pinCount(i);
+        for (let axis: int = 0; axis < 2; axis = axis + 1) {
+            let down: bool = axis == 1;
+            let pan: float = this.panX;
+            let now: float = this.parts.data[i].x;
+            if (down) { pan = this.panY; now = this.parts.data[i].y; }
+            let best: float = 8.0 / this.zoom;
+            let shift: float = 0.0;
+            let lined: bool = false;
+            for (let w: int = 0; w < (this.wires.len as int); w = w + 1) {
+                let a: int = this.wires.data[w].a;
+                let b: int = this.wires.data[w].b;
+                let mine: int = -1;
+                let other: int = -1;
+                if (a == i && b != i && !this.marked(b)) { mine = i * M.SLOTS + this.wires.data[w].ap; other = b * M.SLOTS + this.wires.data[w].bp; }
+                if (b == i && a != i && !this.marked(a)) { mine = i * M.SLOTS + this.wires.data[w].bp; other = a * M.SLOTS + this.wires.data[w].ap; }
+                if (mine >= 0) {
+                    let off: float = (this.pinX(mine, down) - pan) / this.zoom - now;
+                    let gap: float = (this.pinX(other, down) - pan) / this.zoom - (at[axis] + off);
+                    if (F.absf(gap) < best) { best = F.absf(gap); shift = gap; lined = true; }
+                }
+            }
+            if (!lined) {
+                let off: float = 0.0;
+                if (n > 0) { off = (this.pinX(i * M.SLOTS, down) - pan) / this.zoom - now; }
+                let v: float = at[axis] + off;
+                shift = F.snap(v * 0.5) * 2.0 - v;
+            }
+            at[axis] = at[axis] + shift;
+        }
+    }
+
+    // drawing positions go to the grid, unless snapping is off
+    snapped(v: float) => float {
+        if (this.freeDraw) { return v; }
+        return F.snap(v);
+    }
+
+    // screen position of handle k of the selected shape
+    handlePos(k: int, wantY: bool) => float {
+        let q: F.Shape = this.art.shapes.data[this.artSel];
+        let x: float = q.x;
+        let y: float = q.y;
+        if (q.t == 1 && k == 1) { x = q.x + q.w; y = q.y + q.h; }
+        if (q.t == 1 && k == 2) { x = q.x + q.w * 0.5; y = q.y + q.h * 0.5; }
+        if (q.t == 2) {
+            if (k == 0) { x = q.x + q.w; }
+            if (k == 1) { y = q.y + q.w; }
+            if (k == 2) { x = q.x - q.w; }
+            if (k == 3) { y = q.y - q.w; }
+        }
+        if (q.t == 0) {
+            let lx: float = q.w * 0.5;
+            let ly: float = q.h * 0.5;
+            if (k == 0 || k == 3) { lx = 0.0 - lx; }
+            if (k < 2) { ly = 0.0 - ly; }
+            if (k == 4) { lx = 0.0; ly = 0.0 - q.h * 0.5 - 28.0 / this.zoom; }
+            if (k == 5 || k == 7) { lx = 0.0; ly = q.h * 0.5; if (k == 5) { ly = 0.0 - ly; } }
+            if (k == 6 || k == 8) { ly = 0.0; lx = q.w * 0.5; if (k == 8) { lx = 0.0 - lx; } }
+            x = q.x + q.w * 0.5 + F.spinX(lx, ly, q.ang);
+            y = q.y + q.h * 0.5 + F.spinY(lx, ly, q.ang);
+        }
+        if (wantY) { return this.sy(y); }
+        return this.sx(x);
+    }
+
+    handleDrag(win: C.Win*) => void {
+        let x: float = (win.mx - this.panX) / this.zoom;
+        let y: float = (win.my - this.panY) / this.zoom;
+        let q: F.Shape = this.artStart;
+        let k: int = this.artHandle;
+        if (q.t == 0 && k == 4) {                                   // turn: steps of 15 degrees, Ctrl for 1
+            let a: float = F.angleOf(x - (q.x + q.w * 0.5), y - (q.y + q.h * 0.5)) + 90.0;
+            if (a > 180.0) { a = a - 360.0; }
+            let step: float = 15.0;
+            if (win.ctrlDown()) { step = 1.0; }
+            let turns: float = a / step;
+            let n: int = 0;
+            if (turns >= 0.0) { n = (turns + 0.5) as int; } else { n = -((0.5 - turns) as int); }
+            q.ang = (n as float) * step;
+        } else if (q.t == 0 && k >= 5) {                            // a side; the opposite side stays
+            let across: bool = k == 6 || k == 8;                    // changes the width
+            let dir: float = 1.0;
+            if (k == 5 || k == 8) { dir = -1.0; }
+            let px: float = x;
+            let py: float = y;
+            if (q.ang == 0.0) { px = this.snapped(x); py = this.snapped(y); }
+            let mx: float = q.x + q.w * 0.5;
+            let my: float = q.y + q.h * 0.5;
+            let lx: float = F.spinX(px - mx, py - my, 0.0 - q.ang);
+            let ly: float = F.spinY(px - mx, py - my, 0.0 - q.ang);
+            let size: float = q.h;
+            let at: float = ly;
+            if (across) { size = q.w; at = lx; }
+            let next: float = at * dir + size * 0.5;
+            if (next < 4.0) { next = 4.0; }
+            let shift: float = (next - size) * 0.5 * dir;
+            if (across) { mx = mx + F.spinX(shift, 0.0, q.ang); my = my + F.spinY(shift, 0.0, q.ang); q.w = next; }
+            else { mx = mx + F.spinX(0.0, shift, q.ang); my = my + F.spinY(0.0, shift, q.ang); q.h = next; }
+            q.x = mx - q.w * 0.5;
+            q.y = my - q.h * 0.5;
+        } else if (q.t == 0) {                                      // a corner; the opposite one stays
+            let lx: float = q.w * 0.5;
+            let ly: float = q.h * 0.5;
+            if (k == 0 || k == 3) { lx = 0.0 - lx; }
+            if (k < 2) { ly = 0.0 - ly; }
+            let fx: float = q.x + q.w * 0.5 + F.spinX(0.0 - lx, 0.0 - ly, q.ang);
+            let fy: float = q.y + q.h * 0.5 + F.spinY(0.0 - lx, 0.0 - ly, q.ang);
+            let px: float = x;
+            let py: float = y;
+            if (q.ang == 0.0) { px = this.snapped(x); py = this.snapped(y); }
+            let dx: float = F.spinX(px - fx, py - fy, 0.0 - q.ang);
+            let dy: float = F.spinY(px - fx, py - fy, 0.0 - q.ang);
+            if (win.ctrlDown() && q.w > 0.0 && q.h > 0.0) {         // Ctrl: scale, keeping proportions
+                let s: float = F.absf(dx) / q.w;
+                if (F.absf(dy) / q.h > s) { s = F.absf(dy) / q.h; }
+                let nx: float = q.w * s;
+                let ny: float = q.h * s;
+                if (dx < 0.0) { nx = 0.0 - nx; }
+                if (dy < 0.0) { ny = 0.0 - ny; }
+                dx = nx; dy = ny;
+            }
+            q.w = F.absf(dx);
+            q.h = F.absf(dy);
+            if (q.w < 4.0) { q.w = 4.0; }
+            if (q.h < 4.0) { q.h = 4.0; }
+            q.x = fx + F.spinX(dx * 0.5, dy * 0.5, q.ang) - q.w * 0.5;
+            q.y = fy + F.spinY(dx * 0.5, dy * 0.5, q.ang) - q.h * 0.5;
+        } else if (q.t == 1) {                                      // a line end; Ctrl: keep to 15 degree steps
+            let ox: float = q.x;
+            let oy: float = q.y;
+            if (k == 0) { ox = q.x + q.w; oy = q.y + q.h; }
+            let ex: float = this.snapped(x);
+            let ey: float = this.snapped(y);
+            if (win.ctrlDown()) {
+                let a: float = F.angleOf(x - ox, y - oy);
+                let turns: float = a / 15.0;
+                let n: int = 0;
+                if (turns >= 0.0) { n = (turns + 0.5) as int; } else { n = -((0.5 - turns) as int); }
+                a = (n as float) * 15.0;
+                let along: float = (x - ox) * F.cosDeg(a) + (y - oy) * F.sinDeg(a);
+                ex = ox + along * F.cosDeg(a);
+                ey = oy + along * F.sinDeg(a);
+            }
+            if (k == 0) { q.x = ex; q.y = ey; q.w = ox - ex; q.h = oy - ey; }
+            else { q.w = ex - ox; q.h = ey - oy; }
+        } else if (q.t == 2) {
+            let r: float = F.absf(this.snapped(x) - q.x);
+            if (F.absf(this.snapped(y) - q.y) > r) { r = F.absf(this.snapped(y) - q.y); }
+            if (r < 4.0) { r = 4.0; }
+            q.w = r;
+        }
+        this.art.shapes.data[this.artSel] = q;
+    }
+
+    // a click in drawing mode. false = not for the drawing, so it works as usual
+    artPress(mx: float, my: float) => bool {
+        let x: float = (mx - this.panX) / this.zoom;
+        let y: float = (my - this.panY) / this.zoom;
+        for (let i: int = (this.art.shapes.len as int) - 1; i >= 0; i = i - 1) {     // text that was never typed
+            if (this.art.shapes.data[i].t == 3 && this.art.shapes.data[i].a == 0) { this.removeShape(i); }
+        }
+        if (this.artTool == 0) {
+            let grab: int = -1;                          // handles come before anything under them
+            for (let k: int = 0; k < this.handleCount(); k = k + 1) {
+                if (near(mx, my, this.handlePos(k, false), this.handlePos(k, true), 8.0)) { grab = k; }
+            }
+            if (grab >= 0 && this.moveHandle(grab)) {
+                this.snapshot();
+                this.artMoving = true;
+                this.artX = x - this.art.shapes.data[this.artSel].x;
+                this.artY = y - this.art.shapes.data[this.artSel].y;
+                return true;
+            }
+            if (grab >= 0) {
+                this.snapshot();
+                this.artHandle = grab;
+                this.artStart = this.art.shapes.data[this.artSel];
+                return true;
+            }
+            for (let i: int = 0; i < (this.parts.len as int); i = i + 1) {
+                let dx: float = mx - this.sx(this.parts.data[i].x);
+                let dy: float = my - this.sy(this.parts.data[i].y);
+                let w: float = this.halfW(i) * this.zoom + 8.0;
+                let h: float = this.halfH(i) * this.zoom + 8.0;
+                if (dx >= -w && dx <= w && dy >= -h && dy <= h) { this.artSel = -1; return false; }
+            }
+            let found: int = -1;
+            for (let i: u64 = 0; i < this.art.shapes.len; i = i + 1) { if (this.onShape(i, x, y, 6.0 / this.zoom)) { found = i as int; } }
+            this.artSel = found;
+            if (found < 0) { return false; }
+            this.snapshot();
+            this.sel = -1; this.selWire = -1;
+            this.artMoving = true;
+            this.artX = x - this.art.shapes.data[found].x;
+            this.artY = y - this.art.shapes.data[found].y;
+            return true;
+        }
+        this.snapshot();
+        let q: F.Shape;
+        q.t = this.artTool - 1;
+        q.x = this.snapped(x); q.y = this.snapped(y);
+        q.w = 0.0; q.h = 0.0; q.a = 0; q.b = 0;
+        q.c = this.artColor; q.fill = this.artFill; q.ang = 0.0;
+        this.art.shapes.push(q);
+        this.art.on = true;
+        this.sel = -1; this.selWire = -1; this.wireFrom = -1;
+        this.artSel = (this.art.shapes.len as int) - 1;
+        if (this.artTool == 4) { this.startTyping(TYPE_SHAPE); }
+        else { this.artDrawing = true; this.artX = q.x; this.artY = q.y; }
+        return true;
+    }
+
+    // the mouse while a shape is being moved or drawn out
+    artDrag(win: C.Win*) => void {
+        if (this.artSel < 0 || this.artSel >= (this.art.shapes.len as int)) { this.artMoving = false; this.artDrawing = false; this.artHandle = -1; return; }
+        let x: float = (win.mx - this.panX) / this.zoom;
+        let y: float = (win.my - this.panY) / this.zoom;
+        if (!win.mouseDown()) {
+            // a click without a drag leaves no size: drop that shape
+            if (this.artDrawing && this.art.shapes.data[this.artSel].w == 0.0 && this.art.shapes.data[this.artSel].h == 0.0) { this.removeShape(this.artSel); }
+            if (this.artDrawing) { this.artTool = 0; }      // stays selected, so its handles show
+            this.artMoving = false; this.artDrawing = false; this.artHandle = -1;
+            return;
+        }
+        if (this.artHandle >= 0) { this.handleDrag(win); }
+        if (this.artMoving) {
+            this.art.shapes.data[this.artSel].x = this.snapped(x - this.artX);
+            this.art.shapes.data[this.artSel].y = this.snapped(y - this.artY);
+        }
+        if (this.artDrawing) {
+            let ex: float = this.snapped(x);
+            let ey: float = this.snapped(y);
+            let t: int = this.art.shapes.data[this.artSel].t;
+            if (t == 0) {
+                let left: float = this.artX;
+                if (ex < left) { left = ex; }
+                let top: float = this.artY;
+                if (ey < top) { top = ey; }
+                this.art.shapes.data[this.artSel].x = left; this.art.shapes.data[this.artSel].y = top;
+                this.art.shapes.data[this.artSel].w = F.absf(ex - this.artX); this.art.shapes.data[this.artSel].h = F.absf(ey - this.artY);
+            }
+            if (t == 1) { this.art.shapes.data[this.artSel].w = ex - this.artX; this.art.shapes.data[this.artSel].h = ey - this.artY; }
+            if (t == 2) {
+                let r: float = F.absf(ex - this.artX);
+                if (F.absf(ey - this.artY) > r) { r = F.absf(ey - this.artY); }
+                this.art.shapes.data[this.artSel].w = r;
+            }
+        }
+    }
+
+    // the outline under the parts, and marks on the parts that show on the face
+    artDraw(pen: C.Pen2D*) => void {
+        F.draw(pen, &this.art, this.panX, this.panY, this.zoom, 0);
+        if (this.drawMode && this.artSel >= 0 && this.artSel < (this.art.shapes.len as int)) {
+            F.drawShape(pen, &this.art, this.artSel as u64, this.panX, this.panY, this.zoom, 0, 0xFFD54F99);
+            let q: F.Shape = this.art.shapes.data[this.artSel];
+            for (let k: int = 0; k < this.handleCount(); k = k + 1) {
+                let hx: float = this.handlePos(k, false);
+                let hy: float = this.handlePos(k, true);
+                if (q.t == 0 && k == 4) { pen.circle(hx, hy, 6.0, 0x7CFC9AFF); }
+                else if (this.moveHandle(k)) { pen.circle(hx, hy, 6.0, 0x5BC8FAFF); }
+                else { pen.fillRect(hx - 4.0, hy - 4.0, 8.0, 8.0, 0xFFFFFFFF); }
+            }
+            let t: char[64];
+            t[0] = 0 as char;
+            let u: float = M.UNITS_PER_MM;
+            if (q.t == 0) { Io.snprintf(&t as char*, 64, "%.1f x %.1f mm   %.0f deg", (q.w / u) as double, (q.h / u) as double, q.ang as double); }
+            if (q.t == 1) {
+                let len2: float = q.w * q.w + q.h * q.h;
+                let len: float = len2 + 1.0;
+                for (let k: int = 0; k < 24; k = k + 1) { len = (len + len2 / len) * 0.5; }
+                Io.snprintf(&t as char*, 64, "%.1f mm   %.0f deg", (len / u) as double, F.angleOf(q.w, q.h) as double);
+            }
+            if (q.t == 2) { Io.snprintf(&t as char*, 64, "radius %.1f mm", (q.w / u) as double); }
+            pen.text(this.sx(q.x), this.sy(q.y) + 8.0, &t as char*, 0xFFD54FFF);
+        }
+    }
+
+    artPalette(win: C.Win*, pen: C.Pen2D*) => void {
+        for (let t: int = 0; t < 5; t = t + 1) {
+            let name: char* = "Move";
+            if (t == 1) { name = "Rectangle"; } if (t == 2) { name = "Line"; } if (t == 3) { name = "Circle"; } if (t == 4) { name = "Text"; }
+            let base: u32 = 0x1E2230FF;
+            if (this.artTool == t) { base = 0x3563D9FF; }
+            if (buttonC(win, pen, 10.0, 56.0 + (t as float) * 32.0, 110.0, name, base, 0x4B7BF2FF)) { this.artTool = t; if (t != 0) { this.artSel = -1; } }
+        }
+        let fillName: char* = "Outline";
+        if (this.artFill == 1) { fillName = "Solid"; }
+        let chosen: bool = this.artSel >= 0 && this.artSel < (this.art.shapes.len as int);
+        if (button(win, pen, 10.0, 224.0, 110.0, fillName)) {
+            this.artFill = 1 - this.artFill;
+            if (chosen) { this.snapshot(); this.art.shapes.data[this.artSel].fill = this.artFill; }
+        }
+        for (let c: int = 0; c < 6; c = c + 1) {
+            let x: float = 10.0 + ((c % 3) as float) * 38.0;
+            let y: float = 260.0 + ((c / 3) as float) * 34.0;
+            if (this.artColor == c) { pen.fillRoundRect(x - 2.0, y - 2.0, 38.0, 32.0, 6.0, 0xFFFFFFFF); }
+            pen.fillRoundRect(x, y, 34.0, 28.0, 5.0, F.shapeColor(c));
+            if (win.mousePressed() && win.mx >= x && win.mx < x + 34.0 && win.my >= y && win.my < y + 28.0) {
+                this.artColor = c;
+                if (chosen) { this.snapshot(); this.art.shapes.data[this.artSel].c = c; }
+            }
+        }
+        if (button(win, pen, 10.0, 338.0, 110.0, "Delete shape") && chosen) { this.snapshot(); this.removeShape(this.artSel); }
+        if (this.sel >= 0 && this.sel < (this.parts.len as int) && F.showable(this.parts.data[this.sel].kind)) {
+            let label: char* = "Show on face";
+            if (this.spotAt(this.sel) >= 0) { label = "Hide on face"; }
+            if (button(win, pen, 10.0, 374.0, 110.0, label)) { this.toggleSpot(); }
+        }
+        let snapName: char* = "Snap: on";
+        if (this.freeDraw) { snapName = "Snap: off"; }
+        if (button(win, pen, 10.0, 414.0, 110.0, snapName)) { this.freeDraw = !this.freeDraw; }
+        if (button(win, pen, 10.0, 454.0, 110.0, "Done")) { this.toggleDraw(); }
+        pen.text(140.0, 108.0, "Drag squares to resize (Ctrl on a corner: keep proportions), blue dot to move, green dot to turn. R: turn 15. G: snap on/off.", 0x9A9AB0FF);
+        pen.text(140.0, 92.0, "Draw the outline around your circuit. Drag Chip pins onto the outline (wire them outside Draw). O: show a lamp or display on the face.", 0x9A9AB0FF);
+    }
+

@@ -1,0 +1,158 @@
+// real sizes and Make chip
+    // ---- real sizes ----
+    // body size of part i in mm, unrotated; 0 = no real size
+    mmOf(k: int, cid: int, wantH: bool) => float {
+        let v: float = M.mmW(k);
+        if (wantH) { v = M.mmH(k); }
+        if (k == M.SUB) {
+            v = 0.0;
+            let d: Ch.ChipDef* = this.lib.find(cid);
+            if (d != nullptr) {
+                let half: float = F.dipHalfW(d.pins);
+                if (wantH) { half = F.dipHalfH(d.pins); }
+                if (d.face.on) {
+                    half = d.face.w;
+                    if (wantH) { half = d.face.h; }
+                }
+                v = half * 2.0 / M.UNITS_PER_MM;
+            }
+        }
+        return v;
+    }
+    realMm(i: int, wantH: bool) => float { return this.mmOf(this.parts.data[i].kind, this.parts.data[i].cid, wantH); }
+
+    // half size of part i on a board, in part units, after rotation
+    realHalf(i: int, wantY: bool) => float {
+        let turned: bool = this.parts.data[i].rot % 2 == 1;
+        return this.realMm(i, wantY != turned) * M.UNITS_PER_MM * 0.5;
+    }
+
+    // smallest half size of a board holding these parts where they are placed, with a 1 mm edge
+    boardMin(wantH: bool) => float {
+        let lo: float = 0.0;
+        let hi: float = 0.0;
+        let any: bool = false;
+        for (let i: int = 0; i < (this.parts.len as int); i = i + 1) {
+            let r: float = this.realHalf(i, wantH);
+            if (r > 0.0) {
+                let at: float = this.parts.data[i].x;
+                if (wantH) { at = this.parts.data[i].y; }
+                if (!any || at - r < lo) { lo = at - r; }
+                if (!any || at + r > hi) { hi = at + r; }
+                any = true;
+            }
+        }
+        let half: float = (hi - lo) * 0.5 + M.UNITS_PER_MM;
+        let steps: int = (half / 4.0) as int;
+        let out: float = (steps as float) * 4.0;
+        if (out < half) { out = out + 4.0; }
+        if (out < 16.0) { out = 16.0; }
+        return out;
+    }
+
+    // parts that cannot go on a real board (ground is a net, not a part)
+    noSizeCount() => int {
+        let n: int = 0;
+        for (let i: int = 0; i < (this.parts.len as int); i = i + 1) {
+            if (this.parts.data[i].kind != M.GND && this.realMm(i, false) == 0.0) { n = n + 1; }
+        }
+        return n;
+    }
+
+    // pairs of real bodies that sit on top of each other
+    overlapCount() => int {
+        let n: int = 0;
+        for (let i: int = 0; i < (this.parts.len as int); i = i + 1) {
+            for (let j: int = i + 1; j < (this.parts.len as int); j = j + 1) {
+                let dx: float = this.parts.data[i].x - this.parts.data[j].x;
+                let dy: float = this.parts.data[i].y - this.parts.data[j].y;
+                if (dx < 0.0) { dx = 0.0 - dx; }
+                if (dy < 0.0) { dy = 0.0 - dy; }
+                let ax: float = this.realHalf(i, false);
+                let bx: float = this.realHalf(j, false);
+                if (ax > 0.0 && bx > 0.0 && dx < ax + bx && dy < this.realHalf(i, true) + this.realHalf(j, true)) { n = n + 1; }
+            }
+        }
+        return n;
+    }
+
+    // give this project's face its size as a board or a chip, then save it
+    finishChip(asBoard: bool) => void {
+        this.askMake = false;
+        let pins: int = this.pinParts();
+        if (pins == 0 || pins > M.SLOTS) { let done: bool = this.makeChip(this.makeName); return; }   // it explains what is wrong
+        this.snapshot();
+        let box: float[4];
+        let outlined: bool = this.artBounds(&box as float*);
+        if (outlined) { this.faceFromArt(asBoard, pins, &box as float*); }
+        else {
+            if (this.face.placed) { F.reset(&this.face); }        // the outline was removed
+            let drawn: bool = this.face.shapes.len > 0;
+            if (asBoard) {
+                F.ensure(&this.face, pins);
+                let w: float = this.boardMin(false);
+                let h: float = this.boardMin(true);
+                if (drawn && this.face.w > w) { w = this.face.w; }
+                if (drawn && this.face.h > h) { h = this.face.h; }
+                F.resize(&this.face, w, h);
+            } else if (!this.face.on || (!drawn && (this.face.board || this.face.pins != pins))) {
+                F.makeDip(&this.face, pins);
+            } else {
+                F.ensure(&this.face, pins);
+            }
+            this.face.board = asBoard;
+        }
+        if (!this.makeChip(this.makeName)) { return; }
+        let loose: int = this.noSizeCount();
+        let over: int = this.overlapCount();
+        let kind: char* = "Chip";
+        if (asBoard) { kind = "Board"; }
+        if (!asBoard) { loose = 0; over = 0; }
+        let out: int = 0;
+        if (asBoard && outlined) { out = this.outsideCount(&box as float*); }
+        Io.snprintf(&this.makeNote as char*, 160, "%s saved, %.1f x %.1f mm. No real size: %d. Overlaps: %d. Outside the outline: %d",
+                    kind, ((this.face.w * 2.0) / M.UNITS_PER_MM) as double, ((this.face.h * 2.0) / M.UNITS_PER_MM) as double, loose, over, out);
+        this.note = &this.makeNote as char*;
+    }
+
+    // Make chip was pressed
+    askChip(name: char*) => void {
+        this.makeName = name;
+        this.askMake = true;
+        this.note = "";
+    }
+
+    // save the open circuit as chips/<name>.chip; its "Chip pin" parts become the pins
+    makeChip(name: char*) => bool {
+        let saved: bool = false;
+        let pins: int = 0;
+        let self: bool = false;
+        for (let i: u64 = 0; i < this.parts.len; i = i + 1) {
+            if (this.parts.data[i].kind == M.PIN) { pins = pins + 1; }
+            if (this.parts.data[i].kind == M.SUB && this.parts.data[i].cid == Ch.nameHash(name)) { self = true; }
+        }
+        if (pins == 0) { this.note = "Add at least one Chip pin (Logic tab) before making a chip"; }
+        else if (pins > M.SLOTS) { this.note = "A chip can have at most 4096 pins"; }
+        else if (self) { this.note = "A chip cannot contain itself"; }
+        else {
+            let path: char[160];
+            CIO.snprintf(&path as char*, 160, "chips/%s.chip", name);
+            Fs.createDirAll("chips");
+            if (this.writeFile(&path as char*)) {
+                this.lib.reload();
+                this.note = "Chip saved. Open another project and find it in the Chips tab";
+                saved = true;
+            } else { this.note = "Could not write the chip file"; }
+        }
+        return saved;
+    }
+
+    // ---- drawing the outline on the workspace ----
+    pinParts() => int {
+        let n: int = 0;
+        for (let i: u64 = 0; i < this.parts.len; i = i + 1) {
+            if (this.parts.data[i].kind == M.PIN && n < M.SLOTS) { n = n + 1; }
+        }
+        return n;
+    }
+

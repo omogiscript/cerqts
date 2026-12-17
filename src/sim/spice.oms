@@ -1,0 +1,517 @@
+// src/sim/spice.oms -- modified nodal analysis for the schematic simulator.
+// Part kinds (the `kind` argument of add / addq):
+//   0 resistor        p, n          val = ohms
+//   1 voltage source  p (+), n (-)  val = volts            (one branch current)
+//   2 capacitor       p, n          val = farads           (backward Euler)
+//   3 diode           p anode, n    (Newton, Shockley)
+//   4 current source  p, n          val = amps pushed INTO node p and drawn from node n
+//   5 inductor        p, n          val = henries          (backward Euler, one branch current)
+//   6 switch          p, n          val = 1 closed, 0 open
+//   7 LED             p anode, n    like a diode with a higher knee; setLed(i, color) picks the colour
+//   8 NPN transistor  p collector, n emitter, q base, val = current gain (Ebers-Moll, Newton)
+//   9 op-amp          p output, n inverting input, q non-inverting input, val = positive rail (negative rail is 0 V)
+// Node 0 is ground. `nodes` counts the non-ground nodes. No fixed size: arrays grow with the circuit. The matrix is sparse: entries are collected as triplets, the unknowns are ordered
+// (few neighbours first, branch currents last), and solved by row-wise sparse LU. If that meets a zero pivot, a small circuit
+// falls back to dense Gaussian elimination with partial pivoting.
+// step(0.0) solves the DC operating point (capacitors open, inductors shorted).
+// After a step, amp[i] is the current through part i from p to n (collector current for the NPN).
+
+function expo(x: double) => double {
+    let y: double = x;
+    let k: int = 0;
+    while (y > 0.5 || y < -0.5) { y = y * 0.5; k = k + 1; }
+    let term: double = 1.0;
+    let sum: double = 1.0;
+    for (let i: int = 1; i < 12; i = i + 1) { term = term * y / (i as double); sum = sum + term; }
+    for (let i: int = 0; i < k; i = i + 1) { sum = sum * sum; }
+    return sum;
+}
+
+function tenth(n: int) => double {
+    let v: double = 1.0;
+    for (let i: int = 0; i < n; i = i + 1) { v = v / 10.0; }
+    return v;
+}
+
+module L = import "standard/1/List.oms";
+
+struct Circuit {
+    kind: L.List<int>;
+    p: L.List<int>;
+    n: L.List<int>;
+    q: L.List<int>;
+    br: L.List<int>;                // branch row for kinds 1, 5, 9
+    val: L.List<double>;
+    mem: L.List<double>;            // C voltage, L current, junction voltage guess, op-amp state (0 linear, 1 high, -1 low)
+    mem2: L.List<double>;           // BJT base-collector guess
+    par: L.List<double>;            // diode ideality * thermal voltage
+    sat: L.List<double>;            // saturation current
+    amp: L.List<double>;
+    A: L.List<double>;           // dim x dim, only built by the dense fallback
+    dim: int = 0;
+    z: L.List<double>;
+    x: L.List<double>;
+    parts: int = 0;
+    nodes: int = 0;
+    size: int = 0;               // unknowns in the last solve
+    brs: int = 0;                // branch currents reserved
+    iters: int = 0;              // Newton iterations used by the last step
+
+    // sparse solver state
+    ti: L.List<int>;             // matrix entries as (row, column, value) triplets, rebuilt every Newton iteration
+    tj: L.List<int>;
+    tv: L.List<double>;
+    pos: L.List<int>;            // unknown -> place in the elimination order
+    ordered: bool = false;
+    dg: L.List<int>;             // scratch: neighbours per unknown, then ordering keys
+    bk: L.List<int>;             // scratch: ordering buckets
+    rptr: L.List<int>;           // rows of the ordered matrix, grouped
+    rj: L.List<int>;
+    rv: L.List<double>;
+    cur: L.List<int>;
+    lptr: L.List<int>;           // L rows (multipliers)
+    lc: L.List<int>;
+    lv: L.List<double>;
+    uptr: L.List<int>;           // U rows, diagonal first
+    uc: L.List<int>;
+    uv: L.List<double>;
+    w: L.List<double>;           // work row
+    mk: L.List<int>;             // work row marks
+    nz: L.List<int>;             // columns present in the work row
+    hp: L.List<int>;             // min-heap of columns still to eliminate in the work row
+    y: L.List<double>;
+
+    init(nodes: int) => void {
+        this.parts = 0; this.nodes = nodes; this.brs = 0; this.size = 0; this.iters = 0;
+        this.kind.clear(); this.p.clear(); this.n.clear(); this.q.clear(); this.br.clear(); this.val.clear();
+        this.mem.clear(); this.mem2.clear(); this.par.clear(); this.sat.clear(); this.amp.clear();
+        this.A.clear(); this.z.clear(); this.x.clear(); this.dim = 0;
+        this.ti.clear(); this.tj.clear(); this.tv.clear(); this.ordered = false;
+    }
+
+    // returns the part index
+    addq(kind: int, p: int, n: int, q: int, val: double) => int {
+        let wantsBranch: bool = kind == 1 || kind == 5 || kind == 9;
+        let i: int = this.parts;
+        this.kind.push(0); this.p.push(0); this.n.push(0); this.q.push(0); this.br.push(-1); this.val.push(0.0);
+        this.mem.push(0.0); this.mem2.push(0.0); this.par.push(0.0); this.sat.push(0.0); this.amp.push(0.0);
+        this.kind.data[i] = kind; this.p.data[i] = p; this.n.data[i] = n; this.q.data[i] = q; this.val.data[i] = val;
+        this.br.data[i] = -1; this.mem.data[i] = 0.0; this.mem2.data[i] = 0.0; this.amp.data[i] = 0.0;
+        this.par.data[i] = 0.025852; this.sat.data[i] = tenth(14);
+        if (kind == 3 || kind == 8) { this.mem.data[i] = 0.6; }
+        if (kind == 7) { this.mem.data[i] = 0.6; this.par.data[i] = 0.0517; this.sat.data[i] = tenth(18); }
+        if (wantsBranch) { this.brs = this.brs + 1; }
+        this.parts = i + 1;
+        return i;
+    }
+
+    add(kind: int, p: int, n: int, val: double) => int { return this.addq(kind, p, n, 0, val); }
+
+    // LED colour: 0 red, 1 green, 2 blue, 3 yellow (changes the forward voltage, about 1.9 / 2.1 / 3.0 / 2.0 V at 10 mA)
+    setLed(i: int, color: int) => void {
+        if (i < 0) { return; }
+        let e: int = 18;
+        if (color == 1) { e = 20; } else if (color == 2) { e = 27; } else if (color == 3) { e = 19; }
+        this.sat.data[i] = tenth(e);
+    }
+
+    // back to power-on state: capacitors empty, inductors at zero current, junctions at a sane guess
+    resetState() => void {
+        for (let i: int = 0; i < this.parts; i = i + 1) {
+            let k: int = this.kind.data[i];
+            this.mem.data[i] = 0.0; this.mem2.data[i] = 0.0; this.amp.data[i] = 0.0;
+            if (k == 3 || k == 7 || k == 8) { this.mem.data[i] = 0.6; }
+        }
+        for (let i: u64 = 0; i < this.x.len; i = i + 1) { this.x.data[i] = 0.0; }
+    }
+
+    volt(node: int) => double {
+        if (node <= 0) { return 0.0; }
+        if (node > this.nodes || node > (this.x.len as int)) { return 0.0; }
+        return this.x.data[node - 1];
+    }
+
+    put(r: int, c: int, v: double) => void {
+        if (r >= 0 && c >= 0 && r < this.dim && c < this.dim) { this.ti.push(r); this.tj.push(c); this.tv.push(v); }
+    }
+    conduct(p: int, n: int, g: double) => void {
+        this.put(p - 1, p - 1, g); this.put(n - 1, n - 1, g);
+        this.put(p - 1, n - 1, -g); this.put(n - 1, p - 1, -g);
+    }
+    inject(node: int, i: double) => void { if (node > 0 && node <= this.dim) { this.z.data[node - 1] = this.z.data[node - 1] + i; } }
+
+    // size the matrix for every node and branch current
+    resize() => void {
+        let want: int = this.nodes + this.brs;
+        if (want == this.dim && (this.x.len as int) == want) { return; }
+        this.dim = want;
+        this.A.clear(); this.z.clear(); this.x.clear();
+        this.ordered = false;
+        for (let i: int = 0; i < want; i = i + 1) { this.z.push(0.0); this.x.push(0.0); }
+    }
+
+    // ---- sparse solver ----
+
+    heapPush(v: int) => void {
+        this.hp.push(v);
+        let i: int = (this.hp.len as int) - 1;
+        while (i > 0) {
+            let par: int = (i - 1) / 2;
+            if (this.hp.data[par] <= this.hp.data[i]) { break; }
+            let t: int = this.hp.data[par]; this.hp.data[par] = this.hp.data[i]; this.hp.data[i] = t;
+            i = par;
+        }
+    }
+
+    heapPop() => int {
+        let top: int = this.hp.data[0];
+        let n: int = (this.hp.len as int) - 1;
+        this.hp.data[0] = this.hp.data[n];
+        this.hp.len = n as u64;
+        let i: int = 0;
+        let go: bool = true;
+        while (go) {
+            let a: int = 2 * i + 1;
+            let b: int = a + 1;
+            let m: int = i;
+            if (a < n && this.hp.data[a] < this.hp.data[m]) { m = a; }
+            if (b < n && this.hp.data[b] < this.hp.data[m]) { m = b; }
+            if (m == i) { go = false; }
+            else {
+                let t: int = this.hp.data[m]; this.hp.data[m] = this.hp.data[i]; this.hp.data[i] = t;
+                i = m;
+            }
+        }
+        return top;
+    }
+
+    // elimination order: nodes before branch currents, and within each the ones with fewest neighbours first, so busy nets
+    // such as ground and the supply are eliminated last and cause the least fill-in
+    order(size: int) => void {
+        while ((this.dg.len as int) < size) { this.dg.push(0); }
+        while ((this.pos.len as int) < size) { this.pos.push(0); }
+        let nb: int = 2 * size + 3;
+        this.bk.clear();
+        for (let i: int = 0; i < nb; i = i + 1) { this.bk.push(0); }
+        for (let i: int = 0; i < size; i = i + 1) { this.dg.data[i] = 0; }
+        let nt: int = this.ti.len as int;
+        for (let t: int = 0; t < nt; t = t + 1) {
+            let r: int = this.ti.data[t];
+            let c: int = this.tj.data[t];
+            if (r != c && r < size && c < size) { this.dg.data[r] = this.dg.data[r] + 1; }
+        }
+        for (let i: int = 0; i < size; i = i + 1) {
+            let key: int = this.dg.data[i];
+            if (key > size) { key = size; }
+            if (i >= this.nodes) { key = key + size + 1; }
+            this.dg.data[i] = key;
+            this.bk.data[key + 1] = this.bk.data[key + 1] + 1;
+        }
+        for (let k: int = 0; k < nb - 1; k = k + 1) { this.bk.data[k + 1] = this.bk.data[k + 1] + this.bk.data[k]; }
+        for (let i: int = 0; i < size; i = i + 1) {
+            let key: int = this.dg.data[i];
+            this.pos.data[i] = this.bk.data[key];
+            this.bk.data[key] = this.bk.data[key] + 1;
+        }
+        this.ordered = true;
+    }
+
+    // solve the triplet matrix against z by sparse LU in the elimination order; the answer replaces z. false = zero pivot (z is left alone)
+    sparseSolve(size: int) => bool {
+        let nt: int = this.ti.len as int;
+        while ((this.rptr.len as int) < size + 1) { this.rptr.push(0); this.lptr.push(0); this.uptr.push(0); }
+        while ((this.cur.len as int) < size) { this.cur.push(0); this.w.push(0.0); this.mk.push(0); this.nz.push(0); this.y.push(0.0); }
+        while ((this.rj.len as int) < nt) { this.rj.push(0); this.rv.push(0.0); }
+        for (let i: int = 0; i <= size; i = i + 1) { this.rptr.data[i] = 0; }
+        for (let t: int = 0; t < nt; t = t + 1) {
+            if (this.ti.data[t] < size && this.tj.data[t] < size) {
+                let pr: int = this.pos.data[this.ti.data[t]];
+                this.rptr.data[pr + 1] = this.rptr.data[pr + 1] + 1;
+            }
+        }
+        for (let i: int = 0; i < size; i = i + 1) { this.rptr.data[i + 1] = this.rptr.data[i + 1] + this.rptr.data[i]; this.cur.data[i] = this.rptr.data[i]; }
+        for (let t: int = 0; t < nt; t = t + 1) {
+            if (this.ti.data[t] < size && this.tj.data[t] < size) {
+                let pr: int = this.pos.data[this.ti.data[t]];
+                let k: int = this.cur.data[pr];
+                this.rj.data[k] = this.pos.data[this.tj.data[t]];
+                this.rv.data[k] = this.tv.data[t];
+                this.cur.data[pr] = k + 1;
+            }
+        }
+        this.lc.clear(); this.lv.clear(); this.uc.clear(); this.uv.clear();
+        this.lptr.data[0] = 0; this.uptr.data[0] = 0;
+        for (let i: int = 0; i < size; i = i + 1) { this.mk.data[i] = 0; this.w.data[i] = 0.0; }
+        for (let i: int = 0; i < size; i = i + 1) {
+            let tag: int = i + 1;
+            let nzn: int = 0;
+            this.hp.clear();
+            for (let e: int = this.rptr.data[i]; e < this.rptr.data[i + 1]; e = e + 1) {
+                let j: int = this.rj.data[e];
+                if (this.mk.data[j] != tag) {
+                    this.mk.data[j] = tag; this.w.data[j] = 0.0;
+                    this.nz.data[nzn] = j; nzn = nzn + 1;
+                    if (j < i) { this.heapPush(j); }
+                }
+                this.w.data[j] = this.w.data[j] + this.rv.data[e];
+            }
+            while ((this.hp.len as int) > 0) {
+                let k: int = this.heapPop();
+                let f: double = this.w.data[k] / this.uv.data[this.uptr.data[k]];
+                this.w.data[k] = f;
+                for (let e: int = this.uptr.data[k] + 1; e < this.uptr.data[k + 1]; e = e + 1) {
+                    let j: int = this.uc.data[e];
+                    if (this.mk.data[j] != tag) {
+                        this.mk.data[j] = tag; this.w.data[j] = 0.0;
+                        this.nz.data[nzn] = j; nzn = nzn + 1;
+                        if (j < i) { this.heapPush(j); }
+                    }
+                    this.w.data[j] = this.w.data[j] - f * this.uv.data[e];
+                }
+            }
+            if (this.mk.data[i] != tag) { return false; }
+            let d: double = this.w.data[i];
+            if (d < 0.0) { if (0.0 - d < 0.000000000000000000000000000001) { return false; } }
+            else if (d < 0.000000000000000000000000000001) { return false; }
+            this.uc.push(i); this.uv.push(d);
+            for (let q: int = 0; q < nzn; q = q + 1) {
+                let j: int = this.nz.data[q];
+                if (j < i) { this.lc.push(j); this.lv.push(this.w.data[j]); }
+                else if (j > i) { this.uc.push(j); this.uv.push(this.w.data[j]); }
+            }
+            this.lptr.data[i + 1] = this.lc.len as int;
+            this.uptr.data[i + 1] = this.uc.len as int;
+        }
+        for (let r: int = 0; r < size; r = r + 1) { this.y.data[this.pos.data[r]] = this.z.data[r]; }
+        for (let i: int = 0; i < size; i = i + 1) {
+            let sum: double = this.y.data[i];
+            for (let e: int = this.lptr.data[i]; e < this.lptr.data[i + 1]; e = e + 1) { sum = sum - this.lv.data[e] * this.y.data[this.lc.data[e]]; }
+            this.y.data[i] = sum;
+        }
+        for (let j: int = 0; j < size; j = j + 1) {
+            let i: int = size - 1 - j;
+            let sum: double = this.y.data[i];
+            for (let e: int = this.uptr.data[i] + 1; e < this.uptr.data[i + 1]; e = e + 1) { sum = sum - this.uv.data[e] * this.y.data[this.uc.data[e]]; }
+            this.y.data[i] = sum / this.uv.data[this.uptr.data[i]];
+        }
+        for (let r: int = 0; r < size; r = r + 1) { this.z.data[r] = this.y.data[this.pos.data[r]]; }
+        return true;
+    }
+
+    // dense fallback for a zero pivot: build the matrix from the triplets and eliminate with partial pivoting
+    denseSolve(size: int) => bool {
+        if (this.dim > 1000) { return false; }
+        let d: int = this.dim;
+        this.A.clear();
+        for (let i: int = 0; i < d * d; i = i + 1) { this.A.push(0.0); }
+        let nt: int = this.ti.len as int;
+        for (let t: int = 0; t < nt; t = t + 1) { this.A.data[this.ti.data[t] * d + this.tj.data[t]] = this.A.data[this.ti.data[t] * d + this.tj.data[t]] + this.tv.data[t]; }
+        return this.gauss(size);
+    }
+
+    solve(size: int) => bool {
+        if (!this.ordered || (this.pos.len as int) < size) { this.order(size); }
+        if (this.sparseSolve(size)) { return true; }
+        return this.denseSolve(size);
+    }
+
+    // Gaussian elimination with partial pivoting; false if singular
+    gauss(size: int) => bool {
+        let ok: bool = true;
+        for (let c: int = 0; c < size; c = c + 1) {
+            let best: int = c;
+            let big: double = 0.0;
+            for (let r: int = c; r < size; r = r + 1) {
+                let m: double = this.A.data[r * this.dim + c];
+                if (m < 0.0) { m = -m; }
+                if (m > big) { big = m; best = r; }
+            }
+            if (big == 0.0) { ok = false; }
+            if (ok) {
+                for (let k: int = 0; k < size; k = k + 1) {
+                    let t: double = this.A.data[c * this.dim + k];
+                    this.A.data[c * this.dim + k] = this.A.data[best * this.dim + k];
+                    this.A.data[best * this.dim + k] = t;
+                }
+                let tz: double = this.z.data[c]; this.z.data[c] = this.z.data[best]; this.z.data[best] = tz;
+                for (let r: int = c + 1; r < size; r = r + 1) {
+                    let f: double = this.A.data[r * this.dim + c] / this.A.data[c * this.dim + c];
+                    if (f != 0.0) { for (let k: int = c; k < size; k = k + 1) { this.A.data[r * this.dim + k] = this.A.data[r * this.dim + k] - f * this.A.data[c * this.dim + k]; } }
+                    this.z.data[r] = this.z.data[r] - f * this.z.data[c];
+                }
+            }
+        }
+        if (ok) {
+            for (let j: int = 0; j < size; j = j + 1) {
+                let r: int = size - 1 - j;
+                let s: double = this.z.data[r];
+                for (let k: int = r + 1; k < size; k = k + 1) { s = s - this.A.data[r * this.dim + k] * this.z.data[k]; }
+                this.z.data[r] = s / this.A.data[r * this.dim + r];
+            }
+        }
+        return ok;
+    }
+
+    // one junction update: returns true when the guess moved by more than the tolerance
+    junction(guess: double, actual: double, vt: double) => double {
+        let dv: double = actual - guess;
+        if (dv > 0.1) { dv = 0.1; }
+        if (dv < -0.1) { dv = -0.1; }
+        let g: double = guess + dv;
+        if (g > 60.0 * vt) { g = 60.0 * vt; }
+        return g;
+    }
+
+    // advance dt seconds (dt = 0 solves the DC point); false if it did not converge or the matrix was singular
+    step(dt: double) => bool {
+        let done: bool = false;
+        let failed: bool = false;
+        this.iters = 0;
+        this.resize();
+        for (let it: int = 0; it < 100; it = it + 1) {
+            if (!done && !failed) {
+                this.iters = it + 1;
+                this.ti.clear(); this.tj.clear(); this.tv.clear();
+                for (let i: int = 0; i < this.dim; i = i + 1) { this.z.data[i] = 0.0; }
+                for (let i: int = 0; i < this.nodes; i = i + 1) { this.put(i, i, 0.000000000001); }
+                let size: int = this.nodes;
+                for (let e: int = 0; e < this.parts; e = e + 1) {
+                    let k: int = this.kind.data[e];
+                    let a: int = this.p.data[e];
+                    let b: int = this.n.data[e];
+                    let c: int = this.q.data[e];
+                    if (k == 0) { this.conduct(a, b, 1.0 / this.val.data[e]); }
+                    else if (k == 1) {
+                        this.br.data[e] = size;
+                        this.put(a - 1, size, 1.0); this.put(size, a - 1, 1.0);
+                        this.put(b - 1, size, -1.0); this.put(size, b - 1, -1.0);
+                        this.z.data[size] = this.val.data[e];
+                        size = size + 1;
+                    } else if (k == 2) {
+                        if (dt > 0.0) {
+                            let g: double = this.val.data[e] / dt;
+                            this.conduct(a, b, g);
+                            this.inject(a, g * this.mem.data[e]); this.inject(b, -g * this.mem.data[e]);
+                        }
+                    } else if (k == 3 || k == 7) {
+                        let vt: double = this.par.data[e];
+                        let v: double = this.mem.data[e];
+                        let ex: double = expo(v / vt);
+                        let g: double = this.sat.data[e] * ex / vt;
+                        let cur: double = this.sat.data[e] * (ex - 1.0) - g * v;
+                        this.conduct(a, b, g);
+                        this.inject(a, -cur); this.inject(b, cur);
+                    } else if (k == 4) {
+                        this.inject(a, this.val.data[e]); this.inject(b, -this.val.data[e]);
+                    } else if (k == 5) {
+                        this.br.data[e] = size;
+                        this.put(a - 1, size, 1.0); this.put(b - 1, size, -1.0);
+                        this.put(size, a - 1, 1.0); this.put(size, b - 1, -1.0);
+                        if (dt > 0.0) {
+                            this.put(size, size, -this.val.data[e] / dt);
+                            this.z.data[size] = -this.val.data[e] / dt * this.mem.data[e];
+                        }
+                        size = size + 1;
+                    } else if (k == 6) {
+                        let g: double = 0.000000001;
+                        if (this.val.data[e] > 0.5) { g = 1000.0; }
+                        this.conduct(a, b, g);
+                    } else if (k == 8) {
+                        // Ebers-Moll: a = collector, b = emitter, c = base
+                        let vt: double = this.par.data[e];
+                        let is: double = this.sat.data[e];
+                        let bf: double = this.val.data[e];
+                        let ef: double = expo(this.mem.data[e] / vt);
+                        let er: double = expo(this.mem2.data[e] / vt);
+                        let gf: double = is * ef / vt;
+                        let gr: double = is * er / vt;
+                        let gbe: double = gf / bf;
+                        let gbc: double = gr / 2.0;
+                        let ic: double = is * (ef - er) - is / 2.0 * (er - 1.0);
+                        let ib: double = is / bf * (ef - 1.0) + is / 2.0 * (er - 1.0);
+                        let a1: double = gf;                  // dIc/dVbe
+                        let b1: double = -gr - gbc;           // dIc/dVbc
+                        let a2: double = gbe;                 // dIb/dVbe
+                        let b2: double = gbc;                 // dIb/dVbc
+                        let kc: double = ic - a1 * this.mem.data[e] - b1 * this.mem2.data[e];
+                        let kb: double = ib - a2 * this.mem.data[e] - b2 * this.mem2.data[e];
+                        this.put(a - 1, c - 1, a1 + b1); this.put(a - 1, b - 1, -a1); this.put(a - 1, a - 1, -b1);
+                        this.put(c - 1, c - 1, a2 + b2); this.put(c - 1, b - 1, -a2); this.put(c - 1, a - 1, -b2);
+                        this.put(b - 1, c - 1, -(a1 + b1 + a2 + b2)); this.put(b - 1, b - 1, a1 + a2); this.put(b - 1, a - 1, b1 + b2);
+                        this.inject(a, -kc); this.inject(c, -kb); this.inject(b, kc + kb);
+                    } else if (k == 9) {
+                        this.br.data[e] = size;
+                        this.put(a - 1, size, 1.0);
+                        this.put(size, a - 1, 1.0);
+                        if (this.mem.data[e] == 0.0) {
+                            this.put(size, c - 1, -10000.0); this.put(size, b - 1, 10000.0);
+                        } else if (this.mem.data[e] > 0.0) { this.z.data[size] = this.val.data[e]; }
+                        size = size + 1;
+                    }
+                }
+                this.size = size;
+                if (!this.solve(size)) { failed = true; }
+                else {
+                    for (let i: int = 0; i < size; i = i + 1) { this.x.data[i] = this.z.data[i]; }
+                    done = true;
+                    for (let e: int = 0; e < this.parts; e = e + 1) {
+                        let k: int = this.kind.data[e];
+                        if (k == 3 || k == 7) {
+                            let v: double = this.volt(this.p.data[e]) - this.volt(this.n.data[e]);
+                            let dv: double = v - this.mem.data[e];
+                            if (dv > 0.00000001 || dv < -0.00000001) { done = false; }
+                            this.mem.data[e] = this.junction(this.mem.data[e], v, this.par.data[e]);
+                        } else if (k == 8) {
+                            let vbe: double = this.volt(this.q.data[e]) - this.volt(this.n.data[e]);
+                            let vbc: double = this.volt(this.q.data[e]) - this.volt(this.p.data[e]);
+                            let d1: double = vbe - this.mem.data[e];
+                            let d2: double = vbc - this.mem2.data[e];
+                            if (d1 > 0.00000001 || d1 < -0.00000001 || d2 > 0.00000001 || d2 < -0.00000001) { done = false; }
+                            this.mem.data[e] = this.junction(this.mem.data[e], vbe, this.par.data[e]);
+                            this.mem2.data[e] = this.junction(this.mem2.data[e], vbc, this.par.data[e]);
+                        } else if (k == 9) {
+                            let st: double = this.mem.data[e];
+                            let vo: double = this.volt(this.p.data[e]);
+                            let vlin: double = 10000.0 * (this.volt(this.q.data[e]) - this.volt(this.n.data[e]));
+                            if (st == 0.0) {
+                                if (vo > this.val.data[e] + 0.000001) { this.mem.data[e] = 1.0; done = false; }
+                                else if (vo < -0.000001) { this.mem.data[e] = -1.0; done = false; }
+                            } else if (st > 0.0) {
+                                if (vlin < this.val.data[e]) { this.mem.data[e] = 0.0; done = false; }
+                            } else {
+                                if (vlin > 0.0) { this.mem.data[e] = 0.0; done = false; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (!failed) {
+            for (let e: int = 0; e < this.parts; e = e + 1) {
+                let k: int = this.kind.data[e];
+                let v: double = this.volt(this.p.data[e]) - this.volt(this.n.data[e]);
+                if (k == 0) { this.amp.data[e] = v / this.val.data[e]; }
+                else if (k == 1 || k == 5 || k == 9) {
+                    this.amp.data[e] = this.x.data[this.br.data[e]];
+                    if (k == 5) { this.mem.data[e] = this.amp.data[e]; }
+                } else if (k == 2) {
+                    if (dt > 0.0) { this.amp.data[e] = this.val.data[e] / dt * (v - this.mem.data[e]); } else { this.amp.data[e] = 0.0; }
+                    this.mem.data[e] = v;
+                } else if (k == 3 || k == 7) {
+                    let vv: double = v;
+                    if (vv > 60.0 * this.par.data[e]) { vv = 60.0 * this.par.data[e]; }
+                    this.amp.data[e] = this.sat.data[e] * (expo(vv / this.par.data[e]) - 1.0);
+                } else if (k == 4) { this.amp.data[e] = this.val.data[e]; }
+                else if (k == 6) {
+                    let g: double = 0.000000001;
+                    if (this.val.data[e] > 0.5) { g = 1000.0; }
+                    this.amp.data[e] = v * g;
+                } else if (k == 8) {
+                    let vt: double = this.par.data[e];
+                    this.amp.data[e] = this.sat.data[e] * (expo(this.mem.data[e] / vt) - expo(this.mem2.data[e] / vt)) - this.sat.data[e] / 2.0 * (expo(this.mem2.data[e] / vt) - 1.0);
+                }
+            }
+        }
+        return done;
+    }
+}

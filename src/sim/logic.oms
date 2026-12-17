@@ -1,0 +1,664 @@
+// src/sim/logic.oms -- flattens a project (expanding user-made chips) and simulates its digital parts.
+// flatten() produces (a) a plain analog part and wire list for rig.oms and (b) a gate list run here.
+// Top-level parts keep their indices in the analog list; digital ones become empty placeholders.
+// A net touched by both sides is a "bridge": the rig drives it from a gate output, or reads it as a gate input.
+//
+module L = import "standard/1/List.oms";
+module CIO = import "standard/1/c/stdio_extra.oms";
+module CMem = import "standard/1/c/mem.oms";
+module M = import "design/model.oms";
+module Ch = import "design/chips.oms";
+
+const Z: int = 2;               // not driving
+const OUTBIT: int = 100;        // one output bit of a block (register, adder, memory, ...)
+const MEM_SIZE: int = 32768;
+
+struct Gate {
+    kind: int = 0;
+    a: int = -1;                // input nets, -1 = unconnected (reads 0)
+    b: int = -1;
+    y: int = -1;                // output net
+    out: int = 2;
+    last: int = 0;              // DFF: clock level last seen
+    next: int = 0;              // DFF: value sampled on this edge
+    top: int = -1;              // top-level part index (switch state), -1 = inside a chip
+    bit: int = 0;               // OUTBIT
+    block: int = 0;
+    halfNs: i64 = 0;            // CLK: half period in ns ("half" is a type name)
+    acc: i64 = 0;
+    link: int = -1;             // next driver of the same net
+    dirty: bool = true;         // waiting in the work queue: an input changed since it was last evaluated
+}
+
+// parts that load a program file when the circuit starts
+function isProgramMemory(k: int) => bool { return k == M.RAM || k == M.ROM32; }
+
+// projects/<n>.bin, or projects/<n>.<program>.bin for a memory part with a program name. ext is "bin" or "asm"
+function programPath(rom: char*, lbl0: int, lbl1: int, ext: char*, out: char*) => void {
+    let n: int = 0;
+    while (rom[n] != 0 as char && n < 110) { out[n] = rom[n]; n = n + 1; }
+    if (n >= 4) { n = n - 4; }                        // drop ".bin"
+    if (lbl0 != 0) {
+        out[n] = '.'; n = n + 1;
+        for (let i: int = 0; i < 8; i = i + 1) {
+            let word: int = lbl0;
+            if (i >= 4) { word = lbl1; }
+            let c: int = (word >> ((i % 4) * 8)) & 255;
+            if (c != 0) { out[n] = c as char; n = n + 1; }
+        }
+    }
+    out[n] = '.'; n = n + 1;
+    for (let i: int = 0; i < 3; i = i + 1) { out[n] = ext[i]; n = n + 1; }
+    out[n] = 0 as char;
+}
+
+struct Block {
+    lbl0: int = 0; lbl1: int = 0;     // program name of a memory part
+    kind: int = 0;
+    p: int[100];                // net of each pin, -1 = not used (a 32-bit adder has 98)
+    pad: int = 0;               // gamepad type
+    axis: int[4];               // stick positions 0..255: LX LY RX RY
+    w: int = 8;                 // data width of a register, adder, counter or mux
+    top: int = -1;              // top-level part index, -1 = inside a chip
+    inst: int = -1;             // instance number after expanding chips
+    state: int = 0;             // register / counter contents
+    next: int = 0;
+    last: int = 0;              // clock or WE level last seen
+    mem: u8*;                   // MEM_SIZE bytes: memory contents or screen pixels
+    g0: int = 0;                // its first output gate; they are consecutive
+    gn: int = 0;                // how many output gates
+}
+
+struct Logic {
+    gates: L.List<Gate>;
+    val: L.List<int>;           // level of each net
+    ext: L.List<int>;           // level read from the analog side
+    head: L.List<int>;          // first driving gate of each net, -1 = none
+    uf: L.List<int>;            // union-find over every pin of every instance, offset by 1; 0 = ground
+    base: L.List<int>;          // per instance: its first pin (before the offset)
+    cnt: L.List<int>;           // per instance: how many pins it has
+    chain: L.List<int>;         // chips being expanded right now, to catch one inside itself
+    netOf: L.List<int>;         // uf root -> net
+    topNet: L.List<int>;        // top-level part * SLOTS + pin -> net
+    inst: L.List<M.Part>;       // every part after expanding chips
+    topOf: L.List<int>;         // its top-level index, or -1
+    stack: L.List<int>;         // instance numbers of the circuit being expanded; after build: analog index of each instance
+    childBase: L.List<int>;     // per instance: instance of the first part inside it, -1 = not a chip
+    useHead: L.List<int>;       // first reader entry of each net, -1 = none
+    useGate: L.List<int>;       // reader entry: the gate
+    useNext: L.List<int>;       // reader entry: next one for the same net
+    blocks: L.List<Block*>;
+    work: L.List<int>;          // gates waiting to be evaluated (each at most once, see Gate.dirty)
+    clks: L.List<int>;          // the clock, flip-flop and switch gates, so nothing has to scan every gate
+    dffs: L.List<int>;
+    sws: L.List<int>;
+    keys: L.List<int>;          // Key gates: block = key code, bit = that key is held on the keyboard
+    blockN: int = 0;
+    brSlot: L.List<int>;            // analog slot of a bridge
+    brNet: L.List<int>;
+    brN: int = 0;
+    tooBig: bool = false;
+    nLamp: int = 0;
+    stale: bool = true;         // an input changed, or the logic has not come to rest yet
+    romPath: char* = "";
+
+    root(n: int) => int {
+        let r: int = n;
+        while (this.uf.data[r] != r) { this.uf.data[r] = this.uf.data[this.uf.data[r]]; r = this.uf.data[r]; }
+        return r;
+    }
+    join(a: int, b: int) => void {
+        if (a < 0 || b < 0) { return; }
+        let ra: int = this.root(a);
+        let rb: int = this.root(b);
+        if (ra != rb) { this.uf.data[ra] = rb; }
+    }
+
+    addInst(lib: Ch.Library*, p: M.Part, top: int) => int {
+        let n: int = this.inst.len as int;
+        this.inst.push(p);
+        this.topOf.push(top);
+        this.childBase.push(-1);
+        let pins: int = M.pinsW(p.kind, M.widthOf(p.kind, p.val));
+        if (p.kind == M.SUB) {
+            let d: Ch.ChipDef* = lib.find(p.cid);
+            if (d != nullptr) { pins = d.pins; }
+        }
+        this.base.push((this.uf.len as int) - 1);
+        this.cnt.push(pins);
+        for (let k: int = 0; k < pins; k = k + 1) { this.uf.push(this.uf.len as int); }
+        return n;
+    }
+
+    // union-find entry of a pin, -1 = the instance has no such pin
+    id(inst: int, pin: int) => int {
+        if (inst < 0 || inst >= (this.cnt.len as int) || pin < 0 || pin >= this.cnt.data[inst]) { return -1; }
+        return 1 + this.base.data[inst] + pin;
+    }
+
+    // net of a top-level pin named part * SLOTS + pin, -1 = none
+    netOfTop(slot: int) => int {
+        if (slot < 0) { return -1; }
+        let e: int = this.id(slot / M.SLOTS, slot % M.SLOTS) - 1;
+        if (e < 0 || e >= (this.topNet.len as int)) { return -1; }
+        return this.topNet.data[e];
+    }
+
+    // join the pins of one circuit; its parts are instances stack[from..]
+    connect(wires: L.List<M.Wire>*, from: int) => void {
+        for (let i: u64 = 0; i < wires.len; i = i + 1) {
+            let w: M.Wire = wires.data[i];
+            let a: int = this.stack.data[from + w.a];
+            let b: int = this.stack.data[from + w.b];
+            if (a >= 0 && b >= 0) { this.join(this.id(a, w.ap), this.id(b, w.bp)); }
+        }
+    }
+
+    // expand the chip behind instance `owner`, to any depth; only a chip inside itself is refused
+    expand(lib: Ch.Library*, owner: int) => void {
+        let cid: int = this.inst.data[owner].cid;
+        let d: Ch.ChipDef* = lib.find(cid);
+        if (d == nullptr) { return; }
+        for (let i: u64 = 0; i < this.chain.len; i = i + 1) {
+            if (this.chain.data[i] == cid) { this.tooBig = true; return; }
+        }
+        this.chain.push(cid);
+        let from: int = this.stack.len as int;
+        let pin: int = 0;
+        if (owner < (this.childBase.len as int)) { this.childBase.data[owner] = this.inst.len as int; }
+        for (let i: u64 = 0; i < d.parts.len; i = i + 1) {
+            let n: int = this.addInst(lib, d.parts.data[i], -1);
+            this.stack.push(n);
+            if (d.parts.data[i].kind == M.PIN) {
+                this.join(this.id(owner, pin), this.id(n, 0));
+                pin = pin + 1;
+            }
+        }
+        this.connect(&d.wires, from);
+        for (let i: u64 = 0; i < d.parts.len; i = i + 1) {
+            if (d.parts.data[i].kind == M.SUB) { this.expand(lib, this.stack.data[from + (i as int)]); }
+        }
+        this.stack.len = from as u64;
+        this.chain.len = this.chain.len - 1;
+    }
+
+    netFor(inst: int, pin: int) => int {
+        let r: int = this.root(this.id(inst, pin));
+        let n: int = this.netOf.data[r];
+        if (n < 0) {
+            n = this.val.len as int;
+            this.netOf.data[r] = n;
+            this.val.push(0); this.ext.push(0); this.head.push(-1);
+            this.useHead.push(-1);
+        }
+        return n;
+    }
+
+    addGate(kind: int, a: int, b: int, y: int) => Gate* {
+        let g: Gate;
+        g.kind = kind; g.a = a; g.b = b; g.y = y;
+        g.out = Z; g.last = 0; g.next = 0; g.top = -1; g.bit = 0; g.block = 0; g.halfNs = 0; g.acc = 0; g.link = -1; g.dirty = true;
+        let at: int = this.gates.len as int;
+        if (y >= 0) { g.link = this.head.data[y]; this.head.data[y] = at; }
+        this.work.push(at);
+        if (kind == M.CLK) { this.clks.push(at); }
+        if (kind == M.DFF) { this.dffs.push(at); }
+        if (kind == M.SW) { this.sws.push(at); }
+        if (kind == M.KEY) { this.keys.push(at); }
+        this.gates.push(g);
+        return &this.gates.data[this.gates.len - 1];
+    }
+
+    // gate g must be evaluated again whenever this net changes
+    reads(net: int, g: int) => void {
+        if (net >= 0) {
+            this.useGate.push(g);
+            this.useNext.push(this.useHead.data[net]);
+            this.useHead.data[net] = (this.useGate.len as int) - 1;
+        }
+    }
+
+    // record what every gate reads; a block output reads the pins its value depends on
+    linkReaders() => void {
+        for (let i: int = 0; i < (this.gates.len as int); i = i + 1) {
+            let g: Gate* = &this.gates.data[i];
+            this.reads(g.a, i);
+            this.reads(g.b, i);
+            if (g.kind == OUTBIT) {
+                let m: Block* = this.blocks.data[g.block];
+                let n: int = 0;
+                if (m.kind == M.ADD8 || m.kind == M.MUX8) { n = m.w * 2 + 1; }
+                if (m.kind == M.RAM) { n = 8; }
+                if (m.kind == M.ROM32 || m.kind == M.RAM32) { n = 15; }
+                for (let k: int = 0; k < n; k = k + 1) { this.reads(m.p[k], i); }
+            }
+        }
+    }
+
+    // gate i must be evaluated again
+    mark(i: int) => void {
+        let g: Gate* = &this.gates.data[i];
+        if (!g.dirty) { g.dirty = true; this.work.push(i); }
+    }
+
+    // a block's contents changed, so its outputs need another look
+    touch(block: int) => void {
+        let m: Block* = this.blocks.data[block];
+        for (let k: int = 0; k < m.gn; k = k + 1) { this.mark(m.g0 + k); }
+    }
+
+    // the analog side now reads this net at level v
+    setExt(net: int, v: int) => void {
+        if (net < 0 || net >= (this.ext.len as int) || this.ext.data[net] == v) { return; }
+        this.ext.data[net] = v;
+        this.stale = true;
+        this.resolve(net);
+    }
+
+    loadRom(mem: u8*, size: int, lbl0: int, lbl1: int) => void {
+        let path: char[128];
+        programPath(this.romPath, lbl0, lbl1, "bin", &path as char*);
+        let f: void* = CIO.fopen(&path as char*, "rb");
+        if (f != nullptr) { CIO.fread(mem as void*, 1, size as u64, f); CIO.fclose(f); }
+    }
+
+    addBlock(kind: int, n: int, top: int) => void {
+            if ((this.blocks.len as int) <= this.blockN) {
+                let fresh: Block* = nullptr;
+                this.blocks.push(fresh);
+            }
+            let m: Block* = this.blocks.data[this.blockN];
+            if (m == nullptr) {
+                m = CMem.calloc(1, sizeof(Block) as u64) as Block*;
+                m.mem = CMem.calloc(MEM_SIZE as u64, 1) as u8*;
+                this.blocks.data[this.blockN] = m;
+            }
+            m.lbl0 = this.inst.data[n].lbl0; m.lbl1 = this.inst.data[n].lbl1;
+            m.kind = kind; m.top = top; m.inst = n; m.state = 0; m.next = 0; m.last = 0;
+            m.w = M.widthOf(kind, this.inst.data[n].val);
+            m.pad = M.padType(this.inst.data[n].val);
+            let out: int = M.outStartW(kind, m.w);
+            if (kind == M.RAM) { out = 16; }
+            let outs: int = M.outCountW(kind, m.w);
+            if (kind == M.RAM) { outs = 8; }
+            for (let k: int = 0; k < 100; k = k + 1) {
+                m.p[k] = -1;
+                if (k < M.pinsW(kind, m.w)) { m.p[k] = this.netFor(n, k); }
+            }
+            m.g0 = this.gates.len as int;
+            m.gn = outs;
+            for (let k: int = 0; k < outs; k = k + 1) {
+                let g: Gate* = this.addGate(OUTBIT, -1, -1, m.p[out + k]);
+                g.block = this.blockN; g.bit = k;
+            }
+            this.blockN = this.blockN + 1;
+    }
+
+    build(parts: L.List<M.Part>*, wires: L.List<M.Wire>*, lib: Ch.Library*, flat: L.List<M.Part>*, flatW: L.List<M.Wire>*) => void {
+        this.gates.clear(); this.val.clear(); this.ext.clear(); this.head.clear(); this.uf.clear(); this.netOf.clear();
+        this.useHead.clear(); this.useGate.clear(); this.useNext.clear();
+        this.work.clear(); this.clks.clear(); this.dffs.clear(); this.sws.clear(); this.keys.clear();
+        this.childBase.clear(); this.base.clear(); this.cnt.clear(); this.chain.clear(); this.brSlot.clear(); this.brNet.clear(); this.topNet.clear(); this.inst.clear(); this.topOf.clear(); this.stack.clear(); flat.clear(); flatW.clear();
+        this.blockN = 0; this.brN = 0; this.tooBig = false; this.nLamp = 0;
+        this.uf.push(0);
+        let nTop: int = parts.len as int;
+        for (let i: int = 0; i < nTop; i = i + 1) { this.stack.push(this.addInst(lib, parts.data[i], i)); }
+        this.connect(wires, 0);
+        for (let i: int = 0; i < nTop; i = i + 1) { if (parts.data[i].kind == M.SUB) { this.expand(lib, i); } }
+        let total: int = this.inst.len as int;
+        for (let i: int = 0; i < total; i = i + 1) {
+            let k: int = this.inst.data[i].kind;
+            if (k == M.GND) { this.join(this.id(i, 0), 0); }
+            if (k == M.UNO) { this.join(this.id(i, 4), 0); }
+        }
+        for (let i: u64 = 0; i < this.uf.len; i = i + 1) { this.netOf.push(-1); }
+
+        for (let i: int = 0; i < total; i = i + 1) {
+            let k: int = this.inst.data[i].kind;
+            let top: int = this.topOf.data[i];
+            if (k >= M.NAND && k <= M.XOR) { this.addGate(k, this.netFor(i, 0), this.netFor(i, 1), this.netFor(i, 2)); }
+            else if (k == M.TRI || k == M.DFF) { this.addGate(k, this.netFor(i, 0), this.netFor(i, 1), this.netFor(i, 2)); }
+            else if (k == M.NOT) { this.addGate(k, this.netFor(i, 0), -1, this.netFor(i, 1)); }
+            else if (k == M.CLK) {
+                let g: Gate* = this.addGate(k, -1, -1, this.netFor(i, 0));
+                let hz: double = this.inst.data[i].val as double;
+                if (hz < 0.1) { hz = 0.1; }
+                g.halfNs = (500000000.0 / hz) as i64;
+            } else if (k == M.SW) {
+                let g: Gate* = this.addGate(k, -1, -1, this.netFor(i, 0));
+                if (i < nTop) { g.top = top; }                      // inside a chip its own bit holds the state
+                g.block = this.inst.data[i].lbl0;                   // bound key
+            } else if (k == M.KEY) {
+                let g: Gate* = this.addGate(k, -1, -1, this.netFor(i, 0));
+                g.top = top;                                        // on the board it can also be clicked
+                g.block = this.inst.data[i].lbl0;
+            } else if (k == M.RAM || M.isBlock(k)) { this.addBlock(k, i, top); }
+        }
+
+        this.linkReaders();
+
+        // analog list: top-level parts first (same indices), then the analog parts found inside chips
+        let flatOf: L.List<int>* = &this.stack;
+        flatOf.clear();
+        for (let i: int = 0; i < total; i = i + 1) {
+            let p: M.Part = this.inst.data[i];
+            let digital: bool = M.isDigital(p.kind);
+            let at: int = -1;
+            if (i < nTop || !digital) {
+                if (digital) { p.kind = M.SUB; }
+                at = flat.len as int;
+                flat.push(p);
+            }
+            flatOf.push(at);
+        }
+        // chain the analog pins of each net together with wires
+        let prev: L.List<int>* = &this.topNet;
+        prev.clear();
+        for (let i: u64 = 0; i < this.uf.len; i = i + 1) { prev.push(-1); }
+        for (let i: int = 0; i < total; i = i + 1) {
+            let k: int = this.inst.data[i].kind;
+            if (!M.isDigital(k)) {
+                for (let p: int = 0; p < M.pins(k); p = p + 1) {
+                    let r: int = this.root(this.id(i, p));
+                    let slot: int = flatOf.data[i] * M.SLOTS + p;
+                    if (prev.data[r] >= 0) {
+                        let w: M.Wire;
+                        w.a = prev.data[r] / M.SLOTS; w.ap = prev.data[r] % M.SLOTS;
+                        w.b = slot / M.SLOTS; w.bp = p;
+                        flatW.push(w);
+                    } else if (this.netOf.data[r] >= 0 && (this.brSlot.len as int) == this.brN) {
+                        this.brSlot.push(slot);
+                        this.brNet.push(this.netOf.data[r]);
+                        this.brN = this.brN + 1;
+                    }
+                    prev.data[r] = slot;
+                }
+            }
+        }
+        // net of every top-level pin, for colouring wires and lamps
+        this.topNet.clear();
+        for (let i: int = 0; i < nTop; i = i + 1) {
+            for (let p: int = 0; p < this.cnt.data[i]; p = p + 1) { this.topNet.push(this.netOf.data[this.root(this.id(i, p))]); }
+        }
+    }
+
+    read(net: int) => int {
+        let v: int = 0;
+        if (net >= 0 && net < (this.val.len as int)) { v = this.val.data[net]; }
+        return v;
+    }
+
+    // some gate is driving the net right now
+    driven(net: int) => bool {
+        let d: bool = false;
+        let g: int = this.head.data[net];
+        while (g >= 0) { if (this.gates.data[g].out != Z) { d = true; } g = this.gates.data[g].link; }
+        return d;
+    }
+    hasDriver(net: int) => bool { return this.head.data[net] >= 0; }
+
+    // a net is high when any driver is high; with no driver it follows the analog side
+    resolve(net: int) => bool {
+        let v: int = 0;
+        let any: bool = false;
+        let g: int = this.head.data[net];
+        while (g >= 0) {
+            let o: int = this.gates.data[g].out;
+            if (o != Z) { any = true; if (o == 1) { v = 1; } }
+            g = this.gates.data[g].link;
+        }
+        if (!any) { v = this.ext.data[net]; }
+        let changed: bool = v != this.val.data[net];
+        this.val.data[net] = v;
+        if (changed) {
+            let u: int = this.useHead.data[net];
+            while (u >= 0) { this.mark(this.useGate.data[u]); u = this.useNext.data[u]; }
+        }
+        return changed;
+    }
+
+    // the number on `count` pins starting at `from`, lowest bit first
+    bus(m: Block*, from: int, count: int) => int {
+        let v: int = 0;
+        for (let k: int = 0; k < count; k = k + 1) { v = v | (this.read(m.p[from + k]) << k); }
+        return v;
+    }
+
+    // adder result with the carry, kept in 64 bits so that 32 + 32 fits
+    sum(m: Block*) => i64 {
+        let a: i64 = this.bus(m, 0, m.w) as i64;
+        let b: i64 = this.bus(m, m.w, m.w) as i64;
+        let wrap: i64 = (65536 as i64) * (65536 as i64);
+        if (a < 0) { a = a + wrap; }
+        if (b < 0) { b = b + wrap; }
+        return a + b + (this.read(m.p[m.w * 2]) as i64);
+    }
+
+    value(m: Block*) => int {
+        let v: int = m.state;
+        if (m.kind == M.ADD8) { v = this.sum(m) as int; }
+        else if (m.kind == M.MUX8) { if (this.read(m.p[m.w * 2]) == 1) { v = this.bus(m, m.w, m.w); } else { v = this.bus(m, 0, m.w); } }
+        else if (m.kind == M.RAM) { v = m.mem[this.bus(m, 0, 8)] as int; }
+        else if (m.kind == M.ROM32 || m.kind == M.RAM32) { v = m.mem[this.bus(m, 0, 15)] as int; }
+        return v;
+    }
+
+    // the block belonging to a top-level part, nullptr if there is none
+    blockFor(top: int) => Block* {
+        let found: Block* = nullptr;
+        for (let i: int = 0; i < this.blockN; i = i + 1) { if (this.blocks.data[i].top == top) { found = this.blocks.data[i]; } }
+        return found;
+    }
+
+    // ---- looking inside a top-level chip, for its face ----
+    childInst(top: int, part: int) => int {
+        let n: int = -1;
+        if (top >= 0 && top < (this.childBase.len as int) && this.childBase.data[top] >= 0) { n = this.childBase.data[top] + part; }
+        if (n >= (this.inst.len as int)) { n = -1; }
+        return n;
+    }
+    levelOf(inst: int) => int {
+        if (inst < 0) { return 0; }
+        let e: int = this.id(inst, 0);
+        if (e < 0) { return 0; }
+        return this.read(this.netOf.data[this.root(e)]);
+    }
+    netAt(inst: int, pin: int) => int {
+        let e: int = this.id(inst, pin);
+        if (e < 0) { return -1; }
+        return this.netOf.data[this.root(e)];
+    }
+    flatOfInst(inst: int) => int {
+        let at: int = -1;
+        if (inst >= 0 && inst < (this.stack.len as int)) { at = this.stack.data[inst]; }
+        return at;
+    }
+    blockAt(inst: int) => Block* {
+        let found: Block* = nullptr;
+        for (let i: int = 0; i < this.blockN; i = i + 1) { if (inst >= 0 && this.blocks.data[i].inst == inst) { found = this.blocks.data[i]; } }
+        return found;
+    }
+
+    // ns until the next clock edge, -1 = there is no clock
+    nextEdge() => i64 {
+        let best: i64 = -1;
+        for (let q: int = 0; q < (this.clks.len as int); q = q + 1) {
+            let g: Gate* = &this.gates.data[this.clks.data[q]];
+            if (g.halfNs > 0) {
+                let left: i64 = g.halfNs - g.acc;
+                if (left < 1) { left = 1; }
+                if (best < 0 || left < best) { best = left; }
+            }
+        }
+        return best;
+    }
+
+    compute(g: Gate*, parts: L.List<M.Part>*) => int {
+        let a: int = this.read(g.a);
+        let b: int = this.read(g.b);
+        let y: int = g.out;
+        let k: int = g.kind;
+        if (k == M.NAND) { y = 1 - (a & b); }
+        else if (k == M.AND) { y = a & b; }
+        else if (k == M.OR) { y = a | b; }
+        else if (k == M.NOR) { y = 1 - (a | b); }
+        else if (k == M.XOR) { y = a ^ b; }
+        else if (k == M.NOT) { y = 1 - a; }
+        else if (k == M.TRI) { y = Z; if (b == 1) { y = a; } }
+        else if (k == M.DFF) { if (y == Z) { y = 0; } }
+        else if (k == M.CLK) { if (y == Z) { y = 0; } }
+        else if (k == M.SW) { y = g.bit; if (g.top >= 0 && g.top < (parts.len as int)) { y = 0; if (parts.data[g.top].down) { y = 1; } } }
+        else if (k == M.KEY) { y = g.bit; if (g.top >= 0 && g.top < (parts.len as int)) { if (parts.data[g.top].down) { y = 1; } } }
+        else if (k == OUTBIT) {
+            let m: Block* = this.blocks.data[g.block];
+            if (m.kind == M.ADD8 && g.bit == m.w) { y = ((this.sum(m) >> (m.w as i64)) as int) & 1; }      // carry out
+            else if (m.kind == M.PAD && g.bit >= M.padButtons(m.pad)) {
+                let a: int = g.bit - M.padButtons(m.pad);
+                y = (m.axis[a / 8] >> (a % 8)) & 1;
+            }
+            else { y = (this.value(m) >> g.bit) & 1; }
+        }
+        return y;
+    }
+
+    // run the combinational logic until nothing changes (bounded, so an oscillator cannot hang the app).
+    // Only gates in the work queue are evaluated; a net that changes queues the gates reading it.
+    comb(parts: L.List<M.Part>*) => void {
+        // switches can change without any notice
+        for (let q: int = 0; q < (this.sws.len as int); q = q + 1) { this.mark(this.sws.data[q]); }
+        for (let q: int = 0; q < (this.keys.len as int); q = q + 1) { this.mark(this.keys.data[q]); }
+        let budget: int = 64 * (this.gates.len as int) + 1024;
+        let at: int = 0;
+        while (at < (this.work.len as int) && budget > 0) {
+            let i: int = this.work.data[at];
+            at = at + 1;
+            budget = budget - 1;
+            let g: Gate* = &this.gates.data[i];
+            g.dirty = false;
+            let y: int = this.compute(g, parts);
+            if (y != g.out) {
+                g.out = y;
+                if (g.y >= 0) { this.resolve(g.y); }
+            }
+        }
+        // keep what is left (still oscillating, or too deep for one slice) for the next slice
+        let rest: int = (this.work.len as int) - at;
+        for (let k: int = 0; k < rest; k = k + 1) { this.work.data[k] = this.work.data[at + k]; }
+        this.work.len = rest as u64;
+        if (rest > 0) { this.stale = true; }
+    }
+
+    // flip-flops and RAM writes on rising edges: sample everything first, then update
+    edges() => bool {
+        let any: bool = false;
+        for (let q: int = 0; q < (this.dffs.len as int); q = q + 1) {
+            let g: Gate* = &this.gates.data[this.dffs.data[q]];
+            let c: int = this.read(g.b);
+            g.next = g.out;
+            if (c == 1 && g.last == 0) { g.next = this.read(g.a); }
+            g.last = c;
+        }
+        // blocks sample their inputs before anything changes
+        for (let r: int = 0; r < this.blockN; r = r + 1) {
+            let m: Block* = this.blocks.data[r];
+            let k: int = m.kind;
+            let clockPin: int = -1;
+            if (k == M.REG8 || k == M.CNT8) { clockPin = m.w; }
+            if (k == M.RAM) { clockPin = 24; }
+            if (k == M.RAM32) { clockPin = 31; }
+            if (k == M.SCREEN) { clockPin = 14; }
+            if (k == M.LCD) { clockPin = 18; }
+            m.next = m.state;
+            if (clockPin >= 0) {
+                let c: int = this.read(m.p[clockPin]);
+                if (c == 1 && m.last == 0) {
+                    if (k == M.REG8 && this.read(m.p[m.w + 1]) == 0) { m.next = this.bus(m, 0, m.w); }
+                    if (k == M.CNT8) {
+                        m.next = m.state + 1;
+                        if (m.w < 32) { m.next = m.next & ((1 << m.w) - 1); }
+                        if (this.read(m.p[m.w + 1]) == 1) { m.next = this.bus(m, 0, m.w); }
+                        if (this.read(m.p[m.w + 2]) == 1) { m.next = 0; }
+                    }
+                    if (k == M.RAM) { m.mem[this.bus(m, 0, 8)] = this.bus(m, 8, 8) as u8; any = true; this.touch(r); }
+                    if (k == M.RAM32) { m.mem[this.bus(m, 0, 15)] = this.bus(m, 15, 8) as u8; any = true; this.touch(r); }
+                    if (k == M.LCD) {
+                        let px: int = this.bus(m, 0, 8);
+                        let py: int = this.bus(m, 8, 8);
+                        if (px < 160 && py < 144) { m.mem[py * 160 + px] = this.bus(m, 16, 2) as u8; }
+                    }
+                    if (k == M.SCREEN) { m.mem[this.bus(m, 6, 6) * 64 + this.bus(m, 0, 6)] = this.bus(m, 12, 2) as u8; }
+                }
+                m.last = c;
+            }
+        }
+        for (let r: int = 0; r < this.blockN; r = r + 1) {
+            let m: Block* = this.blocks.data[r];
+            if (m.next != m.state) { m.state = m.next; any = true; this.touch(r); }
+        }
+        for (let q: int = 0; q < (this.dffs.len as int); q = q + 1) {
+            let g: Gate* = &this.gates.data[this.dffs.data[q]];
+            if (g.next != g.out) { g.out = g.next; any = true; if (g.y >= 0) { this.resolve(g.y); } }
+        }
+        return any;
+    }
+
+    settle(parts: L.List<M.Part>*) => void {
+        this.stale = false;
+        this.comb(parts);
+        let n: int = 0;
+        while (n < 8 && this.edges()) { this.comb(parts); n = n + 1; }
+        if (n == 8) { this.stale = true; }
+    }
+
+    // advance the clocks by ns; every clock edge is settled before the next
+    advance(ns: i64, parts: L.List<M.Part>*) => void {
+        if (this.stale) { this.settle(parts); }      // nothing to do while inputs and clocks hold still
+        let more: bool = true;
+        for (let q: int = 0; q < (this.clks.len as int); q = q + 1) { let c: Gate* = &this.gates.data[this.clks.data[q]]; c.acc = c.acc + ns; }
+        for (let step: int = 0; step < 64 && more; step = step + 1) {
+            more = false;
+            for (let q: int = 0; q < (this.clks.len as int); q = q + 1) {
+                let g: Gate* = &this.gates.data[this.clks.data[q]];
+                if (g.halfNs > 0 && g.acc >= g.halfNs) {
+                    g.acc = g.acc - g.halfNs;
+                    g.out = 1 - g.out;
+                    if (g.out < 0) { g.out = 1; }
+                    if (g.y >= 0) { this.resolve(g.y); }
+                    more = true;
+                }
+            }
+            if (more) { this.settle(parts); }
+        }
+    }
+
+    // a gamepad's buttons and sticks
+    setPad(r: int, bits: int, ax: int*) => void {
+        let m: Block* = this.blocks.data[r];
+        let changed: bool = m.state != bits;
+        for (let k: int = 0; k < 4; k = k + 1) { if (m.axis[k] != ax[k]) { changed = true; m.axis[k] = ax[k]; } }
+        if (changed) { m.state = bits; this.touch(r); this.stale = true; }
+    }
+
+    // input from the keyboard: one bit per pin for a gamepad type, code and DOWN for the keyboard
+    press(kind: int, pad: int, bits: int) => void {
+        for (let r: int = 0; r < this.blockN; r = r + 1) {
+            let m: Block* = this.blocks.data[r];
+            if (m.kind == kind && (kind != M.PAD || m.pad == pad) && m.state != bits) { m.state = bits; this.touch(r); this.stale = true; }
+        }
+    }
+
+    // power-on: flip-flops at 0, RAM cleared then loaded from the project's ROM file if there is one
+    reset() => void {
+        this.stale = true;
+        this.work.clear();
+        for (let i: int = 0; i < (this.gates.len as int); i = i + 1) { let g: Gate* = &this.gates.data[i]; g.out = Z; g.last = 0; g.acc = 0; g.dirty = true; if (g.kind == M.SW) { g.bit = 0; } this.work.push(i); }
+        for (let n: u64 = 0; n < this.val.len; n = n + 1) { this.val.data[n] = 0; this.ext.data[n] = 0; }
+        for (let r: int = 0; r < this.blockN; r = r + 1) {
+            let m: Block* = this.blocks.data[r];
+            m.last = 0; m.state = 0; m.next = 0;
+            for (let a: int = 0; a < MEM_SIZE; a = a + 1) { m.mem[a] = 0 as u8; }
+            if (m.kind == M.RAM) { this.loadRom(m.mem, 256, m.lbl0, m.lbl1); }
+            if (m.kind == M.ROM32) { this.loadRom(m.mem, MEM_SIZE, m.lbl0, m.lbl1); }
+        }
+    }
+}

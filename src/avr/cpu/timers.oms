@@ -1,0 +1,270 @@
+// the three timers
+    prescale(i: int, cs: int) => int {
+        if (cs == 0) { return 0; }
+        if (cs == 1) { return 1; }
+        if (cs == 2) { return 8; }
+        if (i == 2) {
+            if (cs == 3) { return 32; }
+            if (cs == 4) { return 64; }
+            if (cs == 5) { return 128; }
+            if (cs == 6) { return 256; }
+            return 1024;
+        }
+        if (cs == 3) { return 64; }
+        if (cs == 4) { return 256; }
+        if (cs == 5) { return 1024; }
+        return 0;                                       // external clock: not modelled
+    }
+
+    setMode(i: int, kind: int, topsrc: int, ctop: int) => void {
+        this.TM_KIND[i] = kind;
+        this.TM_TOPSRC[i] = topsrc;
+        this.TM_CTOP[i] = ctop;
+    }
+
+    // decode TCCRnA / TCCRnB into prescaler, waveform mode and compare-output ownership
+    tmrConfig(i: int) => void {
+        let a: int = 0;
+        let b: int = 0;
+        let wgm: int = 0;
+        if (i == 0) { a = this.DATA[0x44]; b = this.DATA[0x45]; wgm = (((b >> 3) & 1) << 2) | (a & 3); }
+        else if (i == 2) { a = this.DATA[0xB0]; b = this.DATA[0xB1]; wgm = (((b >> 3) & 1) << 2) | (a & 3); }
+        else { a = this.DATA[0x80]; b = this.DATA[0x81]; wgm = (((b >> 3) & 3) << 2) | (a & 3); }
+        this.TM_PSC[i] = this.prescale(i, b & 7);
+        if (i != 1) {
+            if (wgm == 1) { this.setMode(i, 3, 0, 255); }
+            else if (wgm == 2) { this.setMode(i, 1, 1, 255); }
+            else if (wgm == 3) { this.setMode(i, 2, 0, 255); }
+            else if (wgm == 5) { this.setMode(i, 3, 1, 255); }
+            else if (wgm == 7) { this.setMode(i, 2, 1, 255); }
+            else { this.setMode(i, 0, 0, 255); }
+        } else {
+            if (wgm == 1) { this.setMode(i, 3, 0, 0xFF); }
+            else if (wgm == 2) { this.setMode(i, 3, 0, 0x1FF); }
+            else if (wgm == 3) { this.setMode(i, 3, 0, 0x3FF); }
+            else if (wgm == 4) { this.setMode(i, 1, 1, 0xFFFF); }
+            else if (wgm == 5) { this.setMode(i, 2, 0, 0xFF); }
+            else if (wgm == 6) { this.setMode(i, 2, 0, 0x1FF); }
+            else if (wgm == 7) { this.setMode(i, 2, 0, 0x3FF); }
+            else if (wgm == 8) { this.setMode(i, 3, 2, 0xFFFF); }
+            else if (wgm == 9) { this.setMode(i, 3, 1, 0xFFFF); }
+            else if (wgm == 10) { this.setMode(i, 3, 2, 0xFFFF); }
+            else if (wgm == 11) { this.setMode(i, 3, 1, 0xFFFF); }
+            else if (wgm == 12) { this.setMode(i, 1, 2, 0xFFFF); }
+            else if (wgm == 14) { this.setMode(i, 2, 2, 0xFFFF); }
+            else if (wgm == 15) { this.setMode(i, 2, 1, 0xFFFF); }
+            else { this.setMode(i, 0, 0, 0xFFFF); }
+        }
+        this.TM_COMA[i] = (a >> 6) & 3;
+        this.TM_COMB[i] = (a >> 4) & 3;
+        for (let ch: int = 0; ch < 2; ch = ch + 1) {
+            let port: int = this.ocPort(i, ch);
+            let bit: int = 1 << this.ocBit(i, ch);
+            let com: int = this.TM_COMA[i];
+            if (ch == 1) { com = this.TM_COMB[i]; }
+            let old: int = this.OCMASK[port];
+            let nm: int = old & (0xFF ^ bit);
+            if (com != 0) { nm = nm | bit; }
+            if (nm != old) { this.OCMASK[port] = nm as u8; this.emit(port); }
+        }
+    }
+
+    topOf(i: int) => int {
+        let ts: int = this.TM_TOPSRC[i];
+        if (ts == 1) { return this.TM_OCRA[i]; }
+        if (ts == 2) { return this.TM_ICR[i]; }
+        return this.TM_CTOP[i];
+    }
+
+    ocrWrite(i: int, ch: int, v: int) => void {
+        if (ch == 0) { this.TM_BUFA[i] = v; if (this.TM_KIND[i] < 2) { this.TM_OCRA[i] = v; } }
+        else { this.TM_BUFB[i] = v; if (this.TM_KIND[i] < 2) { this.TM_OCRB[i] = v; } }
+    }
+
+    // timer registers other than plain I/O (called from wr for addresses 0x44-0x48, 0x6E-0x70, 0x80-0x8B, 0xB0-0xB4)
+    tmrWrite(addr: int, v: int) => void {
+        if (addr < 2304) { this.DATA[addr] = v as u8; }
+        switch (addr) {
+            case 0x44: { this.tmrConfig(0); }
+            case 0x45: { this.tmrConfig(0); }
+            case 0x46: { this.TM_CNT[0] = v; }
+            case 0x47: { this.ocrWrite(0, 0, v); }
+            case 0x48: { this.ocrWrite(0, 1, v); }
+            case 0x6E: { this.TM_MSK[0] = v & 7; }
+            case 0x6F: { this.TM_MSK[1] = v & 0x27; }
+            case 0x70: { this.TM_MSK[2] = v & 7; }
+            case 0x80: { this.tmrConfig(1); }
+            case 0x81: { this.tmrConfig(1); }
+            case 0x84: { this.TM_CNT[1] = (this.tmp16 << 8) | v; }
+            case 0x85: { this.tmp16 = v; }
+            case 0x86: { this.TM_ICR[1] = (this.tmp16 << 8) | v; }
+            case 0x87: { this.tmp16 = v; }
+            case 0x88: { this.ocrWrite(1, 0, (this.tmp16 << 8) | v); }
+            case 0x89: { this.tmp16 = v; }
+            case 0x8A: { this.ocrWrite(1, 1, (this.tmp16 << 8) | v); }
+            case 0x8B: { this.tmp16 = v; }
+            case 0xB0: { this.tmrConfig(2); }
+            case 0xB1: { this.tmrConfig(2); }
+            case 0xB2: { this.TM_CNT[2] = v; }
+            case 0xB3: { this.ocrWrite(2, 0, v); }
+            case 0xB4: { this.ocrWrite(2, 1, v); }
+            default: { }
+        }
+    }
+
+    rdTimer(addr: int) => int {
+        if (addr >= 0x35 && addr <= 0x37) { return this.TM_FLAGS[addr - 0x35]; }
+        if (addr == 0x46) { return this.TM_CNT[0] & 0xFF; }
+        if (addr == 0xB2) { return this.TM_CNT[2] & 0xFF; }
+        if (addr == 0x47) { return this.TM_BUFA[0] & 0xFF; }
+        if (addr == 0x48) { return this.TM_BUFB[0] & 0xFF; }
+        if (addr == 0xB3) { return this.TM_BUFA[2] & 0xFF; }
+        if (addr == 0xB4) { return this.TM_BUFB[2] & 0xFF; }
+        if (addr == 0x6E) { return this.TM_MSK[0]; }
+        if (addr == 0x6F) { return this.TM_MSK[1]; }
+        if (addr == 0x70) { return this.TM_MSK[2]; }
+        if (addr == 0x84) { this.tmp16 = (this.TM_CNT[1] >> 8) & 0xFF; return this.TM_CNT[1] & 0xFF; }
+        if (addr == 0x86) { this.tmp16 = (this.TM_ICR[1] >> 8) & 0xFF; return this.TM_ICR[1] & 0xFF; }
+        if (addr == 0x88) { this.tmp16 = (this.TM_BUFA[1] >> 8) & 0xFF; return this.TM_BUFA[1] & 0xFF; }
+        if (addr == 0x8A) { this.tmp16 = (this.TM_BUFB[1] >> 8) & 0xFF; return this.TM_BUFB[1] & 0xFF; }
+        if (addr == 0x85 || addr == 0x87 || addr == 0x89 || addr == 0x8B) { return this.tmp16; }
+        if (addr < 2304) { return this.DATA[addr]; }
+        return 0;
+    }
+
+    ocrUpdate(i: int) => void {
+        this.TM_OCRA[i] = this.TM_BUFA[i];
+        this.TM_OCRB[i] = this.TM_BUFB[i];
+    }
+
+    setOc(i: int, ch: int, level: int) => void {
+        let port: int = this.ocPort(i, ch);
+        let bit: int = 1 << this.ocBit(i, ch);
+        let old: int = this.OCVAL[port];
+        let nv: int = old & (0xFF ^ bit);
+        if (level != 0) { nv = nv | bit; }
+        if (nv != old) { this.OCVAL[port] = nv as u8; this.emit(port); }
+    }
+
+    // compare match on channel ch: act on the output pin according to COMnx and the waveform mode
+    ocMatch(i: int, ch: int, kind: int, down: bool) => void {
+        let com: int = this.TM_COMA[i];
+        if (ch == 1) { com = this.TM_COMB[i]; }
+        if (com == 0) { return; }
+        if (kind == 2) {                                // fast PWM: 2 = clear on match, 3 = set on match
+            if (com == 2) { this.setOc(i, ch, 0); }
+            else if (com == 3) { this.setOc(i, ch, 1); }
+            else { let cur: int = (this.OCVAL[this.ocPort(i, ch)] >> this.ocBit(i, ch)) & 1; this.setOc(i, ch, 1 - cur); }
+        } else if (kind == 3) {                         // phase-correct: 2 = clear counting up, set counting down
+            let up0: int = 0;
+            if (com == 3) { up0 = 1; }
+            if (down) { this.setOc(i, ch, 1 - up0); } else { this.setOc(i, ch, up0); }
+        } else {                                        // normal / CTC: 1 toggle, 2 clear, 3 set
+            if (com == 1) { let cur: int = (this.OCVAL[this.ocPort(i, ch)] >> this.ocBit(i, ch)) & 1; this.setOc(i, ch, 1 - cur); }
+            else if (com == 2) { this.setOc(i, ch, 0); }
+            else { this.setOc(i, ch, 1); }
+        }
+    }
+
+    // fast PWM: at BOTTOM the output goes high (non-inverting) or low (inverting)
+    ocBottom(i: int) => void {
+        if (this.TM_COMA[i] == 2) { this.setOc(i, 0, 1); } else if (this.TM_COMA[i] == 3) { this.setOc(i, 0, 0); }
+        if (this.TM_COMB[i] == 2) { this.setOc(i, 1, 1); } else if (this.TM_COMB[i] == 3) { this.setOc(i, 1, 0); }
+    }
+
+    // one timer tick. Compares use the counter value before the tick, so an output changes one tick after the match,
+    // as on the chip (fast PWM high time = OCR + 1 ticks).
+    tmrStep(i: int) => void {
+        let kind: int = this.TM_KIND[i];
+        let top: int = this.topOf(i);
+        let mx: int = this.TM_MAX[i];
+        let prev: int = this.TM_CNT[i];
+        let cnt: int = prev;
+        let fl: int = this.TM_FLAGS[i];
+        let down: bool = false;
+        let wrapped: bool = false;
+        if (kind == 3) {
+            if (this.TM_DIR[i] > 0) {
+                cnt = prev + 1;
+                if (cnt >= top) { cnt = top; this.TM_DIR[i] = -1; this.ocrUpdate(i); }
+            } else {
+                down = true;
+                cnt = prev - 1;
+                if (cnt <= 0) { cnt = 0; this.TM_DIR[i] = 1; fl = fl | 1; }
+            }
+        } else {
+            if (prev >= top) {
+                cnt = 0;
+                wrapped = true;
+                if (kind == 2) { fl = fl | 1; this.ocrUpdate(i); }
+                else if (prev == mx) { fl = fl | 1; }
+            } else {
+                cnt = prev + 1;
+                if (cnt > mx) { cnt = 0; }
+            }
+        }
+        this.TM_CNT[i] = cnt;
+        if (prev == this.TM_OCRA[i]) { fl = fl | 2; this.ocMatch(i, 0, kind, down); }
+        if (prev == this.TM_OCRB[i]) { fl = fl | 4; this.ocMatch(i, 1, kind, down); }
+        if (wrapped && kind == 2) { this.ocBottom(i); }
+        this.TM_FLAGS[i] = fl;
+    }
+
+    // ticks from now that only move the counter (no compare, wrap or turn-around)
+    quiet(i: int) => int {
+        let cnt: int = this.TM_CNT[i];
+        let top: int = this.topOf(i);
+        let a: int = this.TM_OCRA[i];
+        let b: int = this.TM_OCRB[i];
+        let d: int = 0;
+        if (this.TM_KIND[i] == 3 && this.TM_DIR[i] < 0) {
+            d = cnt - 1;
+            if (a <= cnt && cnt - a < d) { d = cnt - a; }
+            if (b <= cnt && cnt - b < d) { d = cnt - b; }
+        } else {
+            d = top - cnt;
+            if (this.TM_KIND[i] == 3) { d = d - 1; }
+            if (a >= cnt && a - cnt < d) { d = a - cnt; }
+            if (b >= cnt && b - cnt < d) { d = b - cnt; }
+        }
+        if (d < 0) { return 0; }
+        return d;
+    }
+
+    // advance the timers by c CPU cycles, jumping over quiet ticks
+    tick(c: int) => void {
+        for (let i: int = 0; i < 3; i = i + 1) {
+            let p: int = this.TM_PSC[i];
+            if (p != 0) {
+                let total: int = this.TM_ACC[i] + c;
+                let n: int = total / p;
+                this.TM_ACC[i] = total % p;
+                while (n > 0) {
+                    let q: int = this.quiet(i);
+                    if (q == 0) { this.tmrStep(i); n = n - 1; }
+                    else {
+                        if (q > n) { q = n; }
+                        if (this.TM_KIND[i] == 3 && this.TM_DIR[i] < 0) { this.TM_CNT[i] = this.TM_CNT[i] - q; }
+                        else { this.TM_CNT[i] = this.TM_CNT[i] + q; }
+                        n = n - q;
+                    }
+                }
+            }
+        }
+    }
+
+    // bring the timers up to date, then work out when the next compare or overflow falls
+    sync() => void {
+        if (this.lag > 0) { this.tick(this.lag); this.lag = 0; }
+        let next: int = 1000000000;
+        for (let i: int = 0; i < 3; i = i + 1) {
+            let p: int = this.TM_PSC[i];
+            if (p != 0) {
+                let w: int = (this.quiet(i) + 1) * p - this.TM_ACC[i];
+                if (w < next) { next = w; }
+            }
+        }
+        next = this.periph(next);
+        this.due = next;
+    }
+

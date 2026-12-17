@@ -1,0 +1,255 @@
+// interrupts, pins, serial, TWI, peripherals
+    // highest-priority pending interrupt as a vector word address, or -1. ATmega328P vectors are two words apart.
+    irqVector() => int {
+        let en: int = this.DATA[0x3D];
+        let ef: int = this.DATA[0x3C];
+        for (let n: int = 0; n < 2; n = n + 1) {
+            if ((en & (1 << n)) != 0) {
+                let mode: int = ((this.DATA[0x69] as int) >> (2 * n)) & 3;
+                if ((ef & (1 << n)) != 0) { return 2 + 2 * n; }
+                if (mode == 0 && (this.pinLevels(2) & (4 << n)) == 0) { return 2 + 2 * n; }
+            }
+        }
+        let pc: int = (this.DATA[0x3B] as int) & (this.DATA[0x68] as int);
+        for (let n: int = 0; n < 3; n = n + 1) { if ((pc & (1 << n)) != 0) { return 6 + 2 * n; } }
+        let t: int = this.timerVector();
+        if (t >= 0) { return t; }
+        let ua: int = this.DATA[0xC0];
+        let ub: int = this.DATA[0xC1];
+        if ((ua & ub & 0x80) != 0) { return 36; }
+        if ((ua & ub & 0x20) != 0) { return 38; }
+        if ((ua & ub & 0x40) != 0) { return 40; }
+        if (((this.DATA[0x7A] as int) & 0x18) == 0x18) { return 42; }
+        if (((this.DATA[0xBC] as int) & 0x81) == 0x81) { return 48; }
+        return -1;
+    }
+
+    timerVector() => int {
+        if (((this.TM_FLAGS[0] & this.TM_MSK[0]) | (this.TM_FLAGS[1] & this.TM_MSK[1]) | (this.TM_FLAGS[2] & this.TM_MSK[2])) == 0) { return -1; }
+        let f2: int = this.TM_FLAGS[2] & this.TM_MSK[2];
+        if ((f2 & 2) != 0) { return 14; }               // TIMER2_COMPA
+        if ((f2 & 4) != 0) { return 16; }               // TIMER2_COMPB
+        if ((f2 & 1) != 0) { return 18; }               // TIMER2_OVF
+        let f1: int = this.TM_FLAGS[1] & this.TM_MSK[1];
+        if ((f1 & 0x20) != 0) { return 20; }            // TIMER1_CAPT
+        if ((f1 & 2) != 0) { return 22; }               // TIMER1_COMPA
+        if ((f1 & 4) != 0) { return 24; }               // TIMER1_COMPB
+        if ((f1 & 1) != 0) { return 26; }               // TIMER1_OVF
+        let f0: int = this.TM_FLAGS[0] & this.TM_MSK[0];
+        if ((f0 & 2) != 0) { return 28; }               // TIMER0_COMPA
+        if ((f0 & 4) != 0) { return 30; }               // TIMER0_COMPB
+        if ((f0 & 1) != 0) { return 32; }               // TIMER0_OVF
+        return -1;
+    }
+
+    // taking an interrupt clears its flag
+    clearIrq(v: int) => void {
+        if (v == 2 || v == 4) { this.clearBits(0x3C, 1 << ((v - 2) / 2)); }
+        if (v >= 6 && v <= 10) { this.clearBits(0x3B, 1 << ((v - 6) / 2)); }
+        if (v == 40) { this.clearBits(0xC0, 0x40); }
+        if (v == 42) { this.clearBits(0x7A, 0x10); }
+        if (v == 14) { this.TM_FLAGS[2] = this.TM_FLAGS[2] & 0xFD; }
+        else if (v == 16) { this.TM_FLAGS[2] = this.TM_FLAGS[2] & 0xFB; }
+        else if (v == 18) { this.TM_FLAGS[2] = this.TM_FLAGS[2] & 0xFE; }
+        else if (v == 20) { this.TM_FLAGS[1] = this.TM_FLAGS[1] & 0xDF; }
+        else if (v == 22) { this.TM_FLAGS[1] = this.TM_FLAGS[1] & 0xFD; }
+        else if (v == 24) { this.TM_FLAGS[1] = this.TM_FLAGS[1] & 0xFB; }
+        else if (v == 26) { this.TM_FLAGS[1] = this.TM_FLAGS[1] & 0xFE; }
+        else if (v == 28) { this.TM_FLAGS[0] = this.TM_FLAGS[0] & 0xFD; }
+        else if (v == 30) { this.TM_FLAGS[0] = this.TM_FLAGS[0] & 0xFB; }
+        else if (v == 32) { this.TM_FLAGS[0] = this.TM_FLAGS[0] & 0xFE; }
+    }
+
+    // ======== pins, external interrupts, USART0, ADC ========
+    // SBI/CBI on PINx and flag registers touch only the named bit (no read-modify-write)
+    bitIo(a: int, mask: int, set: bool) => void {
+        let oneToAct: bool = a == 0x23 || a == 0x26 || a == 0x29 || (a >= 0x35 && a <= 0x3C);
+        if (oneToAct) { if (set) { this.wr(a, mask); } return; }
+        if (set) { this.wr(a, this.rd(a) | mask); } else { this.wr(a, this.rd(a) & (0xFF ^ mask)); }
+    }
+
+    clearBits(a: int, mask: int) => void { this.DATA[a] = ((this.DATA[a] as int) & (0xFF ^ mask)) as u8; }
+
+    // what PINx reads: outputs, then driven inputs, then pull-ups on floating inputs
+    pinLevels(idx: int) => int {
+        let inMask: int = 0xFF ^ (this.DATA[0x24 + 3 * idx] as int);
+        let drv: int = this.DRV[idx];
+        let ext: int = this.EXT[idx];
+        let port: int = this.DATA[0x25 + 3 * idx];
+        return this.effLevel(idx) | (inMask & ((ext & drv) | (port & (0xFF ^ drv))));
+    }
+
+    pinsChanged(idx: int) => void {
+        let now: int = this.pinLevels(idx);
+        let was: int = this.PREV_PIN[idx];
+        let diff: int = now ^ was;
+        if (diff == 0) { return; }
+        this.PREV_PIN[idx] = now as u8;
+        if ((diff & (this.DATA[0x6B + idx] as int)) != 0) { this.DATA[0x3B] = ((this.DATA[0x3B] as int) | (1 << idx)) as u8; }
+        if (idx != 2) { return; }
+        for (let n: int = 0; n < 2; n = n + 1) {
+            let bit: int = 4 << n;                      // INT0 = PD2, INT1 = PD3
+            let mode: int = ((this.DATA[0x69] as int) >> (2 * n)) & 3;
+            let high: bool = (now & bit) != 0;
+            if ((diff & bit) != 0 && (mode == 1 || (mode == 2 && !high) || (mode == 3 && high))) {
+                this.DATA[0x3C] = ((this.DATA[0x3C] as int) | (1 << n)) as u8;
+            }
+        }
+    }
+
+    // ---- host side: buttons, sensors, serial monitor
+    drivePin(port: int, bit: int, high: bool) => void {
+        this.DRV[port] = ((this.DRV[port] as int) | (1 << bit)) as u8;
+        this.clearExt(port, bit);
+        if (high) { this.EXT[port] = ((this.EXT[port] as int) | (1 << bit)) as u8; }
+        this.pinsChanged(port);
+    }
+    releasePin(port: int, bit: int) => void {
+        this.DRV[port] = ((this.DRV[port] as int) & (0xFF ^ (1 << bit))) as u8;
+        this.clearExt(port, bit);
+        this.pinsChanged(port);
+    }
+    clearExt(port: int, bit: int) => void { this.EXT[port] = ((this.EXT[port] as int) & (0xFF ^ (1 << bit))) as u8; }
+    setAnalog(ch: int, value: int) => void { this.ADC_IN[ch & 7] = value & 1023; }
+    serialSend(b: int) => bool {
+        if (this.rxHead - this.rxTail >= 256) { return false; }
+        this.RXQ[this.rxHead % 256] = b as u8;
+        this.rxHead = this.rxHead + 1;
+        this.due = 0;
+        return true;
+    }
+    serialCount() => i64 { return this.serialN; }
+    serialByte(i: i64) => int { return this.TXOUT[(i % 4096) as int]; }
+
+    // cycles per frame, assuming 8N1
+    frameCycles() => int {
+        let ubrr: int = (this.DATA[0xC4] as int) | (((this.DATA[0xC5] as int) & 0x0F) << 8);
+        let per: int = 16;
+        if (((this.DATA[0xC0] as int) & 2) != 0) { per = 8; }
+        return (ubrr + 1) * per * 10;
+    }
+
+    i2cAt(i: i64) => int { return this.I2CLOG[(i % 4096) as int]; }
+    i2cPush(v: int) => void { this.I2CLOG[(this.i2cN % 4096) as int] = v; this.i2cN = this.i2cN + 1; }
+
+    // TWI, master transmit only; one device answers at address 0x3C
+    twControl(v: int) => void {
+        let flag: int = (this.DATA[0xBC] as int) & 0x80;
+        if ((v & 0x04) == 0) { this.twAt = -1; this.twPhase = 0; this.DATA[0xBC] = (v & 0x7F) as u8; return; }
+        if ((v & 0x80) == 0) { this.DATA[0xBC] = ((v & 0x7F) | flag) as u8; this.due = 0; return; }
+        this.sync();
+        let ps: int = (this.DATA[0xB9] as int) & 3;
+        let per: int = 16 + 2 * (this.DATA[0xB8] as int) * (1 << (2 * ps));
+        if ((v & 0x20) != 0) {
+            this.twNext = 0x08;
+            if (this.twPhase != 0) { this.twNext = 0x10; }
+            this.twPhase = 0;
+            this.i2cPush(256);
+            this.twAt = this.cycles + per;
+        } else if ((v & 0x10) != 0) {
+            this.i2cPush(257);
+            this.twPhase = 0; this.twAt = -1;
+            this.DATA[0xB9] = (0xF8 | ps) as u8;
+            this.DATA[0xBC] = (v & 0x6F) as u8;
+            return;
+        } else {
+            let b: int = this.DATA[0xBB];
+            this.i2cPush(b);
+            if (this.twPhase == 0) { this.twNext = 0x20; if (b == 0x78) { this.twNext = 0x18; } this.twPhase = 1; }
+            else { this.twNext = 0x28; }
+            this.twAt = this.cycles + 9 * per;
+        }
+        this.DATA[0xBC] = (v & 0x7F) as u8;
+        this.due = 0;
+    }
+
+    wrPeriph(addr: int, v: int) => bool {
+        if (addr == 0xBC) { this.twControl(v); return true; }
+        if (addr == 0xB9) { this.DATA[0xB9] = (((this.DATA[0xB9] as int) & 0xF8) | (v & 3)) as u8; return true; }
+        if (addr == 0x3B || addr == 0x3C) { this.clearBits(addr, v); return true; }
+        if (addr == 0xC0) {                              // only U2X and MPCM are plain; TXC clears on 1
+            let a: int = this.DATA[0xC0];
+            a = (a & 0xFC) | (v & 3);
+            if ((v & 0x40) != 0) { a = a & 0xBF; }
+            this.DATA[0xC0] = a as u8;
+            return true;
+        }
+        if (addr == 0xC1) { this.DATA[0xC1] = v as u8; this.due = 0; return true; }
+        if (addr == 0xC6) {
+            let a: int = this.DATA[0xC0];
+            if (((this.DATA[0xC1] as int) & 8) == 0 || (a & 0x20) == 0) { return true; }
+            this.sync();
+            if (this.txAt < 0) { this.txShift = v; this.txAt = this.cycles + this.frameCycles(); }
+            else { this.txBuf = v; this.clearBits(0xC0, 0x20); }
+            this.due = 0;
+            return true;
+        }
+        if (addr == 0x7A) {                              // ADCSRA
+            let old: int = this.DATA[0x7A];
+            let flag: int = old & 0x10;
+            if ((v & 0x10) != 0) { flag = 0; }
+            let nv: int = (v & 0xEF) | flag;
+            if ((nv & 0x80) == 0) { this.adcAt = -1; nv = nv & 0xBF; }
+            else if (this.adcAt >= 0) { nv = nv | 0x40; }
+            else if ((nv & 0x40) != 0) {
+                this.sync();
+                let p: int = 1 << (nv & 7);
+                if (p < 2) { p = 2; }
+                let clocks: int = 13;
+                if ((old & 0x80) == 0) { clocks = 25; }
+                this.adcAt = this.cycles + clocks * p;
+            }
+            this.DATA[0x7A] = nv as u8;
+            this.due = 0;
+            return true;
+        }
+        return false;
+    }
+
+    // finish anything that is due; returns the cycles until the next event, or next if sooner
+    periph(next: int) => int {
+        if (this.txAt >= 0 && this.cycles >= this.txAt) {
+            this.TXOUT[(this.serialN % 4096) as int] = this.txShift as u8;
+            this.serialN = this.serialN + 1;
+            if (((this.DATA[0xC0] as int) & 0x20) == 0) {
+                this.txShift = this.txBuf;
+                this.txAt = this.txAt + this.frameCycles();
+                this.DATA[0xC0] = ((this.DATA[0xC0] as int) | 0x20) as u8;
+            } else {
+                this.txAt = -1;
+                this.DATA[0xC0] = ((this.DATA[0xC0] as int) | 0x40) as u8;
+            }
+        }
+        if (((this.DATA[0xC1] as int) & 0x10) != 0 && this.rxTail < this.rxHead) {
+            if (this.rxAt < 0) { this.rxAt = this.cycles + this.frameCycles(); }
+            else if (this.cycles >= this.rxAt && ((this.DATA[0xC0] as int) & 0x80) == 0) {
+                this.rxData = this.RXQ[this.rxTail % 256];
+                this.rxTail = this.rxTail + 1;
+                this.rxAt = -1;
+                this.DATA[0xC0] = ((this.DATA[0xC0] as int) | 0x80) as u8;
+                if (this.rxTail < this.rxHead) { this.rxAt = this.cycles + this.frameCycles(); }
+            }
+        }
+        if (this.adcAt >= 0 && this.cycles >= this.adcAt) {
+            let mux: int = (this.DATA[0x7C] as int) & 0x0F;
+            let val: int = 0;
+            if (mux < 8) { val = this.ADC_IN[mux]; }
+            if (((this.DATA[0x7C] as int) & 0x20) != 0) { val = val << 6; }
+            this.DATA[0x78] = (val & 0xFF) as u8;
+            this.DATA[0x79] = ((val >> 8) & 0xFF) as u8;
+            this.DATA[0x7A] = (((this.DATA[0x7A] as int) & 0xBF) | 0x10) as u8;
+            this.adcAt = -1;
+        }
+        if (this.twAt >= 0 && this.cycles >= this.twAt) {
+            this.DATA[0xB9] = (this.twNext | ((this.DATA[0xB9] as int) & 3)) as u8;
+            this.DATA[0xBC] = ((this.DATA[0xBC] as int) | 0x80) as u8;
+            this.twAt = -1;
+        }
+        let w: i64 = next;
+        if (this.twAt >= 0 && this.twAt - this.cycles < w) { w = this.twAt - this.cycles; }
+        if (this.txAt >= 0 && this.txAt - this.cycles < w) { w = this.txAt - this.cycles; }
+        if (this.rxAt > this.cycles && this.rxAt - this.cycles < w) { w = this.rxAt - this.cycles; }
+        if (this.adcAt >= 0 && this.adcAt - this.cycles < w) { w = this.adcAt - this.cycles; }
+        return w as int;
+    }
+

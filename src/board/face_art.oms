@@ -1,0 +1,193 @@
+// the drawing: face, spots, shapes, snapping
+    toggleDraw() => void {
+        this.drawMode = !this.drawMode;
+        this.artTool = 0; this.artSel = -1; this.artMoving = false; this.artDrawing = false; this.artHandle = -1;
+        this.wireFrom = -1; this.helpOpen = false;
+        this.note = "";
+    }
+
+    // box around the outline (text does not count). out: x0, y0, x1, y1
+    artBounds(out: float*) => bool {
+        let any: bool = false;
+        for (let i: u64 = 0; i < this.art.shapes.len; i = i + 1) {
+            let t: int = this.art.shapes.data[i].t;
+            if (t != 3) {
+                let ax: float = this.art.shapes.data[i].x;
+                let ay: float = this.art.shapes.data[i].y;
+                let bx: float = ax + this.art.shapes.data[i].w;
+                let by: float = ay + this.art.shapes.data[i].h;
+                if (t == 2) {
+                    let r: float = this.art.shapes.data[i].w;
+                    bx = ax + r; by = ay + r;
+                    ax = ax - r; ay = ay - r;
+                }
+                let a: float = this.art.shapes.data[i].ang;
+                if (t == 0 && a != 0.0) {
+                    let mx: float = (ax + bx) * 0.5;
+                    let my: float = (ay + by) * 0.5;
+                    let hw: float = (bx - ax) * 0.5;
+                    let hh: float = (by - ay) * 0.5;
+                    let ex: float = F.absf(hw * F.cosDeg(a)) + F.absf(hh * F.sinDeg(a));
+                    let ey: float = F.absf(hw * F.sinDeg(a)) + F.absf(hh * F.cosDeg(a));
+                    ax = mx - ex; bx = mx + ex; ay = my - ey; by = my + ey;
+                }
+                if (bx < ax) { let k: float = ax; ax = bx; bx = k; }
+                if (by < ay) { let k: float = ay; ay = by; by = k; }
+                if (!any || ax < out[0]) { out[0] = ax; }
+                if (!any || ay < out[1]) { out[1] = ay; }
+                if (!any || bx > out[2]) { out[2] = bx; }
+                if (!any || by > out[3]) { out[3] = by; }
+                any = true;
+            }
+        }
+        return any;
+    }
+
+    // the finished look, from the outline and where the Chip pins sit on it. The shape is never stretched:
+    // a board is 1:1, a chip is the same drawing shrunk until its closest pins are 2.54 mm apart.
+    // So the circuit seen through the chip has its pins exactly on the chip's pins
+    faceFromArt(asBoard: bool, pins: int, box: float*) => void {
+        F.reset(&this.face);
+        let cx: float = (box[0] + box[2]) * 0.5;
+        let cy: float = (box[1] + box[3]) * 0.5;
+        let s: float = 1.0;
+        if (!asBoard) {
+            let near2: float = 0.0;              // squared distance of the closest two pins
+            for (let i: int = 0; i < (this.parts.len as int); i = i + 1) {
+                for (let j: int = i + 1; j < (this.parts.len as int); j = j + 1) {
+                    if (this.parts.data[i].kind == M.PIN && this.parts.data[j].kind == M.PIN) {
+                        let dx: float = this.parts.data[i].x - this.parts.data[j].x;
+                        let dy: float = this.parts.data[i].y - this.parts.data[j].y;
+                        let d: float = dx * dx + dy * dy;
+                        if (d > 0.0 && (near2 == 0.0 || d < near2)) { near2 = d; }
+                    }
+                }
+            }
+            if (near2 > 256.0) {
+                let d: float = near2;            // square root by Newton's method
+                for (let n: int = 0; n < 24; n = n + 1) { d = (d + near2 / d) * 0.5; }
+                s = 16.0 / d;
+            }
+        }
+        let w: float = (box[2] - box[0]) * 0.5 * s;
+        let h: float = (box[3] - box[1]) * 0.5 * s;
+        if (w < 16.0) { w = 16.0; }
+        if (h < 16.0) { h = 16.0; }
+        this.face.on = true;
+        this.face.board = asBoard;
+        this.face.placed = true;
+        this.face.ox = cx;
+        this.face.oy = cy;
+        this.face.k = s;
+        this.face.w = w;
+        this.face.h = h;
+        for (let i: u64 = 0; i < this.art.shapes.len; i = i + 1) {
+            let q: F.Shape = this.art.shapes.data[i];
+            q.x = (q.x - cx) * s;
+            q.y = (q.y - cy) * s;
+            if (q.t != 3) { q.w = q.w * s; q.h = q.h * s; }     // text keeps its packed size
+            this.face.shapes.push(q);
+        }
+        let n: int = 0;
+        for (let i: int = 0; i < (this.parts.len as int); i = i + 1) {
+            if (this.parts.data[i].kind == M.PIN && n < pins) {
+                F.cover(&this.face, n + 1);
+                this.face.px.data[n] = (this.parts.data[i].x - cx) * s;
+                this.face.py.data[n] = (this.parts.data[i].y - cy) * s;
+                n = n + 1;
+            }
+        }
+        this.face.pins = n;
+        for (let i: u64 = 0; i < this.art.spots.len; i = i + 1) {
+            let q: F.Spot = this.art.spots.data[i];
+            if (q.part >= 0 && q.part < (this.parts.len as int)) {
+                q.x = (this.parts.data[q.part].x - cx) * s;
+                q.y = (this.parts.data[q.part].y - cy) * s;
+                this.face.spots.push(q);
+            }
+        }
+    }
+
+    // real parts whose middle is not inside the outline
+    outsideCount(box: float*) => int {
+        let n: int = 0;
+        for (let i: int = 0; i < (this.parts.len as int); i = i + 1) {
+            let x: float = this.parts.data[i].x;
+            let y: float = this.parts.data[i].y;
+            if (this.parts.data[i].kind != M.PIN && this.realMm(i, false) > 0.0 && (x < box[0] || x > box[2] || y < box[1] || y > box[3])) { n = n + 1; }
+        }
+        return n;
+    }
+
+    spotAt(part: int) => int {
+        let at: int = -1;
+        for (let i: u64 = 0; i < this.art.spots.len; i = i + 1) { if (this.art.spots.data[i].part == part) { at = i as int; } }
+        return at;
+    }
+
+    // O: show the selected lamp, LED or display on the finished part
+    toggleSpot() => void {
+        if (this.sel < 0 || this.sel >= (this.parts.len as int) || !F.showable(this.parts.data[this.sel].kind)) { return; }
+        let at: int = this.spotAt(this.sel);
+        this.snapshot();
+        if (at >= 0) {
+            for (let j: u64 = at as u64; j + 1 < this.art.spots.len; j = j + 1) { this.art.spots.data[j] = this.art.spots.data[j + 1]; }
+            this.art.spots.len = this.art.spots.len - 1;
+        } else {
+            let q: F.Spot;
+            q.part = this.sel; q.x = 0.0; q.y = 0.0;
+            this.art.spots.push(q);
+        }
+    }
+
+    removeShape(at: int) => void {
+        if (at < 0 || at >= (this.art.shapes.len as int)) { return; }
+        for (let i: u64 = at as u64; i + 1 < this.art.shapes.len; i = i + 1) { this.art.shapes.data[i] = this.art.shapes.data[i + 1]; }
+        this.art.shapes.len = this.art.shapes.len - 1;
+        this.artSel = -1;
+        this.artMoving = false;
+        this.artDrawing = false;
+    }
+
+    // is (x, y) on the line of shape i, within reach r
+    onShape(i: u64, x: float, y: float, r: float) => bool {
+        let t: int = this.art.shapes.data[i].t;
+        let sx: float = this.art.shapes.data[i].x;
+        let sy: float = this.art.shapes.data[i].y;
+        let w: float = this.art.shapes.data[i].w;
+        let h: float = this.art.shapes.data[i].h;
+        if (t == 0) {
+            let a: float = this.art.shapes.data[i].ang;
+            let px: float = x;
+            let py: float = y;
+            if (a != 0.0) {
+                px = sx + w * 0.5 + F.spinX(x - sx - w * 0.5, y - sy - h * 0.5, 0.0 - a);
+                py = sy + h * 0.5 + F.spinY(x - sx - w * 0.5, y - sy - h * 0.5, 0.0 - a);
+            }
+            let by: bool = px >= sx - r && px <= sx + w + r && py >= sy - r && py <= sy + h + r;
+            let deep: bool = px > sx + r && px < sx + w - r && py > sy + r && py < sy + h - r;
+            return by && !deep;
+        }
+        if (t == 2) {
+            let d: float = (x - sx) * (x - sx) + (y - sy) * (y - sy);
+            let inner: float = w - r;
+            if (inner < 0.0) { inner = 0.0; }
+            if (this.art.shapes.data[i].fill == 1) { inner = 0.0; }
+            return d <= (w + r) * (w + r) && d >= inner * inner;
+        }
+        if (t == 1) {                                  // distance to the segment
+            let len2: float = w * w + h * h;
+            let u: float = 0.0;
+            if (len2 > 0.0) { u = F.clampf(((x - sx) * w + (y - sy) * h) / len2, 0.0, 1.0); }
+            return near(x, y, sx + w * u, sy + h * u, r);
+        }
+        if (t == 3) {                                  // text keeps its screen size at any zoom
+            let n: int = 0;
+            let s: char[12];
+            F.unpackText(this.art.shapes.data[i].a, this.art.shapes.data[i].b, &s as char*);
+            while (s[n] != 0 as char) { n = n + 1; }
+            return F.absf(x - sx) <= ((n * 5 + 6) as float) / this.zoom && F.absf(y - sy) <= 10.0 / this.zoom;
+        }
+        return F.hits(&this.art, i, x, y);
+    }
+

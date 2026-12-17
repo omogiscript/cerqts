@@ -1,0 +1,179 @@
+// board.oms: clear, save, load, undo
+    reset() => void {
+        this.sel = -1; this.selWire = -1; this.wireFrom = -1; this.drag = false; this.panning = false; this.held = -1; this.potDrag = -1;
+        this.boxing = false; this.mark.clear();
+        this.typing = TYPE_NONE; this.textLen = 0; this.text[0] = 0 as char;
+    }
+
+    dropList(list: L.List<char*>*) => void {
+        let i: u64 = 0;
+        while (i < list.len) { CMem.free(list.data[i] as void*); i = i + 1; }
+        list.clear();
+    }
+
+    clear() => void {
+        this.parts.clear(); this.wires.clear(); this.dropList(&this.history); this.dropList(&this.future); this.reset();
+        this.rig.stop();
+        this.rig.setProbe(-1);
+        this.probeMode = false;
+        this.helpOpen = false;
+        this.drawMode = false; this.artSel = -1; this.artTool = 0; this.artMoving = false; this.artDrawing = false;
+        this.askMake = false;
+        this.insideOpen = false;
+        F.reset(&this.face);
+        F.reset(&this.art);
+        this.fw = "built-in demo"; this.note = "";
+        this.panX = 300.0; this.panY = 250.0; this.zoom = 1.0;
+    }
+
+    // ---- save / load (version 2 adds value and wiper to each part; version 1 files still load) ----
+    toText(out: Str.String*) => void {
+        let root: J.JsonValue* = J.newObject();
+        J.setNum(root, "version", 3.0);
+        J.setNum(root, "panX", this.panX as double);
+        J.setNum(root, "panY", this.panY as double);
+        J.setNum(root, "zoom", this.zoom as double);
+        let ps: J.JsonValue* = J.newArray();
+        for (let i: u64 = 0; i < this.parts.len; i = i + 1) {
+            let p: J.JsonValue* = J.newArray();
+            J.pushNum(p, this.parts.data[i].kind as double);
+            J.pushNum(p, this.parts.data[i].x as double);
+            J.pushNum(p, this.parts.data[i].y as double);
+            J.pushNum(p, this.parts.data[i].rot as double);
+            J.pushNum(p, this.parts.data[i].val as double);
+            J.pushNum(p, this.parts.data[i].pos as double);
+            J.pushNum(p, this.parts.data[i].cid as double);
+            J.pushNum(p, this.parts.data[i].lbl0 as double);
+            J.pushNum(p, this.parts.data[i].lbl1 as double);
+            if (this.parts.data[i].see > 0.0) { J.pushNum(p, this.parts.data[i].see as double); }
+            ps.push(p);
+        }
+        root.set("parts", ps);
+        let ws: J.JsonValue* = J.newArray();
+        for (let i: u64 = 0; i < this.wires.len; i = i + 1) {
+            let w: J.JsonValue* = J.newArray();
+            J.pushNum(w, this.wires.data[i].a as double);
+            J.pushNum(w, this.wires.data[i].ap as double);
+            J.pushNum(w, this.wires.data[i].b as double);
+            J.pushNum(w, this.wires.data[i].bp as double);
+            ws.push(w);
+        }
+        root.set("wires", ws);
+        F.writeFace(&this.face, root);
+        if (this.art.shapes.len > 0 || this.art.spots.len > 0) {
+            this.art.on = true;
+            F.writeFaceAs(&this.art, root, "art");
+        }
+        J.stringify(root, out, true);
+        root.free();
+        CMem.free(root as void*);
+    }
+
+    fromText(text: char*) => bool {
+        let root: J.JsonValue* = J.parse(text);
+        let ok: bool = root != nullptr;
+        if (ok) {
+            let ver: int = J.getInt(root, "version", 0) as int;
+            ok = ver >= 1 && ver <= 3;
+            if (ok) {
+                this.reset();
+                this.rig.setProbe(-1);
+                this.panX = J.getNum(root, "panX", 300.0) as float;
+                this.panY = J.getNum(root, "panY", 250.0) as float;
+                this.zoom = J.getNum(root, "zoom", 1.0) as float;
+                Pj.readCircuit(root, &this.parts, &this.wires);
+                F.readFace(&this.face, root);
+                F.readFaceFrom(&this.art, root, "art");
+                this.artSel = -1;
+                this.flatKey = 0;
+            }
+            root.free();
+            CMem.free(root as void*);
+        }
+        return ok;
+    }
+
+    // writes the project text to path with no other side effect
+    writeFile(path: char*) => bool {
+        let s: Str.String;
+        this.toText(&s);
+        let f: void* = CIO.fopen(path, "wb");
+        let ok: bool = f != nullptr;
+        if (ok) {
+            ok = CIO.fwrite(s.cstr() as void*, 1, s.length(), f) == s.length();
+            CIO.fclose(f);
+        }
+        return ok;
+    }
+
+    // crash-safe save: write path.tmp completely, then rename it over path, so a crash mid-write never leaves a half file
+    save(path: char*) => bool {
+        let tmp: char[160];
+        CIO.snprintf(&tmp as char*, 160, "%s.tmp", path);
+        let ok: bool = this.writeFile(&tmp as char*);
+        if (ok) { ok = Fs.rename(&tmp as char*, path); }
+        if (!ok) { Fs.removeFile(&tmp as char*); }
+        if (ok) { this.dirty = false; }
+        return ok;
+    }
+
+    load(path: char*) => bool {
+        let ok: bool = false;
+        let f: void* = CIO.fopen(path, "rb");
+        if (f != nullptr) {
+            let buf: char* = CMem.calloc(1048576, 1) as char*;
+            CIO.fread(buf as void*, 1, 1048575, f);
+            CIO.fclose(f);
+            this.clear();
+            ok = this.fromText(buf);
+            this.dirty = false;
+            CMem.free(buf as void*);
+        }
+        return ok;
+    }
+
+    // the project as a heap string; the caller frees it
+    capture() => char* {
+        let s: Str.String;
+        this.toText(&s);
+        let n: u64 = s.length() + 1;
+        let copy: char* = CMem.calloc(n, 1) as char*;
+        CIO.snprintf(copy, n, "%s", s.cstr());
+        return copy;
+    }
+
+    // call before every edit; a new edit ends the redo chain
+    snapshot() => void {
+        this.dirty = true;
+        this.history.push(this.capture());
+        this.dropList(&this.future);
+    }
+
+    // replace the project with a snapshot, keeping the view and the probe
+    restore(text: char*) => void {
+        let px: float = this.panX;
+        let py: float = this.panY;
+        let z: float = this.zoom;
+        this.fromText(text);
+        this.panX = px; this.panY = py; this.zoom = z;
+        CMem.free(text as void*);
+    }
+
+    undo() => void {
+        if (this.history.len > 0) {
+            this.future.push(this.capture());
+            this.history.len = this.history.len - 1;
+            this.restore(this.history.data[this.history.len]);
+            this.dirty = true;
+        }
+    }
+
+    redo() => void {
+        if (this.future.len > 0) {
+            this.history.push(this.capture());
+            this.future.len = this.future.len - 1;
+            this.restore(this.future.data[this.future.len]);
+            this.dirty = true;
+        }
+    }
+

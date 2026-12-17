@@ -1,0 +1,297 @@
+// one instruction
+    // ---- one instruction; returns its cycle count
+    step() => int {
+        let op: int = this.FLASH[this.pc];
+        this.pc = (this.pc + 1) & PC_MASK;
+        let id: int = OPID[op];
+        let d: int = (op >> 4) & 0x1F;
+        let r: int = ((op >> 5) & 0x10) | (op & 0x0F);
+        let dd: int = 16 + ((op >> 4) & 0xF);                       // r16-r31 forms
+        let k8: int = ((op >> 4) & 0xF0) | (op & 0xF);
+        switch (id) {
+            case 1: { return 1; }
+            case 2: {
+                let dw: int = ((op >> 4) & 0xF) * 2;
+                let rw: int = (op & 0xF) * 2;
+                this.DATA[dw] = this.DATA[rw];
+                this.DATA[dw + 1] = this.DATA[rw + 1];
+                return 1;
+            }
+            case 3: { this.fSub(this.DATA[d], this.DATA[r], this.sreg & 1, true); return 1; }
+            case 4: { this.DATA[d] = this.fSub(this.DATA[d], this.DATA[r], this.sreg & 1, true) as u8; return 1; }
+            case 5: { this.DATA[d] = this.fAdd(this.DATA[d], this.DATA[r], 0) as u8; return 1; }
+            case 6: {
+                if (this.DATA[d] == this.DATA[r]) { return this.skip(); }
+                return 1;
+            }
+            case 7: { this.fSub(this.DATA[d], this.DATA[r], 0, false); return 1; }
+            case 8: { this.DATA[d] = this.fSub(this.DATA[d], this.DATA[r], 0, false) as u8; return 1; }
+            case 9: { this.DATA[d] = this.fAdd(this.DATA[d], this.DATA[r], this.sreg & 1) as u8; return 1; }
+            case 10: { this.DATA[d] = this.fLogic((this.DATA[d] as int) & (this.DATA[r] as int)) as u8; return 1; }
+            case 11: { this.DATA[d] = this.fLogic((this.DATA[d] as int) ^ (this.DATA[r] as int)) as u8; return 1; }
+            case 12: { this.DATA[d] = this.fLogic((this.DATA[d] as int) | (this.DATA[r] as int)) as u8; return 1; }
+            case 13: { this.DATA[d] = this.DATA[r]; return 1; }
+            case 14: { this.fSub(this.DATA[dd], k8, 0, false); return 1; }
+            case 15: { this.DATA[dd] = this.fSub(this.DATA[dd], k8, this.sreg & 1, true) as u8; return 1; }
+            case 16: { this.DATA[dd] = this.fSub(this.DATA[dd], k8, 0, false) as u8; return 1; }
+            case 17: { this.DATA[dd] = this.fLogic((this.DATA[dd] as int) | k8) as u8; return 1; }
+            case 18: { this.DATA[dd] = this.fLogic((this.DATA[dd] as int) & k8) as u8; return 1; }
+            case 19: { this.DATA[dd] = k8 as u8; return 1; }
+            case 20: {                                               // LDD Rd, Y/Z+q (q = 0 is plain LD Y / LD Z)
+                let q: int = ((op >> 8) & 0x20) | ((op >> 7) & 0x18) | (op & 7);
+                let base: int = 30;
+                if ((op & 8) != 0) { base = 28; }
+                this.DATA[d] = this.rd((this.pair(base) + q) & 0xFFFF) as u8;
+                return 2;
+            }
+            case 21: {                                               // STD Y/Z+q, Rr
+                let q: int = ((op >> 8) & 0x20) | ((op >> 7) & 0x18) | (op & 7);
+                let base: int = 30;
+                if ((op & 8) != 0) { base = 28; }
+                this.wr((this.pair(base) + q) & 0xFFFF, this.DATA[d]);
+                return 2;
+            }
+            case 22: {
+                let k: int = this.FLASH[this.pc];
+                this.pc = (this.pc + 1) & PC_MASK;
+                this.DATA[d] = this.rd(k) as u8;
+                return 2;
+            }
+            case 23: {
+                let k: int = this.FLASH[this.pc];
+                this.pc = (this.pc + 1) & PC_MASK;
+                this.wr(k, this.DATA[d]);
+                return 2;
+            }
+            case 24: {                                               // LD Rd, X/Y/Z with post-increment or pre-decrement
+                let low: int = op & 0xF;
+                let base: int = 26;
+                if (low == 1 || low == 2) { base = 30; }
+                if (low == 9 || low == 0xA) { base = 28; }
+                let p: int = this.pair(base);
+                if (low == 2 || low == 0xA || low == 0xE) { p = (p - 1) & 0xFFFF; }
+                this.DATA[d] = this.rd(p) as u8;
+                if (low == 1 || low == 9 || low == 0xD) { p = (p + 1) & 0xFFFF; }
+                this.setPair(base, p);
+                return 2;
+            }
+            case 25: {                                               // ST X/Y/Z, Rr
+                let low: int = op & 0xF;
+                let base: int = 26;
+                if (low == 1 || low == 2) { base = 30; }
+                if (low == 9 || low == 0xA) { base = 28; }
+                let p: int = this.pair(base);
+                if (low == 2 || low == 0xA || low == 0xE) { p = (p - 1) & 0xFFFF; }
+                this.wr(p, this.DATA[d]);
+                if (low == 1 || low == 9 || low == 0xD) { p = (p + 1) & 0xFFFF; }
+                this.setPair(base, p);
+                return 2;
+            }
+            case 26: { this.DATA[d] = this.pop() as u8; return 2; }
+            case 27: { this.push(this.DATA[d]); return 2; }
+            case 28: {                                               // LPM (r0,Z), LPM Rd,Z, LPM Rd,Z+
+                let dest: int = d;
+                if (op == 0x95C8) { dest = 0; }
+                let z: int = this.pair(30);
+                let w: int = this.FLASH[(z >> 1) & PC_MASK];
+                if ((z & 1) != 0) { this.DATA[dest] = ((w >> 8) & 0xFF) as u8; } else { this.DATA[dest] = (w & 0xFF) as u8; }
+                if (op != 0x95C8 && (op & 0xF) == 5) { this.setPair(30, (z + 1) & 0xFFFF); }
+                return 3;
+            }
+            case 29: {
+                let res: int = 0xFF ^ (this.DATA[d] as int);
+                let s: int = (this.sreg & 0xE0) | 1;
+                if (res == 0) { s = s | 2; }
+                if ((res & 0x80) != 0) { s = s | 20; }
+                this.sreg = s;
+                this.DATA[d] = res as u8;
+                return 1;
+            }
+            case 30: {
+                let a: int = this.DATA[d];
+                let res: int = (0 - a) & 0xFF;
+                let s: int = this.sreg & 0xC0;
+                if (res != 0) { s = s | 1; }
+                if (res == 0) { s = s | 2; }
+                if ((res & 0x80) != 0) { s = s | 4; }
+                let nv: int = 0;
+                if (res == 0x80) { nv = 1; s = s | 8; }
+                if ((((res >> 7) & 1) ^ nv) != 0) { s = s | 16; }
+                if (((res | a) & 0x08) != 0) { s = s | 32; }
+                this.sreg = s;
+                this.DATA[d] = res as u8;
+                return 1;
+            }
+            case 31: { let a: int = this.DATA[d]; this.DATA[d] = (((a << 4) | (a >> 4)) & 0xFF) as u8; return 1; }
+            case 32: { this.DATA[d] = this.fIncDec(this.DATA[d], 1) as u8; return 1; }
+            case 33: { let a: int = this.DATA[d]; this.DATA[d] = this.fShift((a >> 1) | (a & 0x80), a & 1) as u8; return 1; }
+            case 34: { let a: int = this.DATA[d]; this.DATA[d] = this.fShift(a >> 1, a & 1) as u8; return 1; }
+            case 35: { let a: int = this.DATA[d]; this.DATA[d] = this.fShift((a >> 1) | ((this.sreg & 1) << 7), a & 1) as u8; return 1; }
+            case 36: { this.DATA[d] = this.fIncDec(this.DATA[d], 255) as u8; return 1; }
+            case 37: {
+                let sb: int = (op >> 4) & 7;
+                if (sb == 7 && (this.sreg & 0x80) == 0) { this.irqDelay = 1; }
+                this.sreg = this.sreg | (1 << sb);
+                return 1;
+            }
+            case 38: { this.sreg = this.sreg & (0xFF ^ (1 << ((op >> 4) & 7))); return 1; }
+            case 39: {
+                let hi: int = this.pop();
+                let lo: int = this.pop();
+                this.pc = ((hi << 8) | lo) & PC_MASK;
+                return 4;
+            }
+            case 40: {
+                let hi: int = this.pop();
+                let lo: int = this.pop();
+                this.pc = ((hi << 8) | lo) & PC_MASK;
+                this.sreg = this.sreg | 0x80;
+                this.irqDelay = 1;
+                return 4;
+            }
+            case 41: { return 1; }                                   // SLEEP: no sleep model yet
+            case 42: { return 1; }                                   // WDR: watchdog comes later
+            case 43: { this.pc = this.pair(30) & PC_MASK; return 2; }
+            case 44: { this.pushPc(); this.pc = this.pair(30) & PC_MASK; return 3; }
+            case 45: {
+                let w: int = this.FLASH[this.pc];
+                let hi: int = (((op >> 4) & 0x1F) << 1) | (op & 1);
+                this.pc = ((hi << 16) | w) & PC_MASK;
+                return 3;
+            }
+            case 46: {
+                let w: int = this.FLASH[this.pc];
+                this.pc = (this.pc + 1) & PC_MASK;
+                this.pushPc();
+                let hi: int = (((op >> 4) & 0x1F) << 1) | (op & 1);
+                this.pc = ((hi << 16) | w) & PC_MASK;
+                return 4;
+            }
+            case 47: {
+                let p: int = 24 + ((op >> 3) & 6);
+                let w: int = this.pair(p);
+                let res: int = (w + (((op >> 2) & 0x30) | (op & 0xF))) & 0xFFFF;
+                this.fWord(w, res, true);
+                this.setPair(p, res);
+                return 2;
+            }
+            case 48: {
+                let p: int = 24 + ((op >> 3) & 6);
+                let w: int = this.pair(p);
+                let res: int = (w - (((op >> 2) & 0x30) | (op & 0xF))) & 0xFFFF;
+                this.fWord(w, res, false);
+                this.setPair(p, res);
+                return 2;
+            }
+            case 49: { this.bitIo(0x20 + ((op >> 3) & 0x1F), 1 << (op & 7), false); return 2; }
+            case 50: { if ((this.rd(0x20 + ((op >> 3) & 0x1F)) & (1 << (op & 7))) == 0) { return this.skip(); } return 1; }
+            case 51: { this.bitIo(0x20 + ((op >> 3) & 0x1F), 1 << (op & 7), true); return 2; }
+            case 52: { if ((this.rd(0x20 + ((op >> 3) & 0x1F)) & (1 << (op & 7))) != 0) { return this.skip(); } return 1; }
+            case 53: {
+                let res: int = (this.DATA[d] as int) * (this.DATA[r] as int);
+                this.DATA[0] = (res & 0xFF) as u8;
+                this.DATA[1] = ((res >> 8) & 0xFF) as u8;
+                let s: int = this.sreg & 0xFC;
+                if ((res & 0x8000) != 0) { s = s | 1; }
+                if ((res & 0xFFFF) == 0) { s = s | 2; }
+                this.sreg = s;
+                return 2;
+            }
+            case 54: { this.DATA[d] = this.rd(0x20 + (((op >> 5) & 0x30) | (op & 0xF))) as u8; return 1; }
+            case 55: { this.wr(0x20 + (((op >> 5) & 0x30) | (op & 0xF)), this.DATA[d]); return 1; }
+            case 56: {
+                let k: int = op & 0xFFF;
+                if (k >= 2048) { k = k - 4096; }
+                this.pc = (this.pc + k) & PC_MASK;
+                return 2;
+            }
+            case 57: {
+                let k: int = op & 0xFFF;
+                if (k >= 2048) { k = k - 4096; }
+                this.pushPc();
+                this.pc = (this.pc + k) & PC_MASK;
+                return 3;
+            }
+            case 58: {
+                if (((this.sreg >> (op & 7)) & 1) != 0) {
+                    let k: int = (op >> 3) & 0x7F;
+                    if (k >= 64) { k = k - 128; }
+                    this.pc = (this.pc + k) & PC_MASK;
+                    return 2;
+                }
+                return 1;
+            }
+            case 59: {
+                if (((this.sreg >> (op & 7)) & 1) == 0) {
+                    let k: int = (op >> 3) & 0x7F;
+                    if (k >= 64) { k = k - 128; }
+                    this.pc = (this.pc + k) & PC_MASK;
+                    return 2;
+                }
+                return 1;
+            }
+            case 60: {
+                let b: int = op & 7;
+                let t: int = (this.sreg >> 6) & 1;
+                this.DATA[d] = ((((this.DATA[d] as int) & (0xFF ^ (1 << b))) | (t << b)) & 0xFF) as u8;
+                return 1;
+            }
+            case 61: {
+                let b: int = op & 7;
+                let s: int = this.sreg & 0xBF;
+                if ((((this.DATA[d] as int) >> b) & 1) != 0) { s = s | 0x40; }
+                this.sreg = s;
+                return 1;
+            }
+            case 62: { if ((((this.DATA[d] as int) >> (op & 7)) & 1) == 0) { return this.skip(); } return 1; }
+            case 63: { if ((((this.DATA[d] as int) >> (op & 7)) & 1) != 0) { return this.skip(); } return 1; }
+            case 64: { this.broke = 1; return 1; }
+            case 65: { this.mulStore(this.s8(this.DATA[16 + ((op >> 4) & 0xF)]) * this.s8(this.DATA[16 + (op & 0xF)]), false); return 2; }
+            case 66: { this.mulStore(this.s8(this.DATA[16 + ((op >> 4) & 7)]) * (this.DATA[16 + (op & 7)] as int), false); return 2; }
+            case 67: { this.mulStore((this.DATA[16 + ((op >> 4) & 7)] as int) * (this.DATA[16 + (op & 7)] as int), true); return 2; }
+            case 68: { this.mulStore(this.s8(this.DATA[16 + ((op >> 4) & 7)]) * this.s8(this.DATA[16 + (op & 7)]), true); return 2; }
+            case 69: { this.mulStore(this.s8(this.DATA[16 + ((op >> 4) & 7)]) * (this.DATA[16 + (op & 7)] as int), true); return 2; }
+            default: {
+                this.fault = op + 0x10000;
+                return 1;
+            }
+        }
+        return 1;
+    }
+
+    s8(x: int) => int { if (x >= 128) { return x - 256; } return x; }
+
+    // 16-bit multiply result into r1:r0. fractional = FMUL family (result shifted left one, C from the unshifted bit 15).
+    mulStore(prod: int, fractional: bool) => void {
+        let res: int = prod & 0xFFFF;
+        let c: int = (res >> 15) & 1;
+        if (fractional) { res = (res << 1) & 0xFFFF; }
+        this.DATA[0] = (res & 0xFF) as u8;
+        this.DATA[1] = ((res >> 8) & 0xFF) as u8;
+        let s: int = this.sreg & 0xFC;
+        if (c != 0) { s = s | 1; }
+        if (res == 0) { s = s | 2; }
+        this.sreg = s;
+    }
+
+    // after each instruction: count it, advance the peripherals, take a pending interrupt
+    finish(c: int) => void {
+        this.cycles = this.cycles + c;
+        this.insns = this.insns + 1;
+        this.lag = this.lag + c;
+        if (this.lag >= this.due) { this.sync(); }
+        if (this.irqDelay > 0) { this.irqDelay = this.irqDelay - 1; }
+        else if ((this.sreg & 0x80) != 0) {
+            let v: int = this.irqVector();
+            if (v >= 0) {
+                this.pushPc();
+                this.sreg = this.sreg & 0x7F;
+                this.pc = v & PC_MASK;
+                this.clearIrq(v);
+                this.cycles = this.cycles + 4;
+                this.lag = this.lag + 4;
+                if (this.lag >= this.due) { this.sync(); }
+            }
+        }
+    }
+

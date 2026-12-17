@@ -1,0 +1,135 @@
+// flash, data space, pin events
+    // ---- loading (used by the HEX loader and tests)
+    setWord(i: int, w: int) => void { this.FLASH[i & PC_MASK] = (w & 0xFFFF) as u16; }
+    clearFlash() => void {
+        for (let i: int = 0; i < 16384; i = i + 1) { this.FLASH[i] = 0 as u16; }
+    }
+    poke(byteAddr: int, v: int) => void {
+        if (byteAddr < 0 || byteAddr >= 32768) { return; }
+        let w: int = this.FLASH[byteAddr >> 1];
+        if ((byteAddr & 1) != 0) { w = (w & 0x00FF) | ((v & 0xFF) << 8); }
+        else { w = (w & 0xFF00) | (v & 0xFF); }
+        this.FLASH[byteAddr >> 1] = w as u16;
+    }
+
+    // ---- data space (registers, I/O, SRAM). All CPU accesses go through rd/wr so I/O hooks see them.
+    rd(addr: int) => int {
+        if (addr == 0x5F) { return this.sreg; }
+        if (addr >= 0x23 && addr <= 0x2B && ((addr - 0x23) % 3) == 0) {     // PINB/PINC/PIND
+            let idx: int = (addr - 0x23) / 3;
+            return this.pinLevels(idx);
+        }
+        if (addr == 0xC6) {
+            this.DATA[0xC0] = ((this.DATA[0xC0] as int) & 0x7F) as u8;
+            this.due = 0;
+            return this.rxData;
+        }
+        if (addr >= 0x35 && addr <= 0xB4) { this.sync(); return this.rdTimer(addr); }
+        if (addr < 0 || addr >= 2304) { return 0; }
+        return this.DATA[addr];
+    }
+
+    wr(addr: int, v: int) => void {
+        if (this.wrPeriph(addr, v & 0xFF)) { return; }
+        if (addr >= 0x23 && addr <= 0x2B) { this.ioPort(addr, v & 0xFF); return; }
+        if (addr == 0x5F) {
+            if ((v & 0x80) != 0 && (this.sreg & 0x80) == 0) { this.irqDelay = 1; }
+            this.sreg = v & 0xFF;
+            return;
+        }
+        if (addr >= 0x35 && addr <= 0x37) {                                 // TIFRn: writing 1 clears a flag
+            this.sync();
+            this.due = 0;
+            let ti: int = addr - 0x35;
+            this.TM_FLAGS[ti] = this.TM_FLAGS[ti] & (0xFF ^ (v & 0xFF));
+            return;
+        }
+        if ((addr >= 0x44 && addr <= 0x48) || (addr >= 0x6E && addr <= 0x70) || (addr >= 0x80 && addr <= 0x8B) || (addr >= 0xB0 && addr <= 0xB4)) {
+            this.sync();
+            this.tmrWrite(addr, v & 0xFF);
+            this.due = 0;
+            return;
+        }
+        if (addr >= 0 && addr < 2304) { this.DATA[addr] = (v & 0xFF) as u8; }
+    }
+
+    ioPort(addr: int, v: int) => void {
+        let idx: int = (addr - 0x23) / 3;
+        let kind: int = (addr - 0x23) % 3;          // 0 = PIN (writing 1 toggles PORT), 1 = DDR, 2 = PORT
+        if (kind == 0) {
+            let pa: int = addr + 2;
+            this.DATA[pa] = ((this.DATA[pa] as int) ^ v) as u8;
+        } else {
+            this.DATA[addr] = v as u8;
+        }
+        this.emit(idx);
+    }
+
+    emit(idx: int) => void {
+        this.pinsChanged(idx);
+        let lvl: int = this.effLevel(idx);
+        let old: int = this.LAST_LVL[idx];
+        let port: int = this.DATA[0x25 + 3 * idx];
+        let ddr: int = this.DATA[0x24 + 3 * idx];
+        if (lvl == old && port == (this.LAST_PORT[idx] as int) && ddr == (this.LAST_DDR[idx] as int)) { return; }
+        if (lvl != old) {
+            for (let b: int = 0; b < 8; b = b + 1) {
+                if ((old & (1 << b)) != 0) { this.HI[idx * 8 + b] = this.HI[idx * 8 + b] + (this.cycles - this.SINCE[idx]); }
+            }
+            this.SINCE[idx] = this.cycles;
+            this.LAST_LVL[idx] = lvl as u8;
+        }
+        this.LAST_PORT[idx] = port as u8;
+        this.LAST_DDR[idx] = ddr as u8;
+        let slot: int = (this.evCount % 4096) as int;
+        this.EV_T[slot] = this.cycles;
+        this.EV_PORT[slot] = idx as u8;
+        this.EV_PORTV[slot] = this.DATA[0x25 + 3 * idx];
+        this.EV_DDRV[slot] = this.DATA[0x24 + 3 * idx];
+        this.EV_LEVEL[slot] = this.effLevel(idx) as u8;
+        this.evCount = this.evCount + 1;
+    }
+
+    // bits of a port that the MCU drives high: PORT & DDR, with timer compare outputs taking over their pins
+    effLevel(idx: int) => int {
+        let ddr: int = this.DATA[0x24 + 3 * idx];
+        let port: int = this.DATA[0x25 + 3 * idx];
+        let m: int = this.OCMASK[idx];
+        let v: int = this.OCVAL[idx];
+        return ((port & (0xFF ^ m)) | (v & m)) & ddr;
+    }
+
+    // total cycles the pin has been high since reset; never loses time, unlike the event ring
+    highTime(port: int, bit: int) => i64 {
+        let t: i64 = this.HI[port * 8 + bit];
+        if (((this.LAST_LVL[port] as int) & (1 << bit)) != 0) { t = t + (this.cycles - this.SINCE[port]); }
+        return t;
+    }
+
+    // event ring buffer readers (i = absolute event number; valid while evCount - i <= 4096)
+    evTime(i: i64) => i64 { return this.EV_T[(i % 4096) as int]; }
+    evPort(i: i64) => int { return this.EV_PORT[(i % 4096) as int]; }
+    evPortValue(i: i64) => int { return this.EV_PORTV[(i % 4096) as int]; }
+    evDdrValue(i: i64) => int { return this.EV_DDRV[(i % 4096) as int]; }
+    evLevel(i: i64) => int { return this.EV_LEVEL[(i % 4096) as int]; }
+
+    // Level of a pin as the outside world sees it when the MCU drives it (output and PORT bit set).
+    pinHigh(port: int, bit: int) => bool {
+        return (this.effLevel(port) & (1 << bit)) != 0;
+    }
+
+    // ======== timers 0, 1, 2 and the interrupt controller ========
+
+    // pin owned by a timer compare output: ch 0 = OCnA, 1 = OCnB
+    ocPort(i: int, ch: int) => int {
+        if (i == 0) { return 2; }                       // OC0A = PD6, OC0B = PD5
+        if (i == 1) { return 0; }                       // OC1A = PB1, OC1B = PB2
+        if (ch == 0) { return 0; }                      // OC2A = PB3
+        return 2;                                       // OC2B = PD3
+    }
+    ocBit(i: int, ch: int) => int {
+        if (i == 0) { if (ch == 0) { return 6; } return 5; }
+        if (i == 1) { if (ch == 0) { return 1; } return 2; }
+        return 3;                                       // OC2A = PB3, OC2B = PD3
+    }
+

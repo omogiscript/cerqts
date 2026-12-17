@@ -6,3 +6,4 @@ projects/
 chips/*
 !chips/cpu8.chip
 tools/
+src/build/

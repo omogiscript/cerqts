@@ -1,7 +1,7 @@
 // src/main.oms -- entry point.   os src/main.oms            the app
 //                               os src/main.oms --demo [file.hex]
-module Shell = import "app.oms";
-module Demo = import "demo.oms";
+module Shell = import "app/app.oms";
+module Demo = import "tools/demo.oms";
 module CStr = import "standard/1/c/string.oms";
 
 function main(argc: int, argv: char**) => int {

@@ -1,0 +1,273 @@
+// drawing one frame
+    // ---- one frame: input, simulate, draw ----
+    frame(win: C.Win*, pen: C.Pen2D*) => void {
+        this.rig.grow(this.parts.len as int);
+        if (!this.insideOpen) { this.input(win); }
+        let now: i64 = Time.monotonicNs() as i64;
+        let dt: i64 = now - this.last;
+        this.last = now;
+        if (dt > 50000000) { dt = 50000000; }
+        this.prepare();
+        this.padKeys(win);
+        this.rig.tick(dt, &this.flat, &this.flatW);
+        if (this.insideOpen) { this.insideFrame(win, pen); return; }
+
+        let z: float = this.zoom;
+        // dotted grid that pans and zooms with the circuit
+        if (z >= 0.4) {
+            let g: float = 16.0 * z;                           // 2.54 mm, the pin pitch
+            if (z < 0.75) { g = 32.0 * z; }
+            let gx: float = this.panX;
+            while (gx > 130.0 + g) { gx = gx - g; }
+            while (gx < 130.0) { gx = gx + g; }
+            let gy: float = this.panY;
+            while (gy > 48.0 + g) { gy = gy - g; }
+            while (gy < 48.0) { gy = gy + g; }
+            let gw: float = win.width() as float;
+            let gh: float = win.height() as float;
+            for (let xx: float = gx; xx < gw; xx = xx + g) {
+                for (let yy: float = gy; yy < gh; yy = yy + g) { pen.fillRect(xx, yy, 2.0, 2.0, 0x23283AFF); }
+            }
+        }
+        this.artDraw(pen);
+        this.seeHoverPin = -1;
+        for (let i: int = 0; i < (this.parts.len as int); i = i + 1) {
+            let k: int = this.parts.data[i].kind;
+            let w: float = this.halfW(i) * z;
+            let h: float = this.halfH(i) * z;
+            let x: float = this.sx(this.parts.data[i].x);
+            let y: float = this.sy(this.parts.data[i].y);
+            if (i == this.sel) {
+                if (k == M.SUB && this.parts.data[i].see > 0.0) { pen.strokeRoundRect(x - w - 3.0, y - h - 3.0, w * 2.0 + 6.0, h * 2.0 + 6.0, 6.0, 2.0, 0xFFD54FFF); }
+                else { pen.fillRoundRect(x - w - 3.0, y - h - 3.0, w * 2.0 + 6.0, h * 2.0 + 6.0, 6.0, 0xFFD54FFF); }
+            }
+            let col: u32 = 0x3A3F50FF;
+            let label: char* = "GND";
+            if (k == M.UNO) { col = 0x0B6E4FFF; label = "UNO"; }
+            if (k == M.RES) { col = 0x8D6E45FF; label = "R"; }
+            if (k == M.CAP) { col = 0x2E5E8CFF; label = "C"; }
+            if (k == M.BTN) { col = 0x555B6EFF; label = ""; }
+            if (k == M.JOY) { col = 0x1F3A5FFF; label = ""; }
+            if (k == M.POT) { col = 0x6A3D8FFF; label = "POT"; }
+            if (k == M.LED) {
+                label = "LED";
+                let red: u32 = (80.0 + 175.0 * this.brightness(i)) as u32;
+                col = (red << 24) | 0x002020FF;
+            }
+            if (k == M.SERVO) { col = 0x1F5FA8FF; label = ""; }
+            if (k == M.BUZZ) {
+                col = 0x2A2A2AFF; label = "BZ";
+                if (this.rig.running() && (this.rig.powered.data[i] || this.rig.hz.data[i] > 0)) { col = 0xB8860BFF; }
+            }
+            if (k == M.SEG7) { col = 0x15161CFF; label = ""; }
+            if (k == M.OLED) { col = 0x123A6BFF; label = ""; }
+            if (k == M.STRIP) { col = 0x20222AFF; label = ""; }
+            if (k == M.HC595) { col = 0x222222FF; label = "595"; }
+            if (k == M.ATMEGA) { col = 0x202226FF; label = "328P"; }
+            if (k == M.XTAL) { col = 0x8E93A8FF; label = "XT"; }
+            if (k == M.REG) { col = 0x7A2E2EFF; label = "REG"; }
+            if (M.isDigital(k)) { col = 0x26304AFF; label = ""; }
+            if (k == M.SUB) { col = 0x202226FF; }
+            if ((k == M.SW && this.parts.data[i].down) || (k == M.KEY && this.rig.running() && this.high(i * M.SLOTS))) { col = 0x2E7D4FFF; }
+            if (k == M.LAMP && this.high(i * M.SLOTS)) { col = 0xFFC107FF; }
+            let shaped: Ch.ChipDef* = nullptr;       // a chip with its own drawing replaces the plain box
+            if (k == M.SUB) {
+                let d: Ch.ChipDef* = this.lib.find(this.parts.data[i].cid);
+                if (d != nullptr && d.face.on && d.face.shapes.len > 0) { shaped = d; }
+            }
+            let seen: Ch.ChipDef* = nullptr;         // a see-through chip shows its circuit instead of a solid body
+            if (k == M.SUB && this.parts.data[i].see > 0.0) { seen = this.lib.find(this.parts.data[i].cid); }
+            if (seen != nullptr) {
+                if (shaped == nullptr) {
+                    let back: u32 = 0x20222690;
+                    if (seen.face.on && seen.face.board) { back = 0x0F4D3A90; }
+                    pen.fillRoundRect(x - w, y - h, w * 2.0, h * 2.0, 5.0, back);
+                    pen.strokeRoundRect(x - w, y - h, w * 2.0, h * 2.0, 5.0, 2.0, 0x8A8FA5FF);
+                }
+                this.drawSeeThrough(win, pen, seen, i);
+                if (shaped != nullptr) { F.drawOutline(pen, &shaped.face, x, y, z, this.parts.data[i].rot); }
+            }
+            else if (k == M.PIN) { pen.circle(x, y, 9.0 * z, 0x3A3320FF); }   // pad: centre wires, rim drags
+            else if (shaped == nullptr) { pen.fillRoundRect(x - w, y - h, w * 2.0, h * 2.0, 5.0, col); }
+            else {
+                if (i == this.sel) { pen.fillRoundRect(x - w, y - h, w * 2.0, h * 2.0, 5.0, 0x12141CFF); }
+                F.draw(pen, &shaped.face, x, y, z, this.parts.data[i].rot);
+            }
+            if (k == M.SUB) {
+                let d: Ch.ChipDef* = this.lib.find(this.parts.data[i].cid);
+                if (d != nullptr && d.face.on && seen == nullptr) { this.drawSpots(pen, d, i, x, y, z); }
+            }
+            if (this.drawMode && this.spotAt(i) >= 0) { pen.text(x - w, y - h - 16.0, "on face", 0xFFD54FFF); }
+            if (this.marked(i)) { pen.strokeRoundRect(x - w - 3.0, y - h - 3.0, w * 2.0 + 6.0, h * 2.0 + 6.0, 6.0, 2.0, 0xFFD54FFF); }
+            if (M.isDigital(k)) {
+                let name: char* = "PIN";
+                if (k == M.NAND) { name = "NAND"; } if (k == M.AND) { name = "AND"; } if (k == M.OR) { name = "OR"; }
+                if (k == M.NOR) { name = "NOR"; } if (k == M.XOR) { name = "XOR"; } if (k == M.NOT) { name = "NOT"; }
+                if (k == M.TRI) { name = "TRI"; } if (k == M.DFF) { name = "DFF"; } if (k == M.CLK) { name = "CLK"; }
+                if (k == M.REG8) { name = "REG"; } if (k == M.ADD8) { name = "ADD"; } if (k == M.CNT8) { name = "COUNT"; }
+                if (k == M.MUX8) { name = "MUX"; } if (k == M.HEXD) { name = "HEX"; } if (k == M.ROM32) { name = "ROM 32K"; }
+                if (k == M.RAM32) { name = "RAM 32K"; } if (k == M.SCREEN || k == M.LCD) { name = ""; }
+                if (k == M.PAD) { name = "PAD"; }
+                if (this.bitsOf(i) > 8) {                    // wide blocks say how wide
+                    Io.snprintf(&this.nameBuf as char*, 12, "%s %d", name, this.bitsOf(i));
+                    name = &this.nameBuf as char*;
+                }
+                if (k == M.PAD) {
+                    let t: int = M.padType(this.parts.data[i].val);
+                    name = "PAD";
+                    if (t == 1) { name = "SNES"; } if (t == 2) { name = "ARCADE"; } if (t == 3) { name = "D-PAD"; }
+                    if (t == 4) { name = "KEYPAD"; } if (t == 5) { name = "PAD 2"; }
+                    if (t == 6) { name = "PS PAD"; } if (t == 7) { name = "STICK"; }
+                }
+                if (k == M.KBD) { name = "KEYS"; }
+                if (k == M.SW) { name = "SW"; } if (k == M.KEY) { name = this.keyName(this.parts.data[i].lbl0); } if (k == M.LAMP) { name = "LAMP"; } if (k == M.RAM) { name = "RAM"; }
+                let own: char[12];
+                if (k == M.PIN || Lg.isProgramMemory(k)) {
+                    Ch.unpackLabel(this.parts.data[i].lbl0, this.parts.data[i].lbl1, 0, &own as char*);
+                    if (this.parts.data[i].lbl0 != 0) { name = &own as char*; }
+                }
+                if (k == M.SUB) {
+                    name = "missing chip";
+                    let d: Ch.ChipDef* = this.lib.find(this.parts.data[i].cid);
+                    if (d != nullptr) { name = &d.name as char*; }
+                    pen.text(x - pen.textWidth(name, 1.0) / 2.0, y - h - 16.0, name, 0xE8ECF8FF);
+                } else if (k == M.PIN) { pen.text(x - pen.textWidth(name, 1.0) / 2.0, y - 9.0 * z - 14.0, name, 0xFFFFFFFF); }
+                else { pen.text(x - pen.textWidth(name, 1.0) / 2.0, y - 6.0, name, 0xFFFFFFFF); }
+            }
+            if ((k == M.BTN || k == M.SW || k == M.JOY) && this.parts.data[i].lbl0 != 0) {        // the bound key, under the part
+                let bind: char* = this.keyName(this.parts.data[i].lbl0);
+                pen.text(x - pen.textWidth(bind, 1.0) / 2.0, y + h + 2.0, bind, 0xFFD54FFF);
+            }
+            if (k == M.BTN) {
+                let cap: u32 = 0xB0B4C8FF;
+                if (this.parts.data[i].down) { cap = 0xFF5252FF; }
+                pen.circle(x, y, 8.0 * z, cap);
+            } else if (k == M.POT) {
+                pen.text(x - 12.0, y - 14.0, label, 0xFFFFFFFF);
+                let p: float = this.parts.data[i].pos;
+                let kx: float = x;
+                let ky: float = y;
+                if (this.parts.data[i].rot % 2 == 0) { kx = x + (2.0 * p - 1.0) * (w - 8.0 * z); ky = y + h * 0.45; }
+                else { ky = y + (2.0 * p - 1.0) * (h - 8.0 * z); kx = x + w * 0.45; }
+                pen.circle(kx, ky, 5.0 * z, 0xFFD54FFF);
+            } else if (k == M.JOY) {
+                this.drawStick(pen, x, y, z, this.parts.data[i].pos, this.parts.data[i].posY);
+            } else if (k == M.SERVO) {
+                // horn: 0 degrees points left, 90 up, 180 right
+                let a: int = 90;
+                if (this.rig.running()) { a = this.rig.angle.data[i]; }
+                let rad: double = ((a - 90) as double) * 0.0174532925;
+                let ex: float = x + (sine(rad) as float) * 20.0 * z;
+                let ey: float = y - (sine(1.5707963268 - rad) as float) * 20.0 * z;
+                pen.line(x, y, ex, ey, 4.0 * z, 0xFFFFFFFF);
+                pen.circle(x, y, 6.0 * z, 0xD0D4E0FF);
+                let t: char[24];
+                Io.snprintf(&t as char*, 24, "%d deg", a);
+                pen.text(x - w, y + h + 4.0, &t as char*, 0xB0B4C8FF);
+            } else if (k == M.OLED) {
+                // the screen is always upright, one rectangle per run of lit pixels in a row
+                let s: float = z;
+                if (this.parts.data[i].rot % 2 == 1) { s = z * 0.6; }
+                let ox: float = x - 64.0 * s;
+                let oy: float = y - 32.0 * s;
+                pen.fillRect(ox, oy, 128.0 * s, 64.0 * s, 0x000000FF);
+                let d: int = this.rig.dev.data[i];
+                if (this.rig.running() && d >= 0 && this.rig.powered.data[i]) {
+                    for (let row: int = 0; row < 64; row = row + 1) {
+                        let start: int = -1;
+                        for (let cx: int = 0; cx <= 128; cx = cx + 1) {
+                            let lit: bool = false;
+                            if (cx < 128) { lit = ((this.rig.oled.data[d].fb[(row / 8) * 128 + cx] as int) & (1 << (row % 8))) != 0; }
+                            if (lit && start < 0) { start = cx; }
+                            if (!lit && start >= 0) {
+                                pen.fillRect(ox + (start as float) * s, oy + (row as float) * s, ((cx - start) as float) * s, s, 0x8FD8FFFF);
+                                start = -1;
+                            }
+                        }
+                    }
+                }
+            } else if (k == M.STRIP) {
+                let d: int = this.rig.dev.data[i];
+                for (let n: int = 0; n < 8; n = n + 1) {
+                    let col2: u32 = 0x3A3A3AFF;
+                    if (this.rig.running() && d >= 0 && this.rig.powered.data[i]) { col2 = this.rig.strip.data[d].rgb[n]; }
+                    let off: float = (-56.0 + (n as float) * 16.0) * z;
+                    if (this.parts.data[i].rot % 2 == 0) { pen.circle(x + off, y, 6.0 * z, col2); }
+                    else { pen.circle(x, y + off, 6.0 * z, col2); }
+                }
+            } else if (k == M.SEG7) {
+                for (let s: int = 0; s < 8; s = s + 1) {
+                    let lvl: double = 0.0;
+                    if (this.rig.running()) { lvl = this.rig.segLvl.data[i * 8 + s]; }
+                    drawSegment(pen, x, y, z, s, lvl);
+                }
+            } else if (!M.isDigital(k)) {
+                pen.text(x - 12.0, y - 6.0, label, 0xFFFFFFFF);
+                if (k == M.BUZZ && this.rig.running() && this.rig.hz.data[i] > 0) {
+                    let t: char[24];
+                    Io.snprintf(&t as char*, 24, "%d Hz", this.rig.hz.data[i]);
+                    pen.text(x - w, y + h + 4.0, &t as char*, 0xB0B4C8FF);
+                }
+            }
+            if ((k == M.UNO || k == M.ATMEGA) && this.numberOf(i) > 0) {   // which sketch is whose
+                let tag: char[16];
+                Io.snprintf(&tag as char*, 16, "chip %d", this.numberOf(i));
+                pen.text(x - w, y - h - 18.0, &tag as char*, 0xFFD54FFF);
+            }
+            if (k == M.ATMEGA || k == M.XTAL || k == M.REG) {
+                pen.text(x - 18.0, y - 6.0, label, 0xFFFFFFFF);
+                if (k == M.ATMEGA && this.rig.running()) {
+                    let st: char* = "off";
+                    if (this.rig.chipOn(i)) { st = "run"; }
+                    pen.text(x - 18.0, y + 10.0, st, 0xB0B4C8FF);
+                }
+            }
+            if (k == M.RES || k == M.CAP || k == M.XTAL || k == M.REG || k == M.CLK) {
+                let t: char[24];
+                fmtVal(k, this.parts.data[i].val as double, &t as char*);
+                pen.text(x - w, y + h + 4.0, &t as char*, 0xB0B4C8FF);
+            }
+            if (k == M.PAD && M.padSticks(M.padType(this.parts.data[i].val)) > 0) {
+                this.drawStick(pen, x, y + this.stickY(i, 0) * z, z, this.parts.data[i].pos, this.parts.data[i].posY);
+                if (M.padSticks(M.padType(this.parts.data[i].val)) == 2) { this.drawStick(pen, x, y + this.stickY(i, 1) * z, z, this.parts.data[i].rx, this.parts.data[i].ry); }
+            }
+            else if (M.isBlock(k) && this.rig.running()) { this.drawBlock(pen, i, x, y, z); }
+            for (let p: int = 0; p < this.pinCount(i); p = p + 1) {
+                let px: float = this.pinX(i * M.SLOTS + p, false);
+                let py: float = this.pinX(i * M.SLOTS + p, true);
+                let pc: u32 = 0xD4AF37FF;
+                if (this.wireFrom == i * M.SLOTS + p) { pc = 0xFFFFFFFF; }
+                if (this.rig.probeSlot == i * M.SLOTS + p) { pc = 0x7CFC9AFF; }
+                pen.circle(px, py, 5.0, pc);
+                let tx: float = px + 6.0;          // a placed chip names its left pins on the left
+                if (k == M.SUB && px < x) { tx = px - 6.0 - pen.textWidth(this.pinLabel(i, p), 1.0); }
+                if (this.zoom >= 0.7) { pen.text(tx, py - 14.0, this.pinLabel(i, p), 0xB0B4C8FF); }
+            }
+        }
+        for (let i: int = 0; i < (this.wires.len as int); i = i + 1) {
+            let a: int = this.wires.data[i].a * M.SLOTS + this.wires.data[i].ap;
+            let b: int = this.wires.data[i].b * M.SLOTS + this.wires.data[i].bp;
+            let col: u32 = 0x5B7CFAFF;
+            if (this.high(a)) { col = 0x7CFC9AFF; }
+            if (i == this.selWire) { col = 0xFFD54FFF; }
+            let width: int = 1 + this.busRun(i, 1);
+            if (this.busRun(i, -1) == 0) {
+                if (width > 1) { this.drawBus(pen, i, width); }
+                else { this.wireLine(pen, this.pinX(a, false), this.pinX(a, true), a, this.pinX(b, false), this.pinX(b, true), b, this.zoom, true, 3.0, col); }
+            }
+        }
+        if (this.wireFrom >= 0) { pen.line(this.pinX(this.wireFrom, false), this.pinX(this.wireFrom, true), win.mx, win.my, 2.0, 0xFFFFFF99); }
+
+        if (this.boxing) {
+            let bx: float = this.boxX; let bw: float = win.mx - this.boxX;
+            let by: float = this.boxY; let bh: float = win.my - this.boxY;
+            if (bw < 0.0) { bx = win.mx; bw = 0.0 - bw; }
+            if (bh < 0.0) { by = win.my; bh = 0.0 - bh; }
+            pen.fillRect(bx, by, bw, bh, 0x4B7BF233);
+            pen.strokeRoundRect(bx, by, bw, bh, 1.0, 1.0, 0x4B7BF2FF);
+        }
+
+        this.panels(win, pen);
+        if (this.inspecting && !this.helpOpen) { this.inspector(win, pen); }
+    }
+

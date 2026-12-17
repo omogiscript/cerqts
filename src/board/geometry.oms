@@ -1,0 +1,201 @@
+// part sizes, pin positions, adding parts
+    // ---- geometry (screen coordinates) ----
+    sx(x: float) => float { return this.panX + x * this.zoom; }
+    sy(y: float) => float { return this.panY + y * this.zoom; }
+
+    bitsOf(i: int) => int { return M.widthOf(this.parts.data[i].kind, this.parts.data[i].val); }
+
+    pinCount(i: int) => int {
+        let n: int = M.pinsW(this.parts.data[i].kind, this.bitsOf(i));
+        if (this.parts.data[i].kind == M.SUB) {
+            let d: Ch.ChipDef* = this.lib.find(this.parts.data[i].cid);
+            if (d != nullptr) { n = d.pins; }
+        }
+        return n;
+    }
+
+    numbered(letter: char*, n: int) => char* {
+        Io.snprintf(&this.nameBuf as char*, 12, "%s%d", letter, n);
+        return &this.nameBuf as char*;
+    }
+
+    blockPin(k: int, p: int, w: int) => char* {
+        let s: char* = "";
+        let out: int = M.outStartW(k, w);
+        if (k == M.REG8 || k == M.CNT8) {
+            if (p < w) { s = this.numbered("D", p); }
+            else if (p == w) { s = "CLK"; }
+            else if (p >= out) { s = this.numbered("Q", p - out); }
+            else if (k == M.REG8) { s = "HOLD"; }
+            else if (p == w + 1) { s = "LOAD"; }
+            else { s = "RST"; }
+        }
+        if (k == M.ADD8 || k == M.MUX8) {
+            if (p < w) { s = this.numbered("A", p); }
+            else if (p < w * 2) { s = this.numbered("B", p - w); }
+            else if (p == w * 2) { if (k == M.ADD8) { s = "CIN"; } else { s = "SEL"; } }
+            else if (k == M.MUX8) { s = this.numbered("Y", p - out); }
+            else if (p == out + w) { s = "COUT"; }
+            else { s = this.numbered("S", p - out); }
+        }
+        if (k == M.HEXD) { s = this.numbered("D", p); }
+        if (k == M.ROM32 || k == M.RAM32) {
+            if (p < 15) { s = this.numbered("A", p); }
+            else if (k == M.ROM32) { s = this.numbered("Q", p - 15); }
+            else if (p < 23) { s = this.numbered("D", p - 15); }
+            else if (p < 31) { s = this.numbered("Q", p - 23); }
+            else { s = "WE"; }
+        }
+        if (k == M.LCD) {
+            if (p < 8) { s = this.numbered("X", p); }
+            else if (p < 16) { s = this.numbered("Y", p - 8); }
+            else if (p < 18) { s = this.numbered("C", p - 16); }
+            else { s = "WE"; }
+        }
+        if (k == M.PAD) {
+            s = "Right";
+            if (p == 1) { s = "Left"; } if (p == 2) { s = "Up"; } if (p == 3) { s = "Down"; }
+            if (p == 4) { s = "A"; } if (p == 5) { s = "B"; } if (p == 6) { s = "Select"; } if (p == 7) { s = "Start"; }
+            if (w == 12 && p == 8) { s = "X"; }        // SNES
+            if (w == 12 && p == 9) { s = "Y"; } if (w == 12 && p == 10) { s = "L"; } if (w == 12 && p == 11) { s = "R"; }
+            if (w == 48 || w == 17) {
+                let nb: int = 16;
+                if (w == 17) { nb = 1; }
+                if (p >= nb) {
+                    let a: int = (p - nb) / 8;
+                    let axis: char* = "LX";
+                    if (a == 1) { axis = "LY"; } if (a == 2) { axis = "RX"; } if (a == 3) { axis = "RY"; }
+                    if (w == 17) { axis = "X"; if (a == 1) { axis = "Y"; } }
+                    s = this.numbered(axis, (p - nb) % 8);
+                }
+                else if (w == 17) { s = "SW"; }
+                else if (p >= 4) {
+                    s = "Cross";
+                    if (p == 5) { s = "Circle"; } if (p == 6) { s = "Square"; } if (p == 7) { s = "Tri"; }
+                    if (p == 8) { s = "L1"; } if (p == 9) { s = "R1"; } if (p == 10) { s = "L2"; } if (p == 11) { s = "R2"; }
+                    if (p == 12) { s = "Select"; } if (p == 13) { s = "Start"; } if (p == 14) { s = "L3"; } if (p == 15) { s = "R3"; }
+                }
+            }
+            if (w == 16) { if (p < 10) { s = this.numbered("K", p); } else { s = "KA"; if (p == 11) { s = "KB"; } if (p == 12) { s = "KC"; } if (p == 13) { s = "KD"; } if (p == 14) { s = "KE"; } if (p == 15) { s = "KF"; } } }
+        }
+        if (k == M.KBD) { if (p < 8) { s = this.numbered("D", p); } else { s = "DOWN"; } }
+        if (k == M.SCREEN) {
+            if (p < 6) { s = this.numbered("X", p); }
+            else if (p < 12) { s = this.numbered("Y", p - 6); }
+            else if (p < 14) { s = this.numbered("C", p - 12); }
+            else { s = "WE"; }
+        }
+        return s;
+    }
+
+    pinLabel(i: int, p: int) => char* {
+        let k: int = this.parts.data[i].kind;
+        let s: char* = M.pinName(k, p);
+        if (M.isDigital(k)) { s = M.digitalPinName(k, p); }
+        if (M.isBlock(k)) { s = this.blockPin(k, p, this.bitsOf(i)); }
+        if (k == M.PAD && p >= 4 && M.padType(this.parts.data[i].val) == 2) {
+            s = "B1";
+            if (p == 5) { s = "B2"; } if (p == 6) { s = "B3"; } if (p == 7) { s = "B4"; } if (p == 8) { s = "B5"; }
+            if (p == 9) { s = "B6"; } if (p == 10) { s = "Start"; } if (p == 11) { s = "Coin"; }
+        }
+        if (k == M.SUB) {
+            let d: Ch.ChipDef* = this.lib.find(this.parts.data[i].cid);
+            if (d != nullptr && p < d.pins) { s = d.labels.data + p * 12; }
+        }
+        return s;
+    }
+
+    // a chip's height follows its pin count: half the pins down each side
+    baseH(i: int) => float {
+        let h: float = baseHalfH(this.parts.data[i].kind, this.bitsOf(i));
+        if (this.parts.data[i].kind == M.SUB) {
+            h = 14.0 + (((this.pinCount(i) + 1) / 2) as float) * 8.0;
+            let d: Ch.ChipDef* = this.lib.find(this.parts.data[i].cid);
+            if (d != nullptr && d.face.on) { h = d.face.h; }
+        }
+        return h;
+    }
+
+    baseW(i: int) => float {
+        let w: float = baseHalfW(this.parts.data[i].kind);
+        if (this.parts.data[i].kind == M.SUB) {
+            let d: Ch.ChipDef* = this.lib.find(this.parts.data[i].cid);
+            if (d != nullptr && d.face.on) { w = d.face.w; }
+        }
+        return w;
+    }
+
+    // half size of a part, after rotation
+    halfW(i: int) => float {
+        let w: float = this.baseW(i);
+        if (this.parts.data[i].rot % 2 == 1) { w = this.baseH(i); }
+        return w;
+    }
+    halfH(i: int) => float {
+        let h: float = this.baseH(i);
+        if (this.parts.data[i].rot % 2 == 1) { h = this.baseW(i); }
+        return h;
+    }
+
+    // pin position of node id (part * SLOTS + pin)
+    pinX(id: int, wantY: bool) => float {
+        let i: int = id / M.SLOTS;
+        let n: int = id % M.SLOTS;
+        let k: int = this.parts.data[i].kind;
+        let dx: float = pinDx(k, n, this.bitsOf(i));
+        let dy: float = pinDy(k, n, this.bitsOf(i));
+        if (k == M.SUB) {
+            let left: int = (this.pinCount(i) + 1) / 2;
+            dx = -44.0;
+            let row: int = n;
+            if (n >= left) { dx = 44.0; row = n - left; }
+            dy = -this.baseH(i) + 22.0 + (row as float) * 16.0;
+            let d: Ch.ChipDef* = this.lib.find(this.parts.data[i].cid);
+            if (d != nullptr && d.face.on) {
+                dx = F.pinX(&d.face, n, d.pins);
+                dy = F.pinY(&d.face, n, d.pins);
+            }
+        }
+        for (let r: int = 0; r < this.parts.data[i].rot; r = r + 1) {
+            let t: float = dx;
+            dx = -dy;
+            dy = t;
+        }
+        let out: float = this.sx(this.parts.data[i].x + dx);
+        if (wantY) { out = this.sy(this.parts.data[i].y + dy); }
+        return out;
+    }
+
+    brightness(led: int) => double {
+        let b: double = 0.0;
+        if (led >= 0 && led < (this.rig.ledLvl.len as int) && this.rig.running()) { b = this.rig.ledLvl.data[led]; }
+        return b;
+    }
+
+    // ---- editing ----
+    add(kind: int, win: C.Win*) => void {
+        this.snapshot();
+        let p: M.Part;
+        p.kind = kind;
+        p.val = M.defaultVal(kind);
+        p.pos = 0.5;
+        p.cid = 0; p.lbl0 = 0; p.lbl1 = 0; p.see = 0.0;
+        p.posY = 0.5; p.rx = 0.5; p.ry = 0.5;
+        p.x = ((win.width() as float) * 0.5 - this.panX) / this.zoom;
+        p.y = ((win.height() as float) * 0.5 - this.panY) / this.zoom;
+        this.parts.push(p);
+        this.reset();
+        this.sel = (this.parts.len as int) - 1;
+        if (!this.freeDraw) {
+            let at: float[2];
+            at[0] = p.x; at[1] = p.y;
+            this.snapPart(this.sel, &at as float*);
+            this.parts.data[this.sel].x = at[0]; this.parts.data[this.sel].y = at[1];
+        }
+    }
+
+    addChip(cid: int, win: C.Win*) => void {
+        this.add(M.SUB, win);
+        this.parts.data[this.sel].cid = cid;
+    }
+

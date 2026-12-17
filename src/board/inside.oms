@@ -1,0 +1,332 @@
+// look-inside view
+    // ---- looking inside a chip: a read-only, live view of its circuit ----
+    openInside() => void {
+        if (this.sel < 0 || this.sel >= (this.parts.len as int)) { return; }
+        if (this.parts.data[this.sel].kind != M.SUB) { return; }
+        this.insidePath.clear();
+        this.insidePath.push(this.sel);
+        this.insideDepth = 1;
+        this.insideOpen = true;
+        this.inFit = true;
+        this.helpOpen = false;
+        this.drag = false; this.panning = false; this.wireFrom = -1; this.boxing = false;
+    }
+
+    insideBack() => void {
+        this.insideDepth = this.insideDepth - 1;
+        this.inFit = true;
+        this.panning = false;
+        if (this.insideDepth <= 0) { this.insideOpen = false; }
+    }
+
+    inHalfW(d: Ch.ChipDef*, j: int) => float {
+        let k: int = d.parts.data[j].kind;
+        if (this.inReal) {
+            let mm: float = this.mmOf(k, d.parts.data[j].cid, false);
+            if (mm > 0.0) { return mm * M.UNITS_PER_MM * 0.5; }
+        }
+        let w: float = baseHalfW(k);
+        if (k == M.SUB) {
+            let c: Ch.ChipDef* = this.lib.find(d.parts.data[j].cid);
+            if (c != nullptr && c.face.on) { w = c.face.w; }
+        }
+        return w;
+    }
+    inHalfH(d: Ch.ChipDef*, j: int) => float {
+        let k: int = d.parts.data[j].kind;
+        if (this.inReal) {
+            let mm: float = this.mmOf(k, d.parts.data[j].cid, true);
+            if (mm > 0.0) { return mm * M.UNITS_PER_MM * 0.5; }
+        }
+        let h: float = baseHalfH(k, M.widthOf(k, d.parts.data[j].val));
+        if (k == M.SUB) {
+            let c: Ch.ChipDef* = this.lib.find(d.parts.data[j].cid);
+            if (c != nullptr) {
+                h = 14.0 + (((c.pins + 1) / 2) as float) * 8.0;
+                if (c.face.on) { h = c.face.h; }
+            }
+        }
+        return h;
+    }
+    inPins(d: Ch.ChipDef*, j: int) => int {
+        let n: int = M.pinsW(d.parts.data[j].kind, M.widthOf(d.parts.data[j].kind, d.parts.data[j].val));
+        if (d.parts.data[j].kind == M.SUB) {
+            let c: Ch.ChipDef* = this.lib.find(d.parts.data[j].cid);
+            if (c != nullptr) { n = c.pins; }
+        }
+        return n;
+    }
+
+    // screen position of pin p of part j
+    inPin(d: Ch.ChipDef*, j: int, p: int, wantY: bool) => float {
+        let k: int = d.parts.data[j].kind;
+        let rot: int = d.parts.data[j].rot;
+        let bits: int = M.widthOf(k, d.parts.data[j].val);
+        let dx: float = pinDx(k, p, bits);
+        let dy: float = pinDy(k, p, bits);
+        let c: Ch.ChipDef* = nullptr;
+        if (k == M.SUB) { c = this.lib.find(d.parts.data[j].cid); }
+        if (c != nullptr) {
+            dx = F.pinX(&c.face, p, c.pins);
+            dy = F.pinY(&c.face, p, c.pins);
+            if (this.inReal && !c.face.on) {                  // no body of its own: a DIP package
+                let left: int = (c.pins + 1) / 2;
+                let row: int = p;
+                dx = 0.0 - F.dipHalfW(c.pins);
+                if (p >= left) { row = p - left; dx = F.dipHalfW(c.pins); }
+                dy = 8.0 - F.dipHalfH(c.pins) + (row as float) * 16.0;
+            }
+        } else if (this.inReal && M.mmW(k) > 0.0) {           // bring the pins in to the real body
+            dx = dx * this.inHalfW(d, j) / baseHalfW(k);
+            dy = dy * this.inHalfH(d, j) / baseHalfH(k, bits);
+        }
+        let ux: float = d.parts.data[j].x + F.turnX(dx, dy, rot);
+        let uy: float = d.parts.data[j].y + F.turnY(dx, dy, rot);
+        let out: float = this.inPanX + F.turnX(ux, uy, this.inRot) * this.inZoom;
+        if (wantY) { out = this.inPanY + F.turnY(ux, uy, this.inRot) * this.inZoom; }
+        return out;
+    }
+
+    inPinName(d: Ch.ChipDef*, j: int, p: int) => char* {
+        let k: int = d.parts.data[j].kind;
+        let s: char* = M.pinName(k, p);
+        if (M.isDigital(k)) { s = M.digitalPinName(k, p); }
+        if (M.isBlock(k)) { s = this.blockPin(k, p, M.widthOf(k, d.parts.data[j].val)); }
+        if (k == M.SUB) {
+            let c: Ch.ChipDef* = this.lib.find(d.parts.data[j].cid);
+            if (c != nullptr && p < c.pins) { s = c.labels.data + p * 12; }
+        }
+        return s;
+    }
+
+    // analog slot of a pin inside a chip, -1 when the solver does not know it
+    inSlot(inst: int, p: int) => int {
+        let flat: int = this.lg.flatOfInst(inst);
+        let slot: int = -1;
+        if (flat >= 0) {
+            if (this.rig.nl.isWired(flat * M.SLOTS + p)) { slot = flat * M.SLOTS + p; }
+        }
+        return slot;
+    }
+
+    inHigh(inst: int, k: int, p: int) => bool {
+        if (!this.rig.running()) { return false; }
+        let net: int = this.lg.netAt(inst, p);
+        if (net >= 0) { return this.lg.read(net) == 1; }
+        if (!M.isDigital(k)) {
+            let slot: int = this.inSlot(inst, p);
+            if (slot >= 0) { return this.rig.vAt(slot) > 2.5; }
+        }
+        return false;
+    }
+
+    inFitView(win: C.Win*, d: Ch.ChipDef*) => void {
+        let x0: float = 0.0; let y0: float = 0.0; let x1: float = 0.0; let y1: float = 0.0;
+        for (let j: int = 0; j < (d.parts.len as int); j = j + 1) {
+            let r: float = this.inHalfW(d, j);
+            if (this.inHalfH(d, j) > r) { r = this.inHalfH(d, j); }
+            r = r + 20.0;
+            let px: float = d.parts.data[j].x;
+            let py: float = d.parts.data[j].y;
+            if (j == 0 || px - r < x0) { x0 = px - r; }
+            if (j == 0 || px + r > x1) { x1 = px + r; }
+            if (j == 0 || py - r < y0) { y0 = py - r; }
+            if (j == 0 || py + r > y1) { y1 = py + r; }
+        }
+        let areaW: float = (win.width() as float) - 40.0;
+        let areaH: float = (win.height() as float) - 140.0;
+        let z: float = 1.0;
+        if (d.parts.len > 0) {
+            z = areaW / (x1 - x0);
+            if (areaH / (y1 - y0) < z) { z = areaH / (y1 - y0); }
+            if (z > 1.8) { z = 1.8; }
+            if (z < 0.2) { z = 0.2; }
+        }
+        this.inZoom = z;
+        this.inPanX = 20.0 + areaW * 0.5 - (x0 + x1) * 0.5 * z;
+        this.inPanY = 110.0 + areaH * 0.5 - (y0 + y1) * 0.5 * z;
+    }
+
+    // parts and wires of a chip's circuit, placed by inPanX / inPanY / inZoom. inPlace = inside a see-through chip
+    drawInside(win: C.Win*, pen: C.Pen2D*, d: Ch.ChipDef*, inst: int, inPlace: bool) => void {
+        let mx: float = win.mx;
+        let my: float = win.my;
+        let z: float = this.inZoom;
+        let on: bool = this.rig.running();
+        let hoverJ: int = -1;
+        let hoverP: int = -1;
+        let under: int = -1;
+        for (let j: int = 0; j < (d.parts.len as int); j = j + 1) {
+            let k: int = d.parts.data[j].kind;
+            let child: int = this.lg.childInst(inst, j);
+            let w: float = this.inHalfW(d, j);
+            let h: float = this.inHalfH(d, j);
+            let turned: int = (d.parts.data[j].rot + this.inRot) % 4;
+            if (turned % 2 == 1) { let t: float = w; w = h; h = t; }
+            w = w * z; h = h * z;
+            let x: float = this.inPanX + F.turnX(d.parts.data[j].x, d.parts.data[j].y, this.inRot) * z;
+            let y: float = this.inPanY + F.turnY(d.parts.data[j].x, d.parts.data[j].y, this.inRot) * z;
+            if (mx >= x - w && mx <= x + w && my >= y - h && my <= y + h) { under = j; }
+            let col: u32 = 0x3A3F50FF;
+            if (M.isDigital(k)) { col = 0x26304AFF; }
+            if (k == M.SUB) { col = 0x202226FF; }
+            if (k == M.LAMP && this.inHigh(child, k, 0)) { col = 0xFFC107FF; }
+            if (k == M.LED) {
+                let red: u32 = (80.0 + 175.0 * this.brightness(this.lg.flatOfInst(child))) as u32;
+                col = (red << 24) | 0x002020FF;
+            }
+            let c: Ch.ChipDef* = nullptr;
+            if (k == M.SUB) { c = this.lib.find(d.parts.data[j].cid); }
+            if (c != nullptr && c.face.on && c.face.shapes.len > 0) { F.draw(pen, &c.face, x, y, z, turned); }
+            else if (this.inReal && this.mmOf(k, d.parts.data[j].cid, false) == 0.0) { pen.strokeRoundRect(x - w, y - h, w * 2.0, h * 2.0, 5.0, 1.0, 0x8A8FA5FF); }   // nothing to solder
+            else { pen.fillRoundRect(x - w, y - h, w * 2.0, h * 2.0, 5.0, col); }
+
+            let name: char* = Help.partName(k);
+            if (c != nullptr) { name = &c.name as char*; }
+            let own: char[12];
+            if (k == M.PIN) {
+                Ch.unpackLabel(d.parts.data[j].lbl0, d.parts.data[j].lbl1, 0, &own as char*);
+                if (d.parts.data[j].lbl0 != 0) { name = &own as char*; }
+            }
+            if (k != M.SCREEN && k != M.LCD && k != M.HEXD && (!inPlace || pen.textWidth(name, 1.0) <= w * 2.0)) { pen.text(x - pen.textWidth(name, 1.0) / 2.0, y - 6.0, name, 0xE8ECF8FF); }
+            if (k == M.HEXD || k == M.SCREEN || k == M.LCD || (M.isBlock(k) && on)) {
+                let m: Lg.Block* = this.lg.blockAt(child);
+                if (k == M.LCD) {
+                    let mem: u8* = nullptr;
+                    if (on && m != nullptr) { mem = m.mem; }
+                    F.drawLcd(pen, mem, x - 80.0 * z, y - 72.0 * z, z);
+                } else if (k == M.SCREEN) {
+                    let mem: u8* = nullptr;
+                    if (on && m != nullptr) { mem = m.mem; }
+                    F.drawPixels(pen, mem, x - 64.0 * z, y - 64.0 * z, 2.0 * z);
+                } else if (k == M.HEXD) {
+                    let bits: int = M.widthOf(k, d.parts.data[j].val);
+                    let v: int = 0;
+                    if (on && m != nullptr) { v = this.lg.bus(m, 0, bits); }
+                    F.drawHex(pen, x, y, z * 1.4, v, bits, on && m != nullptr);
+                } else if (m != nullptr && (!inPlace || z >= 0.6)) {
+                    let t: char[16];
+                    if (m.w == 32) { Io.snprintf(&t as char*, 16, "0x%08X", this.lg.value(m)); }
+                    else if (m.w == 16) { Io.snprintf(&t as char*, 16, "0x%04X", this.lg.value(m)); }
+                    else { Io.snprintf(&t as char*, 16, "0x%02X", this.lg.value(m)); }
+                    pen.text(x - 14.0, y + 10.0, &t as char*, 0x7CFC9AFF);
+                }
+            }
+            for (let p: int = 0; p < this.inPins(d, j); p = p + 1) {
+                let px: float = this.inPin(d, j, p, false);
+                let py: float = this.inPin(d, j, p, true);
+                let pc: u32 = 0xD4AF37FF;
+                if (this.inHigh(child, k, p)) { pc = 0x7CFC9AFF; }
+                let dot: float = 4.0;
+                if (inPlace && z < 1.0) { dot = 4.0 * z; }
+                if (dot < 0.6) { dot = 0.6; }
+                pen.circle(px, py, dot, pc);
+                if (z >= 1.0) { pen.text(px + 6.0, py - 14.0, this.inPinName(d, j, p), 0x8A8FA5FF); }
+                if (near(mx, my, px, py, 7.0)) { hoverJ = j; hoverP = p; }
+            }
+        }
+        let thick: float = 2.0;
+        if (inPlace && z < 1.0) { thick = 2.0 * z; }
+        if (thick < 1.25) { thick = 1.25; }       // thinner than a pixel and some lines vanish
+        for (let n: int = 0; n < (d.wires.len as int); n = n + 1) {
+            let a: int = d.wires.data[n].a;
+            let ap: int = d.wires.data[n].ap;
+            let b: int = d.wires.data[n].b;
+            let bp: int = d.wires.data[n].bp;
+            if (a >= 0 && a < (d.parts.len as int) && b >= 0 && b < (d.parts.len as int)) {
+                let col: u32 = 0x5B7CFAFF;
+                if (this.inHigh(this.lg.childInst(inst, a), d.parts.data[a].kind, ap)) { col = 0x7CFC9AFF; }
+                this.wireLine(pen, this.inPin(d, a, ap, false), this.inPin(d, a, ap, true), a * M.SLOTS + ap, this.inPin(d, b, bp, false), this.inPin(d, b, bp, true), b * M.SLOTS + bp, z, false, thick, col);
+            }
+        }
+        this.inHoverJ = hoverJ;
+        this.inHoverP = hoverP;
+        this.inUnder = under;
+    }
+
+    insideFrame(win: C.Win*, pen: C.Pen2D*) => void {
+        // follow the path again every frame, so a rebuild or a chip reload cannot leave stale instance numbers
+        let top: int = this.insidePath.data[0];
+        if (top < 0 || top >= (this.parts.len as int) || this.parts.data[top].kind != M.SUB) { this.insideOpen = false; return; }
+        let inst: int = top;
+        let d: Ch.ChipDef* = this.lib.find(this.parts.data[top].cid);
+        for (let n: int = 1; n < this.insideDepth && d != nullptr; n = n + 1) {
+            let j: int = this.insidePath.data[n];
+            if (j < 0 || j >= (d.parts.len as int)) { d = nullptr; }
+            else {
+                inst = this.lg.childInst(inst, j);
+                d = this.lib.find(d.parts.data[j].cid);
+            }
+        }
+        if (d == nullptr) { this.insideOpen = false; return; }
+        this.inRot = 0;
+        this.inReal = false;
+        if (this.inFit) { this.inFitView(win, d); this.inFit = false; }
+
+        let mx: float = win.mx;
+        let my: float = win.my;
+        if ((win.rightDown() && !win.rightPressed()) || (this.panning && win.mouseDown())) {
+            this.inPanX = this.inPanX + (mx - this.lastX);
+            this.inPanY = this.inPanY + (my - this.lastY);
+        }
+        if (!win.mouseDown()) { this.panning = false; }
+        this.lastX = mx;
+        this.lastY = my;
+        let turn: float = win.wheelY();
+        if (turn != 0.0) {
+            let f: float = 1.1;
+            if (turn < 0.0) { f = 1.0 / 1.1; }
+            let nz: float = this.inZoom * f;
+            if (nz >= 0.2 && nz <= 4.0) {
+                this.inPanX = mx - (mx - this.inPanX) * f;
+                this.inPanY = my - (my - this.inPanY) * f;
+                this.inZoom = nz;
+            }
+        }
+
+        this.inRot = 0;
+        this.inReal = false;
+        this.drawInside(win, pen, d, inst, false);
+        let on: bool = this.rig.running();
+        let hoverJ: int = this.inHoverJ;
+        let hoverP: int = this.inHoverP;
+        let under: int = this.inUnder;
+
+        // toolbar
+        pen.fillRect(0.0, 0.0, win.width() as float, 48.0, 0x161923FF);
+        let back: bool = button(win, pen, 280.0, 8.0, 80.0, "Back");
+        let run: char* = "Run";
+        if (on) { run = "Stop"; }
+        if (button(win, pen, 368.0, 8.0, 70.0, run)) { this.toggle(); }
+        if (on) {
+            let pause: char* = "Pause";
+            if (this.rig.paused) { pause = "Resume"; }
+            if (button(win, pen, 700.0, 8.0, 84.0, pause)) { this.togglePause(); }
+            if (button(win, pen, 792.0, 8.0, 60.0, "Step")) { this.step(false); }
+            if (button(win, pen, 860.0, 8.0, 64.0, "Clock")) { this.step(true); }
+        }
+        let title: char[128];
+        Io.snprintf(&title as char*, 128, "Inside %s   (level %d)", &d.name as char*, this.insideDepth);
+        pen.text(20.0, 60.0, &title as char*, 0xFFD54FFF);
+        pen.text(20.0, 78.0, "Click a chip to go deeper   Hover a pin to read it   Esc: back   Space: run   K / N / M: pause, step, clock", 0x666A7AFF);
+        if (this.note[0] != 0 as char) { pen.text(20.0, (win.height() as float) - 22.0, this.note, 0xFF8A80FF); }
+
+        if (hoverP >= 0) { this.pinTip(win, pen, this.lg.childInst(inst, hoverJ), hoverP, !M.isDigital(d.parts.data[hoverJ].kind), this.inPinName(d, hoverJ, hoverP)); }
+
+        // input that leaves or changes the view goes last, after d has been used
+        if (this.hit(win, 32)) { this.toggle(); }
+        if (this.hit(win, 75)) { this.togglePause(); }
+        if (this.hit(win, 78)) { this.step(false); }
+        if (this.hit(win, 77)) { this.step(true); }
+        if (this.hit(win, 70)) { this.inFit = true; }
+        if (back || win.keyPressed(256) || win.backspace()) { this.insideBack(); }
+        else if (win.mousePressed() && my > 96.0) {
+            if (under >= 0 && d.parts.data[under].kind == M.SUB) {
+                this.insidePath.len = this.insideDepth as u64;
+                this.insidePath.push(under);
+                this.insideDepth = this.insideDepth + 1;
+                this.inFit = true;
+            } else { this.panning = true; }
+        }
+    }
+

@@ -1,0 +1,255 @@
+// per-frame input and Run
+    // the small "?" beside the selected part
+    askX() => float { return this.sx(this.parts.data[this.sel].x) + this.halfW(this.sel) * this.zoom + 10.0; }
+    askY() => float { return this.sy(this.parts.data[this.sel].y) - this.halfH(this.sel) * this.zoom - 26.0; }
+
+    openHelp() => void {
+        this.helpOpen = true;
+        this.helpNew = true;
+        this.helpKind = -1;
+        if (this.sel >= 0) { this.helpKind = this.parts.data[this.sel].kind; }
+        this.drag = false; this.panning = false; this.wireFrom = -1;
+    }
+
+    input(win: C.Win*) => void {
+        let mx: float = win.mx;
+        let my: float = win.my;
+        if (this.askMake) {                          // the question takes the input
+            if (win.keyPressed(256)) { this.askMake = false; }
+            return;
+        }
+        if (this.helpOpen) {                         // the help window takes the input
+            if (win.keyPressed(256) || win.keyPressed(72)) { this.helpOpen = false; }
+            return;
+        }
+        if (this.typing == TYPE_NONE) {
+            if (this.hit(win, 72)) { this.openHelp(); return; }                          // H
+            if (win.mousePressed() && this.sel >= 0 && mx >= this.askX() && mx < this.askX() + 24.0 && my >= this.askY() && my < this.askY() + 24.0) {
+                this.openHelp();
+                return;
+            }
+            if (this.sel >= 0 && this.parts.data[this.sel].kind == M.SUB) {
+                let ix: float = this.askX() + 30.0;
+                let iy: float = this.askY();
+                if (this.hit(win, 257) || (win.mousePressed() && mx >= ix && mx < ix + 96.0 && my >= iy && my < iy + 24.0)) {
+                    this.openInside();
+                    return;
+                }
+                let vx: float = ix + 104.0;
+                if ((!win.ctrlDown() && this.hit(win, 86)) || (win.mousePressed() && mx >= vx && mx < vx + 96.0 && my >= iy && my < iy + 24.0)) {   // V
+                    this.toggleSee();
+                    return;
+                }
+            }
+        }
+        if ((win.rightDown() && !win.rightPressed()) || (this.panning && win.mouseDown())) {
+            this.panX = this.panX + (mx - this.lastX);
+            this.panY = this.panY + (my - this.lastY);
+        }
+        this.lastX = mx;
+        this.lastY = my;
+        let turn: float = win.wheelY();
+        if (turn != 0.0 && this.overInspect(mx, my, win.width() as float)) {     // the panel keeps the wheel
+            if (this.sramOpen) {
+                if (turn > 0.0) { this.scrollSram(win, this.sramRow - 3); }
+                else { this.scrollSram(win, this.sramRow + 3); }
+            }
+        } else if (turn != 0.0 && mx < 130.0 && my > 48.0) {
+            let most: float = this.palBottom + 8.0 - (win.height() as float);
+            this.palScroll = this.palScroll - turn * 32.0;
+            if (this.palScroll > most) { this.palScroll = most; }
+            if (this.palScroll < 0.0) { this.palScroll = 0.0; }
+        } else if (turn != 0.0) {
+            let f: float = 1.1;
+            if (turn < 0.0) { f = 1.0 / 1.1; }
+            let z: float = this.zoom * f;
+            if (z >= 0.25 && z <= 40.0) {
+                this.panX = mx - (mx - this.panX) * f;
+                this.panY = my - (my - this.panY) * f;
+                this.zoom = z;
+            }
+        }
+        if (this.typing != TYPE_NONE) {
+            if (!win.mousePressed()) { this.typeInput(win); return; }
+            this.typing = TYPE_NONE;                                 // a click cancels, then acts as usual
+        }
+        if (win.mousePressed() && mx > 130.0 && my > 48.0 && !this.overInspect(mx, my, win.width() as float)) {
+            this.busClick = win.ctrlDown();
+            let taken: bool = false;
+            if (this.drawMode && !this.probeMode) { taken = this.artPress(mx, my); }
+            if (!taken) { this.press(mx, my); }
+        }
+        if (this.artMoving || this.artDrawing || this.artHandle >= 0) { this.artDrag(win); }
+        if (this.drag && win.mouseDown() && this.sel >= 0) {
+            let nx: float = (mx - this.panX) / this.zoom - this.grabX;
+            let ny: float = (my - this.panY) / this.zoom - this.grabY;
+            let dx: float = nx - this.parts.data[this.sel].x;
+            let dy: float = ny - this.parts.data[this.sel].y;
+            if (dx * dx + dy * dy > 4.0 || this.moved) {
+                if (!this.moved) { this.snapshot(); this.moved = true; }
+                if (this.marked(this.sel)) {             // the rest of the group moves with it
+                    let mvx: float = nx - this.parts.data[this.sel].x;
+                    let mvy: float = ny - this.parts.data[this.sel].y;
+                    for (let i: int = 0; i < (this.parts.len as int); i = i + 1) {
+                        if (i != this.sel && this.marked(i)) {
+                            this.parts.data[i].x = this.parts.data[i].x + mvx;
+                            this.parts.data[i].y = this.parts.data[i].y + mvy;
+                        }
+                    }
+                }
+                if (!this.freeDraw) {
+                    let at: float[2];
+                    at[0] = nx; at[1] = ny;
+                    this.snapPart(this.sel, &at as float*);
+                    nx = at[0]; ny = at[1];
+                }
+                this.parts.data[this.sel].x = nx;
+                this.parts.data[this.sel].y = ny;
+            }
+        }
+        if (this.potDrag >= 0 && win.mouseDown()) { this.turnPot(this.potDrag, mx, my); }
+        if (!win.mouseDown()) {
+            if (this.boxing) {                                   // take every part whose centre is inside
+                let x0: float = this.boxX; let x1: float = mx;
+                let y0: float = this.boxY; let y1: float = my;
+                if (x1 < x0) { x0 = mx; x1 = this.boxX; }
+                if (y1 < y0) { y0 = my; y1 = this.boxY; }
+                for (let i: int = 0; i < (this.parts.len as int); i = i + 1) {
+                    let cx: float = this.sx(this.parts.data[i].x);
+                    let cy: float = this.sy(this.parts.data[i].y);
+                    if (cx >= x0 && cx <= x1 && cy >= y0 && cy <= y1) { this.setMark(i, 1); }
+                }
+                this.sel = -1;
+                this.boxing = false;
+            }
+            this.drag = false;
+            this.panning = false;
+            if (this.potDrag >= 0) { this.releaseStick(this.potDrag); }
+            this.potDrag = -1;
+            if (this.held >= 0) {
+                if (this.held < (this.parts.len as int)) { this.parts.data[this.held].down = false; }
+                this.held = -1;
+            }
+        }
+        if (this.hit(win, 82) && this.sel >= 0) {                 // R
+            this.snapshot();
+            this.parts.data[this.sel].rot = (this.parts.data[this.sel].rot + 1) % 4;
+        }
+        let pad: bool = this.padOn();              // a running gamepad takes the arrows and Enter
+        if (pad) {
+        } else if (this.sel >= 0) {
+            if (this.hit(win, 265)) { this.adjust(1); }           // Up
+            if (this.hit(win, 264)) { this.adjust(-1); }          // Down
+        } else {                                                   // nothing selected: scroll the view
+            if (this.hit(win, 265)) { this.panY = this.panY + 64.0; }
+            if (this.hit(win, 264)) { this.panY = this.panY - 64.0; }
+        }
+        if (!pad && this.hit(win, 263)) { this.panX = this.panX + 64.0; }     // Left
+        if (!pad && this.hit(win, 262)) { this.panX = this.panX - 64.0; }     // Right
+        if (this.hit(win, 87)) { this.straight = !this.straight; }    // W: wire style
+        if (this.hit(win, 70)) { this.fit(win); }                   // F: show the whole circuit
+        if (this.hit(win, 80)) { this.probeMode = !this.probeMode; }   // P
+        if (this.hit(win, 261) || (win.backspace() && !this.inputOn(M.KBD))) {
+            if (this.drawMode && this.artSel >= 0) { this.snapshot(); this.removeShape(this.artSel); }
+            else { this.erase(); }
+        }
+        if (this.hit(win, 71)) {                                  // G
+            this.freeDraw = !this.freeDraw;
+            this.note = "Snap on";
+            if (this.freeDraw) { this.note = "Snap off"; }
+        }
+        if (this.drawMode && this.hit(win, 79)) { this.toggleSpot(); }          // O
+        if (this.drawMode && this.hit(win, 82) && this.artSel >= 0 && this.artSel < (this.art.shapes.len as int)
+            && this.art.shapes.data[this.artSel].t == 0) {                       // R: turn a rectangle 15 degrees
+            this.snapshot();
+            let a: float = this.art.shapes.data[this.artSel].ang + 15.0;
+            if (a > 180.0) { a = a - 360.0; }
+            this.art.shapes.data[this.artSel].ang = a;
+        }
+        if (win.ctrlDown() && this.hit(win, 65)) {                   // Ctrl+A
+            this.sel = -1; this.selWire = -1;
+            for (let i: int = 0; i < (this.parts.len as int); i = i + 1) { this.setMark(i, 1); }
+        }
+        if (win.ctrlDown() && this.hit(win, 67)) { this.copyParts(); }      // Ctrl+C
+        if (win.ctrlDown() && this.hit(win, 86)) { this.paste(mx, my); }    // Ctrl+V
+        if (win.ctrlDown() && this.hit(win, 90)) { this.undo(); }
+        if (win.ctrlDown() && this.hit(win, 89)) { this.redo(); }    // Ctrl+Y
+        if (win.keyPressed(256)) {
+            if (this.drawMode) { this.toggleDraw(); }
+            this.reset(); this.probeMode = false;
+        }
+        if (this.hit(win, 32)) { this.toggle(); }
+        if (this.hit(win, 75)) { this.togglePause(); }                  // K: pause
+        if (this.hit(win, 78)) { this.step(false); }                    // N: next instruction
+        if (this.hit(win, 77)) { this.step(true); }                     // M: next clock edge
+        if (this.hit(win, 73)) { this.inspecting = !this.inspecting; }  // I: inspector
+        if (!pad && this.hit(win, 257) && this.sel >= 0) {                  // Enter: type a value
+            let k: int = this.parts.data[this.sel].kind;
+            if (k == M.RES || k == M.CAP || k == M.XTAL || k == M.REG || k == M.CLK) { this.startTyping(TYPE_VALUE); }
+            if (bindable(k)) { this.startTyping(TYPE_KEY); this.note = "Press a key or a combination such as Ctrl+A (Backspace: none, Esc: cancel)"; }
+            if (k == M.PIN || Lg.isProgramMemory(k)) { this.startTyping(TYPE_LABEL); }
+        }
+        if (this.hit(win, 84) && this.rig.running()) { this.startTyping(TYPE_SERIAL); }   // T
+    }
+
+    // 1 to 4 for an Uno or ATmega, counted in the order they were placed; 0 for anything else
+    numberOf(at: int) => int {
+        if (at < 0 || at >= (this.parts.len as int)) { return 0; }
+        let k: int = this.parts.data[at].kind;
+        if (k != M.UNO && k != M.ATMEGA) { return 0; }
+        let n: int = 1;
+        for (let i: int = 0; i < at; i = i + 1) {
+            let other: int = this.parts.data[i].kind;
+            if (other == M.UNO || other == M.ATMEGA) { n = n + 1; }
+        }
+        if (n > 4) { n = 0; }
+        return n;
+    }
+
+    // which chip Code edits: the selected one, else 1
+    chipNumber() => int {
+        let n: int = this.numberOf(this.sel);
+        if (n == 0) { n = 1; }
+        return n;
+    }
+
+    // every program named by a memory part: its .asm, if there is one, becomes its .bin before a run
+    buildProgram() => bool {
+        let ok: bool = true;
+        this.prepare();
+        for (let i: int = 0; i < (this.lg.inst.len as int); i = i + 1) {
+            if (ok && Lg.isProgramMemory(this.lg.inst.data[i].kind)) {
+                let l0: int = this.lg.inst.data[i].lbl0;
+                let l1: int = this.lg.inst.data[i].lbl1;
+                let from: char[128];
+                let to: char[128];
+                Lg.programPath(&this.romPath as char*, l0, l1, "asm", &from as char*);
+                Lg.programPath(&this.romPath as char*, l0, l1, "bin", &to as char*);
+                if (Fs.exists(&from as char*)) {
+                    ok = As.assemble(&from as char*, &to as char*, &this.asmError as char*, 128);
+                }
+            }
+        }
+        return ok;
+    }
+
+    // Run loads projects/<name>.hex when it exists, else the built-in demo
+    toggle() => void {
+        if (this.rig.running()) { this.rig.stop(); }
+        else {
+            if (!this.buildProgram()) { this.note = &this.asmError as char*; return; }
+            this.lg.reset();                     // power-on: flip-flops cleared, ROM file re-read
+            let ok: bool = false;
+            this.note = "";
+            Io.snprintf(&this.rig.base as char*, 128, "%s", &this.hexPath as char*);   // names the extra chips' HEX files
+            if (this.hexPath[0] != 0 as char && Fs.exists(&this.hexPath as char*)) {
+                ok = this.rig.start(&this.hexPath as char*);
+                this.fw = &this.hexPath as char*;
+                if (!ok) { this.note = "Could not load that HEX file"; }
+            } else {
+                ok = this.rig.start(nullptr);
+                this.fw = "built-in demo";
+            }
+        }
+    }
+

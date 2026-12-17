@@ -1,0 +1,142 @@
+// buttons, home screen, title bar
+    // draws a button (it grows to fit its label) and reports a click on it
+    button(win: C.Win*, pen: C.Pen2D*, x: float, y: float, w: float, label: char*) => bool {
+        return this.buttonC(win, pen, x, y, w, label, 0x1E2230FF, 0x2B3148FF);
+    }
+
+    accent(win: C.Win*, pen: C.Pen2D*, x: float, y: float, w: float, label: char*) => bool {
+        return this.buttonC(win, pen, x, y, w, label, 0x3563D9FF, 0x4B7BF2FF);
+    }
+
+    buttonC(win: C.Win*, pen: C.Pen2D*, x: float, y: float, w: float, label: char*, base: u32, hov: u32) => bool {
+        let bw: float = fitW(pen, label, w);
+        let over: bool = win.mx >= x && win.mx < x + bw && win.my >= y && win.my < y + 32.0;
+        let col: u32 = base;
+        if (over) { col = hov; }
+        pen.fillRoundRect(x, y, bw, 32.0, 7.0, col);
+        pen.strokeRoundRect(x, y, bw, 32.0, 7.0, 1.0, 0xFFFFFF14);
+        pen.text(x + 12.0, y + (32.0 - pen.textHeight(1.0)) / 2.0, label, 0xE8ECF8FF);
+        return over && win.mousePressed();
+    }
+
+    // the project name, keeping only characters that are safe in a file name
+    takeName(v: char*) => void {
+        this.len = 0;
+        let i: int = 0;
+        while (v != nullptr && v[i] != 0 as char) {
+            let c: int = v[i] as int;
+            let ok: bool = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 32 || c == 45 || c == 95;
+            if (ok && this.len < NAME_LEN - 1) { this.typed[this.len] = v[i]; this.len = this.len + 1; }
+            i = i + 1;
+        }
+        this.typed[this.len] = 0 as char;
+    }
+
+    home(win: C.Win*) => void {
+        if (!this.menu.live) { this.menu.build(win); }
+        if (this.menu.stale) {
+            this.menu.sync(&this.names as char*, this.count, &this.exNames as char*, this.exCount, this.confirm, this.message);
+        }
+        let act: int = this.menu.poll(win);
+        let k: int = this.menu.row;
+        if (act == Hm.H_CREATE) {
+            this.takeName(this.menu.name.getValue());
+            this.create();
+        } else if (act == Hm.H_OPEN) {
+            this.open(this.name(k));
+        } else if (act == Hm.H_COPY) {
+            this.copyExample((&this.exNames as char*) + k * NAME_LEN);
+        } else if (act == Hm.H_DELETE) {
+            if (k != this.confirm) { this.confirm = k; }
+            else {
+                let p: char[128];
+                this.path(this.name(k), &p as char*);
+                Fs.removeFile(&p as char*);
+                this.refresh();
+            }
+        }
+        if (act != Hm.H_NONE) { this.menu.stale = true; }
+        if (this.isOpen) { this.menu.close(); }
+    }
+
+    // custom title bar: window buttons, dragging, edge resizing (the OS frame is off). Call last each frame.
+    chrome(win: C.Win*, pen: C.Pen2D*) => void {
+        let W: float = win.width() as float;
+        let H: float = win.height() as float;
+        let bx: float = W - 138.0;
+        let sx: int = 0;
+        let sy: int = 0;
+        win.cursorScreen(&sx, &sy);
+        let overCtl: bool = win.mx >= bx && win.my < 32.0;
+        for (let k: int = 0; k < 3; k = k + 1) {
+            let x: float = bx + (k as float) * 46.0;
+            let over: bool = win.mx >= x && win.mx < x + 46.0 && win.my >= 0.0 && win.my < 32.0;
+            if (over) {
+                let hc: u32 = 0xFFFFFF1E;
+                if (k == 2) { hc = 0xC42B1CFF; }
+                pen.fillRect(x, 0.0, 46.0, 32.0, hc);
+            }
+            let gx: float = x + 23.0;
+            let gc: u32 = 0xC8CCDCFF;
+            if (k == 0) { pen.line(gx - 5.0, 16.0, gx + 5.0, 16.0, 1.0, gc); }
+            else if (k == 1) { pen.rect(gx - 5.0, 11.0, 10.0, 10.0, 1.0, gc); }
+            else {
+                pen.line(gx - 5.0, 11.0, gx + 5.0, 21.0, 1.2, gc);
+                pen.line(gx - 5.0, 21.0, gx + 5.0, 11.0, 1.2, gc);
+            }
+            if (over && win.mousePressed()) {
+                if (k == 0) { win.minimize(); }
+                else if (k == 1) { if (win.isMaximized()) { win.restore(); } else { win.maximize(); } }
+                else { win.close(); }
+            }
+        }
+        pen.rect(0.0, 0.0, W, H, 1.0, 0x2A2F40FF);
+
+        if (!win.mouseDown()) { this.moving = false; this.edges = 0; }
+        if (win.mousePressed() && !overCtl) {
+            let e: int = 0;
+            if (!win.isMaximized()) {
+                if (sx < 6) { e = e | 1; }
+                if (sx >= win.screenW() - 6) { e = e | 2; }
+                if (sy < 6) { e = e | 4; }
+                if (sy >= win.screenH() - 6) { e = e | 8; }
+            }
+            if (e != 0) {
+                this.edges = e;
+                this.startX = win.posX(); this.startY = win.posY();
+                this.startW = win.screenW(); this.startH = win.screenH();
+                this.startCX = this.startX + sx; this.startCY = this.startY + sy;
+            } else if (win.my < this.dragH && win.mx >= this.dragL && win.mx < bx - this.dragR) {
+                if (win.doubleClicked()) { if (win.isMaximized()) { win.restore(); } else { win.maximize(); } }
+                else { this.moving = true; this.grabX = sx; this.grabY = sy; }
+            }
+        }
+        if (this.edges != 0) {
+            let dx: int = win.posX() + sx - this.startCX;
+            let dy: int = win.posY() + sy - this.startCY;
+            let x: int = this.startX; let y: int = this.startY;
+            let w: int = this.startW; let h: int = this.startH;
+            if ((this.edges & 2) != 0) { w = this.startW + dx; }
+            if ((this.edges & 1) != 0) { w = this.startW - dx; }
+            if ((this.edges & 8) != 0) { h = this.startH + dy; }
+            if ((this.edges & 4) != 0) { h = this.startH - dy; }
+            if (w < 720) { w = 720; }
+            if (h < 480) { h = 480; }
+            if ((this.edges & 1) != 0) { x = this.startX + this.startW - w; }
+            if ((this.edges & 4) != 0) { y = this.startY + this.startH - h; }
+            if (x != win.posX() || y != win.posY()) { win.setPos(x, y); }
+            if (w != win.screenW() || h != win.screenH()) { win.setSize(w, h); }
+        } else if (this.moving && (sx != this.grabX || sy != this.grabY)) {
+            if (win.isMaximized()) {
+                let oldW: int = win.screenW();
+                let deskX: int = win.posX() + sx;
+                let deskY: int = win.posY() + sy;
+                win.restore();
+                if (oldW > 0) { this.grabX = this.grabX * win.screenW() / oldW; }
+                win.setPos(deskX - this.grabX, deskY - this.grabY);
+            } else {
+                win.setPos(win.posX() + sx - this.grabX, win.posY() + sy - this.grabY);
+            }
+        }
+    }
+

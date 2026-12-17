@@ -1,0 +1,204 @@
+// src/code/host.oms -- everything that differs between operating systems: where the compiler is, how to run it,
+// how to open a file in an editor, and the first-run installer for the Arduino tools.
+// The OS is found at run time (the language has no conditional compilation): Windows sets the OS variable,
+// Android has /system/bin/sh, anything else is treated as Linux/macOS.
+// Android cannot compile sketches (see canBuild); everything else needs arduino-cli.
+module Proc = import "standard/1/Process.oms";
+module Fs = import "standard/1/fs.oms";
+module Io = import "standard/1/c/console.oms";
+module CIO = import "standard/1/c/stdio_extra.oms";
+module CMem = import "standard/1/c/mem.oms";
+
+const WINDOWS: int = 0;
+const POSIX: int = 1;            // Linux and macOS
+const ANDROID: int = 2;
+
+function kind() => int {
+    let os: char* = Proc.getEnv("OS");
+    let k: int = POSIX;
+    if (os != nullptr && os[0] == 'W' && os[1] == 'i' && os[2] == 'n') { k = WINDOWS; }
+    else if (Fs.exists("/system/bin/sh")) { k = ANDROID; }
+    return k;
+}
+
+// false where no desktop toolchain can run: the Code view still edits, Build is replaced by a note
+function canBuild() => bool { return kind() != ANDROID; }
+
+function toolDir() => char* {
+    let d: char* = "tools/posix";
+    if (kind() == WINDOWS) { d = "tools/windows"; }
+    return d;
+}
+
+function bundledCli(out: char*) => void {
+    let ext: char* = "";
+    if (kind() == WINDOWS) { ext = ".exe"; }
+    Io.snprintf(out, 192, "%s/arduino-cli%s", toolDir(), ext);
+}
+
+// 1: tools/<os>/arduino-cli next to the app, 2: OMNISIM_ARDUINO_CLI, 3: arduino-cli on PATH
+function cliPath(out: char*) => void {
+    let b: char[192];
+    bundledCli(&b as char*);
+    let env: char* = Proc.getEnv("OMNISIM_ARDUINO_CLI");
+    if (Fs.exists(&b as char*)) { Io.snprintf(out, 192, "%s", &b as char*); }
+    else if (env != nullptr && env[0] != 0 as char) { Io.snprintf(out, 192, "%s", env); }
+    else { Io.snprintf(out, 192, "%s", "arduino-cli"); }
+}
+
+// " --config-file ..." when the app ships its own arduino-cli.yaml (keeps the AVR core inside the app folder), else ""
+function configArg(out: char*) => void {
+    let p: char[192];
+    Io.snprintf(&p as char*, 192, "%s/arduino-cli.yaml", toolDir());
+    out[0] = 0 as char;
+    if (Fs.exists(&p as char*)) { Io.snprintf(out, 224, " --config-file \"%s\"", &p as char*); }
+}
+
+// is there an arduino-cli we can run? (the PATH case costs one quick process)
+function cliFound() => bool {
+    let p: char[192];
+    cliPath(&p as char*);
+    let found: bool = false;
+    if (Fs.exists(&p as char*)) { found = true; }
+    else if (kind() == WINDOWS) { found = Proc.run("arduino-cli version > nul 2>&1") == 0; }
+    else { found = Proc.run("arduino-cli version > /dev/null 2>&1") == 0; }
+    return found;
+}
+
+// the command line that compiles one sketch; its output goes to a file so a full pipe can never stall the window
+function compileCommand(out: char*, size: int, sketchDir: char*, outDir: char*, log: char*) => void {
+    let cli: char[192];
+    let cfg: char[224];
+    cliPath(&cli as char*);
+    configArg(&cfg as char*);
+    if (kind() == WINDOWS) {
+        Io.snprintf(out, size, "cmd /c \"\"%s\" compile --no-color%s --fqbn arduino:avr:uno --output-dir \"%s\" \"%s\" > \"%s\" 2>&1\"",
+                    &cli as char*, &cfg as char*, outDir, sketchDir, log);
+    } else {
+        Io.snprintf(out, size, "\"%s\" compile --no-color%s --fqbn arduino:avr:uno --output-dir \"%s\" \"%s\" > \"%s\" 2>&1",
+                    &cli as char*, &cfg as char*, outDir, sketchDir, log);
+    }
+}
+
+// the command that opens a file in an editor outside the app; "" where there is none
+function editorCommand(out: char*, size: int, path: char*) => void {
+    out[0] = 0 as char;
+    if (kind() == WINDOWS) { Io.snprintf(out, size, "notepad \"%s\"", path); }
+    else if (kind() == POSIX) { Io.snprintf(out, size, "xdg-open \"%s\" 2> /dev/null || open \"%s\"", path, path); }
+}
+
+function put(f: void*, text: char*) => void {
+    let n: u64 = 0;
+    while (text[n] != 0 as char) { n = n + 1; }
+    CIO.fwrite(text as void*, 1, n, f);
+}
+
+// First-run installer: downloads arduino-cli from Arduino's own site into tools/<os>/ and installs the AVR core.
+// Nothing from Arduino is redistributed by us. Needs internet. Download addresses are the "latest" links Arduino
+// documents; they are not checked here.
+struct Setup {
+    child: Proc.Child;
+    busy: bool = false;
+    finished: bool = false;      // true once after it ends, until the caller clears it
+    failed: bool = false;
+    shown: bool = false;         // there is a report worth drawing
+    report: char[2048];          // the last part of the installer's output
+
+    start() => void {
+        if (!this.busy) {
+            Fs.createDirAll("tools");
+            let cmd: char[160];
+            let wrote: bool = false;
+            if (kind() == WINDOWS) {
+                let f: void* = CIO.fopen("tools/setup.cmd", "wb");
+                if (f != nullptr) {
+                    // forward slashes everywhere; a program path is quoted so cmd does not read "/" as a switch
+                    put(f, "@echo off\n");
+                    put(f, "echo Downloading arduino-cli from downloads.arduino.cc ...\n");
+                    put(f, "powershell -NoProfile -ExecutionPolicy Bypass -Command \"Invoke-WebRequest -Uri https://downloads.arduino.cc/arduino-cli/arduino-cli_latest_Windows_64bit.zip -OutFile tools/cli.zip\"\n");
+                    put(f, "if errorlevel 1 exit /b 1\n");
+                    put(f, "powershell -NoProfile -ExecutionPolicy Bypass -Command \"Expand-Archive -Force tools/cli.zip tools/windows\"\n");
+                    put(f, "if errorlevel 1 exit /b 1\n");
+                    put(f, "del \"tools/cli.zip\"\n");
+                    put(f, "echo Installing the AVR core, a large download ...\n");
+                    put(f, "\"tools/windows/arduino-cli.exe\" core update-index\n");
+                    put(f, "if errorlevel 1 exit /b 1\n");
+                    put(f, "\"tools/windows/arduino-cli.exe\" core install arduino:avr\n");
+                    put(f, "if errorlevel 1 exit /b 1\n");
+                    put(f, "echo Installing the Servo library ...\n");
+                    put(f, "\"tools/windows/arduino-cli.exe\" lib install Servo\n");
+                    put(f, "if errorlevel 1 exit /b 1\n");
+                    put(f, "echo Setup finished.\n");
+                    CIO.fclose(f);
+                    wrote = true;
+                }
+                Io.snprintf(&cmd as char*, 160, "%s", "cmd /c \"\"tools/setup.cmd\" > \"tools/setup.log\" 2>&1\"");
+            } else {
+                let f: void* = CIO.fopen("tools/setup.sh", "wb");
+                if (f != nullptr) {
+                    put(f, "set -e\n");
+                    put(f, "case \"$(uname -s)-$(uname -m)\" in\n");
+                    put(f, "  Darwin-arm64) F=macOS_ARM64 ;;\n");
+                    put(f, "  Darwin-*) F=macOS_64bit ;;\n");
+                    put(f, "  *-aarch64) F=Linux_ARM64 ;;\n");
+                    put(f, "  *) F=Linux_64bit ;;\n");
+                    put(f, "esac\n");
+                    put(f, "echo Downloading arduino-cli from downloads.arduino.cc ...\n");
+                    put(f, "mkdir -p tools/posix\n");
+                    put(f, "curl -fL \"https://downloads.arduino.cc/arduino-cli/arduino-cli_latest_$F.tar.gz\" -o tools/cli.tar.gz\n");
+                    put(f, "tar -xzf tools/cli.tar.gz -C tools/posix\n");
+                    put(f, "rm tools/cli.tar.gz\n");
+                    put(f, "echo Installing the AVR core, a large download ...\n");
+                    put(f, "tools/posix/arduino-cli core update-index\n");
+                    put(f, "tools/posix/arduino-cli core install arduino:avr\n");
+                    put(f, "echo Installing the Servo library ...\n");
+                    put(f, "tools/posix/arduino-cli lib install Servo\n");
+                    put(f, "echo Setup finished.\n");
+                    CIO.fclose(f);
+                    wrote = true;
+                }
+                Io.snprintf(&cmd as char*, 160, "%s", "sh tools/setup.sh > tools/setup.log 2>&1");
+            }
+            this.failed = false;
+            this.finished = false;
+            this.shown = true;
+            this.busy = wrote && Proc.spawn(&cmd as char*, Proc.SPAWN_NO_WINDOW, &this.child);
+            if (this.busy) { Io.snprintf(&this.report as char*, 2048, "%s", "Installing the Arduino tools. This can take a few minutes..."); }
+            else { this.failed = true; Io.snprintf(&this.report as char*, 2048, "%s", "Could not start the installer"); }
+        }
+    }
+
+    // keeps the last ~1800 characters of the log
+    readLog() => void {
+        let all: char* = CMem.calloc(65536, 1) as char*;
+        let f: void* = CIO.fopen("tools/setup.log", "rb");
+        if (f != nullptr) {
+            CIO.fread(all as void*, 1, 65535, f);
+            CIO.fclose(f);
+        }
+        let n: int = 0;
+        while (all[n] != 0 as char) { n = n + 1; }
+        let from: int = 0;
+        if (n > 1800) { from = n - 1800; }
+        let out: int = 0;
+        for (let i: int = from; i < n; i = i + 1) {
+            if (all[i] != '\r') { this.report[out] = all[i]; out = out + 1; }
+        }
+        this.report[out] = 0 as char;
+        CMem.free(all as void*);
+    }
+
+    // call once a frame
+    poll() => void {
+        if (this.busy) {
+            let code: int = -1;
+            if (this.child.waitMs(0, &code)) {
+                this.child.close();
+                this.busy = false;
+                this.finished = true;
+                this.failed = code != 0;
+                this.readLog();
+            }
+        }
+    }
+}

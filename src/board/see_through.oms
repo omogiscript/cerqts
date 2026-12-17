@@ -1,0 +1,100 @@
+// see-through chips
+    // box around the circuit inside a chip, in part units: x0, y0, x1, y1
+    inBounds(d: Ch.ChipDef*, out: float*) => void {
+        out[0] = 0.0; out[1] = 0.0; out[2] = 1.0; out[3] = 1.0;
+        for (let j: int = 0; j < (d.parts.len as int); j = j + 1) {
+            let r: float = this.inHalfW(d, j);
+            if (this.inHalfH(d, j) > r) { r = this.inHalfH(d, j); }
+            r = r + 20.0;
+            let px: float = d.parts.data[j].x;
+            let py: float = d.parts.data[j].y;
+            if (j == 0 || px - r < out[0]) { out[0] = px - r; }
+            if (j == 0 || py - r < out[1]) { out[1] = py - r; }
+            if (j == 0 || px + r > out[2]) { out[2] = px + r; }
+            if (j == 0 || py + r > out[3]) { out[3] = py + r; }
+        }
+    }
+
+    // V: switch the selected chip between solid and see-through
+    toggleSee() => void {
+        if (this.sel < 0 || this.sel >= (this.parts.len as int) || this.parts.data[this.sel].kind != M.SUB) { return; }
+        this.snapshot();
+        if (this.parts.data[this.sel].see > 0.0) { this.parts.data[this.sel].see = 0.0; }
+        else { this.parts.data[this.sel].see = 1.0; }
+    }
+
+    // the middle of a board: of its real parts, as boardMin measures it. out: x, y
+    boardCentre(d: Ch.ChipDef*, out: float*) => void {
+        if (d.face.placed) { out[0] = d.face.ox; out[1] = d.face.oy; return; }
+        let x0: float = 0.0; let y0: float = 0.0; let x1: float = 0.0; let y1: float = 0.0;
+        let any: bool = false;
+        for (let j: int = 0; j < (d.parts.len as int); j = j + 1) {
+            if (this.mmOf(d.parts.data[j].kind, d.parts.data[j].cid, false) > 0.0) {
+                let w: float = this.inHalfW(d, j);
+                let h: float = this.inHalfH(d, j);
+                if (d.parts.data[j].rot % 2 == 1) { let t: float = w; w = h; h = t; }
+                let px: float = d.parts.data[j].x;
+                let py: float = d.parts.data[j].y;
+                if (!any || px - w < x0) { x0 = px - w; }
+                if (!any || px + w > x1) { x1 = px + w; }
+                if (!any || py - h < y0) { y0 = py - h; }
+                if (!any || py + h > y1) { y1 = py + h; }
+                any = true;
+            }
+        }
+        out[0] = (x0 + x1) * 0.5;
+        out[1] = (y0 + y1) * 0.5;
+    }
+
+    // the live circuit of see-through chip i. A board shows it at 1:1, a chip fitted inside its package
+    drawSeeThrough(win: C.Win*, pen: C.Pen2D*, d: Ch.ChipDef*, i: int) => void {
+        let rot: int = this.parts.data[i].rot;
+        let cx: float = 0.0;
+        let cy: float = 0.0;
+        this.inRot = rot;
+        this.inReal = d.face.on && d.face.board;
+        if (this.inReal) {
+            let mid: float[2];
+            this.boardCentre(d, &mid as float*);
+            cx = mid[0]; cy = mid[1];
+            this.inZoom = this.zoom;
+        } else if (d.face.on && d.face.placed && d.face.k > 0.0) {   // drawn chip: same transform as its face
+            cx = d.face.ox; cy = d.face.oy;
+            this.inZoom = this.zoom * d.face.k;
+        } else {
+            let b: float[4];
+            this.inBounds(d, &b as float*);
+            cx = (b[0] + b[2]) * 0.5; cy = (b[1] + b[3]) * 0.5;
+            let bw: float = b[2] - b[0];
+            let bh: float = b[3] - b[1];
+            if (rot % 2 == 1) { let t: float = bw; bw = bh; bh = t; }
+            let margin: float = 0.86;
+            if (d.face.on && F.isRound(&d.face)) { margin = 0.68; }
+            let iz: float = this.halfW(i) * 2.0 * margin / bw;
+            let tz: float = this.halfH(i) * 2.0 * margin / bh;
+            if (tz < iz) { iz = tz; }
+            this.inZoom = iz * this.zoom;
+        }
+        this.inPanX = this.sx(this.parts.data[i].x) - F.turnX(cx, cy, rot) * this.inZoom;
+        this.inPanY = this.sy(this.parts.data[i].y) - F.turnY(cx, cy, rot) * this.inZoom;
+        this.drawInside(win, pen, d, i, true);
+        if (this.inHoverP >= 0) {
+            this.seeHoverInst = this.lg.childInst(i, this.inHoverJ);
+            this.seeHoverPin = this.inHoverP;
+            this.seeHoverAnalog = !M.isDigital(d.parts.data[this.inHoverJ].kind);
+            Io.snprintf(&this.seeHoverName as char*, 16, "%s", this.inPinName(d, this.inHoverJ, this.inHoverP));
+        }
+    }
+
+    // name and value of an inner pin next to the mouse
+    pinTip(win: C.Win*, pen: C.Pen2D*, child: int, pin: int, analog: bool, name: char*) => void {
+        let net: int = this.lg.netAt(child, pin);
+        let slot: int = this.inSlot(child, pin);
+        let v: char[32];
+        if (!this.rig.running()) { Io.snprintf(&v as char*, 32, "not running"); }
+        else if (slot >= 0 && analog) { Io.snprintf(&v as char*, 32, "%.2f V", this.rig.vAt(slot)); }
+        else if (net >= 0) { Io.snprintf(&v as char*, 32, "level %d", this.lg.read(net)); }
+        else { Io.snprintf(&v as char*, 32, "not connected"); }
+        this.tip(win, pen, name, &v as char*);
+    }
+

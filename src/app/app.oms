@@ -1,0 +1,150 @@
+// src/app/app.oms -- started by src/main.oms
+// cerqts shell: home menu, projects, and the workspace (see board.oms). Windows only (standard/1/fs.oms).
+// No `return` inside loop bodies (compiler quirk).
+module C = import "standard/1/Canvas.oms";
+module Fs = import "standard/1/fs.oms";
+module L = import "standard/1/List.oms";
+module Io = import "standard/1/c/console.oms";
+module B = import "board/board.oms";
+module Sk = import "code/sketch.oms";
+module Hs = import "code/host.oms";
+module Ed = import "code/editor.oms";
+module As = import "code/asm.oms";
+module Lg = import "sim/logic.oms";
+module Ch = import "design/chips.oms";
+module M = import "design/model.oms";
+module Hm = import "app/home.oms";
+module Proc = import "standard/1/Process.oms";
+module Time = import "standard/1/Time.oms";
+
+
+const MAX_PROJECTS: int = 12;
+const NAME_LEN: int = 48;
+
+// width a button needs so its label is not clipped
+function fitW(pen: C.Pen2D*, label: char*, min: float) => float {
+    let w: float = pen.textWidth(label, 1.0) + 24.0;
+    if (w < min) { w = min; }
+    return w;
+}
+
+struct App {
+    names: char[576];            // MAX_PROJECTS * NAME_LEN
+    count: int = 0;
+    typed: char[48];             // new project name
+    len: int = 0;
+    current: char[48];           // open project, "" = home screen
+    isOpen: bool = false;
+    confirm: int = -1;           // project waiting for a second Delete click
+    board: B.Board;
+    message: char* = "";
+    build: Sk.Builder;
+    editor: Ed.Editor;
+    menu: Hm.Home;
+    exNames: char[576];          // example projects in examples/, same layout as names
+    exCount: int = 0;
+    setup: Hs.Setup;
+    canBuild: bool = true;       // false on platforms that cannot run a compiler
+    toolsOk: bool = false;       // arduino-cli was found when the Code view opened
+
+    lastAuto: u64 = 0;           // monotonic ms of the last autosave
+    moving: bool = false;        // custom title bar: window being dragged
+    edges: int = 0;              // custom title bar: edges being resized (1 left, 2 right, 4 top, 8 bottom)
+    grabX: int = 0; grabY: int = 0;
+    startX: int = 0; startY: int = 0; startW: int = 0; startH: int = 0; startCX: int = 0; startCY: int = 0;
+    dragH: float = 30.0;         // height of the strip that drags the window
+    dragL: float = 0.0;          // left edge of the drag strip (buttons sit left of it)
+    dragR: float = 0.0;          // space on the right, before the window buttons, taken by buttons
+    coding: bool = false;        // the sketch editor is showing instead of the circuit
+    asmFile: bool = false;       // the Code view is on projects/<name>.asm, not on a sketch
+    asmPath: char[128];
+    asmBin: char[128];
+    asmL0: int = 0; asmL1: int = 0;      // program name of the open .asm
+    prog0: int[8]; prog1: int[8];        // the programs the circuit's memory parts name
+    progN: int = 0;
+    asmReport: char[128];
+    asmFailed: bool = false;
+    asmLine: int = 0;            // line of the assembler's error, 0 = none
+
+    include "projects.oms"
+    include "screens.oms"
+    include "code_view.oms"
+    workspace(win: C.Win*, pen: C.Pen2D*) => void {
+        this.dragH = 48.0;
+        this.dragL = 700.0;
+        if (this.board.rig.running()) { this.dragL = 932.0; }     // Pause and Step buttons sit on the title bar
+        this.setup.poll();
+        if (this.setup.finished) {
+            this.toolsOk = Hs.cliFound();
+            this.setup.finished = false;
+            if (!this.setup.failed && this.toolsOk) { this.setup.shown = false; this.build.report[0] = 0 as char; }
+        }
+        let ran: bool = this.build.busy;
+        this.build.poll();
+        if (ran && this.build.finished) {
+            if (!this.build.failed) { this.board.rig.stop(); }              // so the next Run loads the new HEX
+            else if (this.build.errorLine > 0 && !this.asmFile) { this.editor.goTo(this.build.errorLine); }
+            this.build.finished = false;
+        }
+        if (this.coding) { this.code(win, pen); }
+        else {
+            this.board.frame(win, pen);
+            if (!this.board.insideOpen) {
+                if (this.button(win, pen, (win.width() as float) - 104.0, 56.0, 96.0, "Code")) { this.openCode(); }
+                if (this.button(win, pen, (win.width() as float) - 216.0, 56.0, 104.0, "Make chip")) { this.board.askChip(&this.current as char*); }
+                if (this.button(win, pen, (win.width() as float) - 312.0, 56.0, 88.0, "Draw")) { this.board.toggleDraw(); }
+                if (this.button(win, pen, (win.width() as float) - 416.0, 56.0, 96.0, "Inspect")) { this.board.inspecting = !this.board.inspecting; }
+            }
+        }
+        let nameW: float = pen.textWidth(&this.current as char*, 1.0);
+        pen.text(120.0, 17.0, &this.current as char*, 0xE8ECF8FF);
+        if (this.board.dirty || (this.coding && this.editor.isDirty())) {
+            pen.circle(120.0 + nameW + 16.0, 24.0, 3.5, 0xFFB74DFF);
+            pen.text(120.0 + nameW + 26.0, 17.0, "unsaved", 0xFFB74DFF);
+        }
+        this.autosave();
+        let back: char* = "< Home";
+        if (this.coding) { back = "< Circuit"; }
+        if (this.button(win, pen, 8.0, 8.0, 100.0, back)) {
+            if (this.coding) {
+                if (this.editor.save(this.src())) { this.coding = false; }
+            }
+            else if (this.build.busy) { this.board.note = "Wait for the build to finish"; }
+            else if (this.save()) { this.isOpen = false; this.message = ""; this.refresh(); }
+        }
+        if (win.ctrlDown() && win.keyPressed(83)) {
+            this.save();
+            if (this.coding) { this.editor.save(this.src()); }
+        }
+    }
+}
+
+function run() => int {
+    let canvas: C.Canvas;
+    if (!canvas.init()) { return 1; }
+    let win: C.Win* = canvas.createWindow("cerqts", 1100, 740);
+    if (win == nullptr) { return 2; }
+    let pen: C.Pen2D* = win.context2d();
+    win.setDecorated(false);
+    let app: App;
+    app.typed[0] = 0 as char;
+    app.current[0] = 0 as char;
+    app.refresh();
+    app.scanExamples();
+
+    while (canvas.frame()) {
+        if (win.isOpen) {
+            pen.fillRect(0.0, 0.0, win.width() as float, win.height() as float, 0x0E1016FF);
+            app.dragH = 30.0; app.dragL = 0.0; app.dragR = 0.0;
+            if (app.isOpen) { app.workspace(win, pen); }
+            else { app.home(win); }
+            app.chrome(win, pen);
+        }
+        canvas.present();
+    }
+    if (app.coding) { app.editor.save(app.src()); }
+    if (app.isOpen) { app.save(); }
+    app.menu.close();
+    canvas.quit();
+    return 0;
+}

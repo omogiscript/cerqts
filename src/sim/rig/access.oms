@@ -1,0 +1,142 @@
+// rig.oms: device pools, clock, start, stop
+    // make the per-part arrays cover at least n parts (seven-segment ones take 8 each)
+    grow(n: int) => void {
+        while ((this.kind.len as int) < n) {
+            this.kind.push(-1); this.elem.push(-1); this.elem2.push(-1); this.joyYa.push(-1); this.joyYb.push(-1); this.joySw.push(-1); this.meterOf.push(-1); this.angle.push(90);
+            this.hz.push(0); this.powered.push(false); this.dev.push(-1); this.ledAcc.push(0.0); this.ledLvl.push(0.0);
+            this.regI.push(-1); this.regR.push(-1);
+            for (let s: int = 0; s < 8; s = s + 1) { this.seg.push(-1); this.segAcc.push(0.0); this.segLvl.push(0.0); }
+        }
+    }
+
+
+    // pooled devices: made the first time they are needed, then reused (calloc gives no field defaults, so callers init)
+    meterAt(n: int) => P.Meter* {
+        while ((this.meter.len as int) <= n) { let f: P.Meter* = nullptr; this.meter.push(f); }
+        let m: P.Meter* = this.meter.data[n];
+        if (m == nullptr) { m = CMem.calloc(1, sizeof(P.Meter) as u64) as P.Meter*; this.meter.data[n] = m; }
+        return m;
+    }
+    shiftAt(n: int) => D.Shift* {
+        while ((this.shift.len as int) <= n) { let f: D.Shift* = nullptr; this.shift.push(f); }
+        let m: D.Shift* = this.shift.data[n];
+        if (m == nullptr) { m = CMem.calloc(1, sizeof(D.Shift) as u64) as D.Shift*; this.shift.data[n] = m; }
+        return m;
+    }
+    stripAt(n: int) => D.Strip* {
+        while ((this.strip.len as int) <= n) { let f: D.Strip* = nullptr; this.strip.push(f); }
+        let m: D.Strip* = this.strip.data[n];
+        if (m == nullptr) { m = CMem.calloc(1, sizeof(D.Strip) as u64) as D.Strip*; this.strip.data[n] = m; }
+        return m;
+    }
+    oledAt(n: int) => O.Oled* {
+        while ((this.oled.len as int) <= n) { let f: O.Oled* = nullptr; this.oled.push(f); }
+        let m: O.Oled* = this.oled.data[n];
+        if (m == nullptr) { m = CMem.calloc(1, sizeof(O.Oled) as u64) as O.Oled*; this.oled.data[n] = m; }
+        return m;
+    }
+
+    // a Rig inside a Board may not get its field defaults, so a clock of 0 falls back to the Uno's 16 MHz
+    // (with 0 the CPU would be asked to run 0 cycles per slice and never move)
+    hz() => i64 {
+        if (this.clockHz <= 0) { this.clockHz = DEFAULT_CLOCK; }
+        return this.clockHz;
+    }
+
+    sliceCycles() => i64 { return this.hz() / 1000; }
+
+    // port, bit and ADC channel of a slot on the chip the rig runs
+    pPort(p: int) => int { return M.slotPort(this.chipKind, p); }
+    pBit(p: int) => int { return M.slotBit(this.chipKind, p); }
+    pAnalog(p: int) => int { return M.slotAnalog(this.chipKind, p); }
+
+    // voltage of a pin's net, 0 when the pin is on no net the solver knows
+    vAt(slot: int) => double { return this.ckt.volt(this.nl.peek(slot)); }
+
+    // the clock of a bare chip at part `at`: a crystal across XTAL1 and XTAL2, else the 8 MHz internal oscillator
+    bareClock(parts: L.List<M.Part>*, at: int) => i64 {
+        let b: int = at * M.SLOTS;
+        let hz: i64 = 8000000;
+        if (this.nl.isWired(b + M.CH_XTAL1) && this.nl.isWired(b + M.CH_XTAL2)) {
+            let x1: int = this.nl.root(b + M.CH_XTAL1);
+            let x2: int = this.nl.root(b + M.CH_XTAL2);
+            for (let i: int = 0; i < this.nparts; i = i + 1) {
+                if (this.kind.data[i] == M.XTAL) {
+                    let c1: int = this.nl.root(i * M.SLOTS);
+                    let c2: int = this.nl.root(i * M.SLOTS + 1);
+                    let v: i64 = parts.data[i].val as i64;
+                    if (v > 0 && ((c1 == x1 && c2 == x2) || (c1 == x2 && c2 == x1))) { hz = v; }
+                }
+            }
+        }
+        return hz;
+    }
+
+    // An Uno keeps whatever clockHz is (16 MHz unless a test sets it).
+    updateClock(parts: L.List<M.Part>*) => void {
+        for (let j: int = 0; j < this.sides; j = j + 1) {
+            let s: Side* = this.side.data[j];
+            s.hz = DEFAULT_CLOCK;
+            if (s.kind == M.ATMEGA) { s.hz = this.bareClock(parts, s.part); }
+        }
+        if (this.chipKind != M.ATMEGA || this.chip < 0) { return; }
+        let hz: i64 = this.bareClock(parts, this.chip);
+        this.clockHz = hz;
+        for (let m: int = 0; m < this.meters; m = m + 1) { this.meter.data[m].clock = hz; }
+    }
+
+    // bare chip power and reset, read from the last solve
+    chipLive(at: int) => bool {
+        let b: int = at * M.SLOTS;
+        let separate: bool = this.nl.root(b + M.CH_VCC) != this.nl.root(b + M.CH_GND);
+        let gv: double = this.vAt(b + M.CH_GND);
+        let across: double = this.vAt(b + M.CH_VCC) - gv;
+        let powered: bool = separate && this.nl.isWired(b + M.CH_VCC) && this.nl.isWired(b + M.CH_GND) && across >= 4.0;
+        // RESET has an internal pull-up, so an unwired pin is high
+        let released: bool = true;
+        if (this.nl.isWired(b + M.CH_RESET)) { released = this.vAt(b + M.CH_RESET) - gv > 0.6 * across; }
+        return powered && released;
+    }
+
+    // after the chip comes out of reset or power-up: forget everything that watched its pins
+    afterReset() => void {
+        for (let p: int = 0; p < 32; p = p + 1) { this.lastIn[p] = -1; this.hiPrev[p] = 0; }
+        for (let m: int = 0; m < this.meters; m = m + 1) { this.meter.data[m].init(this.meter.data[m].port, this.meter.data[m].bit); }
+        this.sess.seen = 0;
+        this.attachDevices();
+    }
+
+    running() => bool { return this.sess.running; }
+
+    start(path: char*) => bool {
+        let ok: bool = this.sess.start(path);
+        this.topo = -1;
+        this.hexPath[0] = 0 as char;
+        if (path != nullptr) { Io.snprintf(&this.hexPath as char*, 128, "%s", path); }
+        for (let j: int = 0; j < (this.side.len as int); j = j + 1) {
+            if (this.side.data[j] != nullptr) { let s: Side* = this.side.data[j]; s.part = -1; }
+        }
+        this.carry = 0;
+        this.paused = false;
+        this.simNs = 0;
+        this.solveFail = 0;
+        this.hot = false;
+        for (let i: int = 0; i < (this.angle.len as int); i = i + 1) { this.angle.data[i] = 90; this.hz.data[i] = 0; this.powered.data[i] = false; }
+        return ok;
+    }
+
+    stop() => void {
+        this.sess.stop();
+        for (let j: int = 0; j < this.sides; j = j + 1) { let s: Side* = this.side.data[j]; s.sess.stop(); }
+        this.paused = false;
+        this.snd.silence();
+        for (let i: int = 0; i < (this.angle.len as int); i = i + 1) { this.ledLvl.data[i] = 0.0; this.ledAcc.data[i] = 0.0; this.angle.data[i] = 90; this.hz.data[i] = 0; this.powered.data[i] = false; }
+        for (let i: int = 0; i < (this.segLvl.len as int); i = i + 1) { this.segLvl.data[i] = 0.0; this.segAcc.data[i] = 0.0; }
+    }
+
+    setProbe(slot: int) => void {
+        this.probeSlot = slot;
+        this.probeNode = -1;
+        for (let i: int = 0; i < SCOPE_N; i = i + 1) { this.scope[i] = 0.0; }
+    }
+

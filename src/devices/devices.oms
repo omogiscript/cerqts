@@ -1,0 +1,79 @@
+// src/devices/devices.oms -- digital parts that decode the edges of Uno pins. No drawing, no solver.
+// Port levels come from the core's event log, one event at a time.
+
+// true when the masked bit went from low to high between two port values
+function rose(port: int, was: int, now: int, wantPort: int, bit: int) => bool {
+    return port == wantPort && (was & (1 << bit)) == 0 && (now & (1 << bit)) != 0;
+}
+
+// 74HC595: SER, SRCLK and RCLK.  OE is taken as enabled and MR as not clearing.
+struct Shift {
+    serPort: int = -1; serBit: int = 0;
+    clkPort: int = -1; clkBit: int = 0;
+    latPort: int = -1; latBit: int = 0;
+    reg: int = 0;                // shift register
+    out: int = 0;                // latched outputs, bit n = Qn
+
+    init() => void {
+        this.serPort = -1; this.clkPort = -1; this.latPort = -1;
+        this.reg = 0; this.out = 0;
+    }
+
+    // levels: the three port values after the event; port changed from `was` to `now`
+    edge(port: int, was: int, now: int, levels: int*) => void {
+        if (rose(port, was, now, this.clkPort, this.clkBit)) {
+            let d: int = 0;
+            if (this.serPort >= 0 && (levels[this.serPort] & (1 << this.serBit)) != 0) { d = 1; }
+            this.reg = ((this.reg << 1) | d) & 255;
+        }
+        if (rose(port, was, now, this.latPort, this.latBit)) { this.out = this.reg; }
+    }
+}
+
+const PIXELS: int = 8;
+
+// WS2812 strip: a high pulse longer than 9 cycles (0.56 us) is a 1; 50 us of low starts again at pixel 0.
+struct Strip {
+    port: int = -1; bit: int = 0;
+    rgb: u32[8];                 // 0xRRGGBBFF
+    rise: i64 = 0;
+    fall: i64 = 0;
+    word: int = 0;
+    nbits: int = 0;
+    index: int = 0;
+
+    init() => void {
+        this.port = -1; this.rise = 0; this.fall = 0; this.word = 0; this.nbits = 0; this.index = 0;
+        for (let i: int = 0; i < 8; i = i + 1) { this.rgb[i] = 0x000000FF; }
+    }
+
+    edge(port: int, was: int, now: int, t: i64) => void {
+        if (port == this.port) {
+            let before: bool = (was & (1 << this.bit)) != 0;
+            let after: bool = (now & (1 << this.bit)) != 0;
+            if (!before && after) {
+                if (t - this.fall > 800) { this.index = 0; this.nbits = 0; this.word = 0; }
+                this.rise = t;
+            }
+            if (before && !after) {
+                this.fall = t;
+                let one: int = 0;
+                if (t - this.rise > 9) { one = 1; }
+                this.word = ((this.word << 1) | one) & 0xFFFFFF;
+                this.nbits = this.nbits + 1;
+                if (this.nbits == 24) {
+                    // the wire order is green, red, blue
+                    if (this.index < PIXELS) {
+                        let g: u32 = ((this.word >> 16) & 255) as u32;
+                        let r: u32 = ((this.word >> 8) & 255) as u32;
+                        let b: u32 = (this.word & 255) as u32;
+                        this.rgb[this.index] = (r << 24) | (g << 16) | (b << 8) | 0xFF;
+                    }
+                    this.index = this.index + 1;
+                    this.nbits = 0;
+                    this.word = 0;
+                }
+            }
+        }
+    }
+}

@@ -71,21 +71,23 @@ Once the last one works, commit and push.
 
 4. FILES
 
-  src/model.oms    part kinds, pin counts, pin names, Part and Wire
-  src/board.oms    editor, drawing, palette, save/load, buses, Make chip,
-                   pause/step, inspector, inside view
-  src/face.oms     a chip's look: shapes, pin positions, displays, shape editor
-  src/logic.oms    expands chips, simulates gates and blocks, bridges to analog
-  src/chips.oms    loads chips/*.chip
-  src/project.oms  reads parts and wires from JSON
-  src/rig.oms      AVR core plus analog solver, 1 ms slices, instruction and
-                   clock stepping
-  src/netlist.oms  joins pins into nets
-  src/avr/         AVR core and HEX loader
-  src/app.oms      home screen, workspace, code view
-  src/help.oms     part names, descriptions, help pages
-  examples/        sketches, circuits and the 8-bit computer (computer8.md)
-  chips/uno_board.chip
+  src/main.oms    entry point
+  src/app/        home screen, projects, title bar, Code view, workspace
+  src/board/      the editor: board.oms holds struct Board's fields and includes
+                  one file per job (file, geometry, wires, edit, keys, inside, ...)
+  src/design/     part kinds and pins (model), saved projects, chips, faces, help
+  src/sim/        rig (+ rig/), logic, netlist, analog solver (spice), session, chip
+  src/devices/    pulse meter, 74HC595 and strips, buzzer, OLED
+  src/code/       assembler, sketch build, host OS, text editor
+  src/avr/        AVR core (cpu.oms + cpu/) and HEX loader
+  src/tools/      demo runners (demo, s2, rc, oledwin)
+  examples/       sketches, circuits and the 8-bit computer (computer8.md)
+  chips/          saved chips
+  docs/           plan
+
+Rules: put a new file in the folder for its job. Import with the path from src/
+("sim/rig.oms"). Split a file that passes about 500 lines; a big struct is split
+with include inside its body (include is textual, so order matters).
 
 
 5. USING THE FEATURES
@@ -215,3 +217,21 @@ Memory contents: raw bytes in projects/<name>.bin (RAM 256 and ROM 32K).
   Stored in Part.lbl0. "Key" is off the palette; old Key parts still load and run.
   Sent, waiting for a run.
   NEXT: user to choose. RAM / ROM stay 8 bits wide.
+
+  cerqts-layout.patch (on 706a20d): sources moved into folders; Board, Rig, App
+  and Avr split into included files. No logic changes (pasting the includes back
+  gives the old files exactly). Root logs removed. Sent, waiting for a run.
+  NEXT: build a console as an openable example on cpu8 (screen, gamepad, small
+  game: a dot moved by the buttons), then measure speed. Later: sound driven by
+  logic pins, colour, frame timer.
+
+  cerqts-layout.patch ran.
+  cerqts-pads.patch (after layout): gamepad types (classic, SNES, arcade, D-pad,
+  keypad, player 2; Part.val, Up / Down to change) and a Keyboard block (M.KBD:
+  D0..D7 + DOWN). Sent, waiting for a run.
+  NEXT: console example on cpu8 with a small game.
+
+  cerqts-joystick.patch (after pads): analog Joystick part (M.JOY, 5 pins) and two
+  gamepad types: PS pad (16 buttons + 2 sticks, 8 bits per axis) and one Stick.
+  Sent, waiting for a run.
+  Not done: clicking pad parts inside a made chip's face.

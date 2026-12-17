@@ -1,0 +1,110 @@
+// src/sim/rig.oms -- the chip and the circuit running together. No drawing code.
+// Every 1 ms of simulated time: run the chip, turn its pin duty into sources, solve the circuit,
+// then feed the pin voltages back (digital inputs, ADC). LED current is averaged over the frame.
+// Chip outputs are modelled as a Norton source (current + resistor to ground), so they need no extra
+// node or branch row in the solver: D pins 25 ohm, 5V rail 1 ohm, input pull-up 30 kohm.
+//
+module Cpu = import "avr/cpu.oms";
+module Sess = import "sim/session.oms";
+module P = import "devices/parts.oms";
+module Bz = import "devices/buzzer.oms";
+module D = import "devices/devices.oms";
+module O = import "devices/oled.oms";
+module S = import "sim/spice.oms";
+module N = import "sim/netlist.oms";
+module M = import "design/model.oms";
+module Lg = import "sim/logic.oms";
+module L = import "standard/1/List.oms";
+module Fs = import "standard/1/fs.oms";
+module Io = import "standard/1/c/console.oms";
+module CMem = import "standard/1/c/mem.oms";
+
+const DEFAULT_CLOCK: i64 = 16000000;    // Hz; the Uno crystal. A bare chip takes it from its XTAL net or the 8 MHz internal oscillator
+const SCOPE_N: int = 300;
+
+// an extra AVR chip: its own core and program, on the same circuit and the same time.
+// Devices that decode pin edges stay with the first chip.
+struct Side {
+    sess: Sess.Session;
+    part: int = -1;
+    kind: int = -1;
+    hz: i64 = 16000000;
+    owed: i64 = 0;               // chip time not yet turned into whole cycles, in cycles * 1e9
+    target: i64 = 0;             // cycle count the core should have reached
+    span: i64 = 0;               // cycles run in the current slice
+    live: bool = true;
+    drvI: int[32];
+    drvR: int[32];
+    pinNode: int[32];
+    hiPrev: i64[32];
+    lastIn: int[32];
+}
+
+struct Rig {
+    sess: Sess.Session;
+    ckt: S.Circuit;
+    nl: N.Netlist;
+    kind: L.List<int>;              // copy of each part's kind, so slices need no part list
+    elem: L.List<int>;              // solver element of a part (first resistor for a pot), -1 = none
+    elem2: L.List<int>;             // second resistor of a pot, or of a joystick's X
+    joyYa: L.List<int>;             // joystick: 5V to Y, Y to ground, and the switch
+    joyYb: L.List<int>;
+    joySw: L.List<int>;
+    seg: L.List<int>;              // LED element of seven-segment part i, segment s, at i * 8 + s
+    segAcc: L.List<double>;
+    segLvl: L.List<double>;
+    meter: L.List<P.Meter*>;     // pulse meters on the chip pins that drive servos and buzzers (grows as needed)
+    meterOf: L.List<int>;           // meter of a part, -1 = its signal is not wired straight to an Uno pin
+    meters: int = 0;
+    angle: L.List<int>;             // servo position in degrees, held when pulses stop
+    hz: L.List<int>;                // buzzer tone, 0 = not toggling
+    powered: L.List<bool>;          // servo has 5 V and ground; buzzer has voltage across it
+    snd: Bz.Buzzers;             // audible buzzer tones
+    shift: L.List<D.Shift*>;
+    strip: L.List<D.Strip*>;
+    oled: L.List<O.Oled*>;
+    dev: L.List<int>;               // index of a part in shift, strip or oled; -1 = none left
+    shifts: int = 0;
+    strips: int = 0;
+    oleds: int = 0;
+    qI: L.List<int>;             // 74HC595 output drivers, chip * 8 + n
+    qR: L.List<int>;
+    lv: int[3];                  // port levels as of the last event decoded
+    evSeen: i64 = 0;
+    drvI: int[32];               // per Uno pin slot: Norton current source, -1 = pin not in the circuit
+    drvR: int[32];               // per Uno pin slot: its resistor to ground
+    pinNode: int[32];            // per Uno pin slot: solver node, -1 = pin not wired
+    hiPrev: i64[32];
+    lastIn: int[32];
+    ledAcc: L.List<double>;
+    ledLvl: L.List<double>;         // 0..1 brightness over the last frame
+    nparts: int = 0;
+    topo: i64 = -1;              // hash of kinds and wires; a change rebuilds the circuit
+    carry: i64 = 0;
+    hot: bool = false;           // some LED saw more than 40 mA
+    solveFail: int = 0;
+    probeSlot: int = -1;         // part * SLOTS + pin, -1 = none
+    probeNode: int = -1;
+    scope: double[300];
+    scopeHead: int = 0;
+
+    clockHz: i64 = 16000000;     // chip clock; one slice is 1 ms of it
+    chip: int = -1;              // part index of the chip the rig runs (first Uno or bare ATmega), -1 = none
+    chipKind: int = -1;
+    paused: bool = false;        // running, but time only moves through stepInsn / stepClock
+    simNs: i64 = 0;              // simulated time since Run
+    live: bool = true;           // bare chip: VCC and GND on separate nets with 4 V or more across them, and RESET not held low
+    regI: L.List<int>;              // regulator output source element of a part, -1 = none
+    regR: L.List<int>;
+    lg: Lg.Logic*;               // the digital side, set by the board; its bridges join gates to this circuit
+    brI: L.List<int>;                // per bridge: Norton source driven by a gate output, -1 = the gate side only listens
+    brR: L.List<int>;
+    side: L.List<Side*>;         // the AVR chips beyond the first
+    sides: int = 0;
+    hexPath: char[128];          // the first chip's HEX file, empty = built-in demo
+    base: char[128];             // projects/<name>.hex, whether or not that file exists
+
+    include "rig/access.oms"
+    include "rig/wiring.oms"
+    include "rig/step.oms"
+}

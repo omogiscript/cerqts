@@ -1,0 +1,195 @@
+// delete, select, copy, paste, resize
+    erase() => void {
+        if (this.markCount() > 0) { this.eraseMarked(); }
+        else if (this.selWire >= 0) {
+            this.snapshot();
+            // a selected bus goes as a whole: note its pins first, then drop every wire between them
+            let a: int = this.wireEnd(this.selWire, true);
+            let b: int = this.wireEnd(this.selWire, false);
+            let width: int = 1 + this.busRun(this.selWire, 1);
+            let kept: u64 = 0;
+            for (let i: u64 = 0; i < this.wires.len; i = i + 1) {
+                let x: int = this.wireEnd(i as int, true);
+                let y: int = this.wireEnd(i as int, false);
+                let k: int = x - a;
+                if (!(k >= 0 && k < width && y - b == k)) {
+                    this.wires.data[kept] = this.wires.data[i];
+                    kept = kept + 1;
+                }
+            }
+            this.wires.len = kept;
+        } else if (this.sel >= 0) {
+            this.snapshot();
+            let kept: u64 = 0;
+            for (let i: u64 = 0; i < this.wires.len; i = i + 1) {
+                let w: M.Wire = this.wires.data[i];
+                if (w.a != this.sel && w.b != this.sel) {
+                    if (w.a > this.sel) { w.a = w.a - 1; }
+                    if (w.b > this.sel) { w.b = w.b - 1; }
+                    this.wires.data[kept] = w;
+                    kept = kept + 1;
+                }
+            }
+            this.wires.len = kept;
+            for (let i: u64 = this.sel as u64; i + 1 < this.parts.len; i = i + 1) { this.parts.data[i] = this.parts.data[i + 1]; }
+            this.parts.len = this.parts.len - 1;
+            F.dropPart(&this.face, this.sel);
+            F.dropPart(&this.art, this.sel);
+            this.rig.setProbe(-1);
+        }
+        this.reset();
+    }
+
+    marked(i: int) => bool {
+        let m: bool = false;
+        if (i >= 0 && i < (this.mark.len as int)) { m = this.mark.data[i] == 1; }
+        return m;
+    }
+
+    setMark(i: int, on: int) => void {
+        while ((this.mark.len as int) <= i) { this.mark.push(0); }
+        this.mark.data[i] = on;
+    }
+
+    markCount() => int {
+        let n: int = 0;
+        for (let i: int = 0; i < (this.parts.len as int); i = i + 1) { if (this.marked(i)) { n = n + 1; } }
+        return n;
+    }
+
+    eraseMarked() => void {
+        this.snapshot();
+        this.remap.clear();
+        let n: u64 = 0;
+        for (let i: u64 = 0; i < this.parts.len; i = i + 1) {
+            if (this.marked(i as int)) { this.remap.push(-1); }
+            else { this.remap.push(n as int); this.parts.data[n] = this.parts.data[i]; n = n + 1; }
+        }
+        this.parts.len = n;
+        F.remapParts(&this.face, &this.remap);
+        F.remapParts(&this.art, &this.remap);
+        let kept: u64 = 0;
+        for (let i: u64 = 0; i < this.wires.len; i = i + 1) {
+            let w: M.Wire = this.wires.data[i];
+            let a: int = this.remap.data[w.a];
+            let b: int = this.remap.data[w.b];
+            if (a >= 0 && b >= 0) { w.a = a; w.b = b; this.wires.data[kept] = w; kept = kept + 1; }
+        }
+        this.wires.len = kept;
+        this.rig.setProbe(-1);
+        this.reset();
+    }
+
+    // Ctrl+C: the multi-selection, or else the selected part
+    copyParts() => void {
+        if (this.markCount() > 0 || this.sel >= 0) {
+            this.clipP.clear(); this.clipW.clear(); this.remap.clear();
+            let many: bool = this.markCount() > 0;
+            for (let i: int = 0; i < (this.parts.len as int); i = i + 1) {
+                let take: bool = this.marked(i) || (!many && i == this.sel);
+                if (take) {
+                    this.remap.push(this.clipP.len as int);
+                    this.clipP.push(this.parts.data[i]);
+                } else { this.remap.push(-1); }
+            }
+            for (let i: u64 = 0; i < this.wires.len; i = i + 1) {
+                let w: M.Wire = this.wires.data[i];
+                let a: int = this.remap.data[w.a];
+                let b: int = this.remap.data[w.b];
+                if (a >= 0 && b >= 0) { w.a = a; w.b = b; this.clipW.push(w); }
+            }
+        }
+    }
+
+    // Ctrl+V: the copy lands with its first part under the mouse, and stays selected
+    paste(mx: float, my: float) => void {
+        if (this.clipP.len > 0) {
+            this.snapshot();
+            let base: int = this.parts.len as int;
+            let dx: float = (mx - this.panX) / this.zoom - this.clipP.data[0].x;
+            let dy: float = (my - this.panY) / this.zoom - this.clipP.data[0].y;
+            for (let i: u64 = 0; i < this.clipP.len; i = i + 1) {
+                let q: M.Part = this.clipP.data[i];
+                q.x = q.x + dx; q.y = q.y + dy;
+                this.parts.push(q);
+            }
+            for (let i: u64 = 0; i < this.clipW.len; i = i + 1) {
+                let w: M.Wire = this.clipW.data[i];
+                w.a = w.a + base; w.b = w.b + base;
+                this.wires.push(w);
+            }
+            this.reset();
+            for (let i: int = base; i < (this.parts.len as int); i = i + 1) { this.setMark(i, 1); }
+        }
+    }
+
+    // make a block wider or narrower; wires stay on the same named pin, those on bits that are gone are removed
+    resize(i: int, dir: int) => void {
+        let k: int = this.parts.data[i].kind;
+        let was: int = this.bitsOf(i);
+        let now: int = was;
+        if (dir > 0 && was < 32) { now = was * 2; }
+        if (dir < 0 && was > 8) { now = was / 2; }
+        if (now == was) { return; }
+        this.snapshot();
+        this.parts.data[i].val = now as float;
+        let kept: u64 = 0;
+        for (let n: u64 = 0; n < this.wires.len; n = n + 1) {
+            let w: M.Wire = this.wires.data[n];
+            if (w.a == i) { w.ap = M.movePin(k, w.ap, was, now); }
+            if (w.b == i) { w.bp = M.movePin(k, w.bp, was, now); }
+            if (w.ap >= 0 && w.bp >= 0) { this.wires.data[kept] = w; kept = kept + 1; }
+        }
+        this.wires.len = kept;
+        this.selWire = -1;
+        this.wireFrom = -1;
+    }
+
+    // next / previous gamepad type; wires on pins the new type lacks are removed
+    padCycle(i: int, dir: int) => void {
+        this.snapshot();
+        let t: int = (M.padType(this.parts.data[i].val) + dir + M.PAD_TYPES) % M.PAD_TYPES;
+        this.parts.data[i].val = t as float;
+        let n: int = M.padPins(t);
+        let kept: u64 = 0;
+        for (let q: u64 = 0; q < this.wires.len; q = q + 1) {
+            let w: M.Wire = this.wires.data[q];
+            if ((w.a != i || w.ap < n) && (w.b != i || w.bp < n)) { this.wires.data[kept] = w; kept = kept + 1; }
+        }
+        this.wires.len = kept;
+        this.selWire = -1;
+        this.wireFrom = -1;
+    }
+
+    // arrow keys: next / previous E12 value for R and C, wiper for a pot
+    adjust(dir: int) => void {
+        if (this.sel >= 0) {
+            let k: int = this.parts.data[this.sel].kind;
+            if (k == M.RES || k == M.CAP) {
+                this.snapshot();
+                let v: double = stepE12(this.parts.data[this.sel].val as double, dir);
+                this.parts.data[this.sel].val = clampValue(k, v) as float;
+            } else if (k == M.XTAL) {
+                this.snapshot();
+                this.parts.data[this.sel].val = stepXtal(this.parts.data[this.sel].val as double, dir) as float;
+            } else if (k == M.REG) {
+                this.snapshot();
+                this.parts.data[this.sel].val = stepReg(this.parts.data[this.sel].val as double, dir) as float;
+            } else if (k == M.CLK) {
+                this.snapshot();
+                let v: double = this.parts.data[this.sel].val as double;
+                if (dir > 0) { v = v * 2.0; } else { v = v / 2.0; }
+                this.parts.data[this.sel].val = clampValue(k, v) as float;
+            } else if (k == M.PAD) {
+                this.padCycle(this.sel, dir);
+            } else if (M.sizable(k)) {
+                this.resize(this.sel, dir);
+            } else if (k == M.POT) {
+                let p: float = this.parts.data[this.sel].pos + (dir as float) * 0.05;
+                if (p < 0.0) { p = 0.0; }
+                if (p > 1.0) { p = 1.0; }
+                this.parts.data[this.sel].pos = p;
+            }
+        }
+    }
+

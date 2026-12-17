@@ -1,0 +1,188 @@
+// inspector and SRAM view
+    // ---- inspector: what the AVR and the selected part are doing right now ----
+    overInspect(mx: float, my: float, W: float) => bool { return this.inspecting && mx >= W - 328.0 && my >= 96.0 && my < 620.0; }
+
+    // voltage or logic level of a pin, as text
+    pinState(i: int, p: int, out: char*) => void {
+        let id: int = i * M.SLOTS + p;
+        let k: int = this.parts.data[i].kind;
+        let net: int = -1;
+        net = this.lg.netOfTop(id);
+        let at: int = id;
+        if (M.isDigital(k)) {
+            if (net >= 0) { Io.snprintf(out, 16, "%d", this.lg.read(net)); return; }
+            at = -1;                                 // no gate on it: read the analog part wired to it
+            for (let w: int = 0; w < (this.wires.len as int); w = w + 1) {
+                let a: int = this.wireEnd(w, true);
+                let b: int = this.wireEnd(w, false);
+                if (a == id && !M.isDigital(this.parts.data[b / M.SLOTS].kind)) { at = b; }
+                if (b == id && !M.isDigital(this.parts.data[a / M.SLOTS].kind)) { at = a; }
+            }
+        }
+        if (at >= 0 && this.rig.nl.isWired(at)) { Io.snprintf(out, 16, "%.2f V", this.rig.ckt.volt(this.rig.nl.peek(at))); }
+        else { Io.snprintf(out, 16, "-"); }
+    }
+
+    inspector(win: C.Win*, pen: C.Pen2D*) => void {
+        let x: float = (win.width() as float) - 328.0;
+        let y: float = 104.0;
+        pen.fillRoundRect(x, 96.0, 320.0, 524.0, 8.0, 0x161923F4);
+        pen.strokeRoundRect(x, 96.0, 320.0, 524.0, 8.0, 1.0, 0x343A52FF);
+        x = x + 10.0;
+        let t: char[80];
+        pen.text(x, y, "Inspector (I)", 0xE8ECF8FF);
+        if (this.smallButton(win, pen, x + 196.0, 100.0, 48.0, "CPU", !this.sramOpen)) { this.sramOpen = false; }
+        if (this.smallButton(win, pen, x + 250.0, 100.0, 50.0, "SRAM", this.sramOpen)) { this.sramOpen = true; }
+        y = y + 22.0;
+        if (this.sramOpen) { this.sramView(win, pen, x, y); return; }
+        if (this.rig.running() && this.rig.chip >= 0) {
+            let c: Cpu.Avr* = this.shownCpu();
+            c.sync();                                                    // bring the timers up to date
+            let sp: int = (c.DATA[0x5D] as int) | ((c.DATA[0x5E] as int) << 8);
+            Io.snprintf(&t as char*, 80, "PC 0x%04X   next %04X   SP 0x%04X", c.pc * 2, c.FLASH[c.pc & 16383] as int, sp);
+            pen.text(x, y, &t as char*, 0xFFD54FFF);
+            Io.snprintf(&t as char*, 80, "cycle %lld", c.cycles);
+            pen.text(x, y + 15.0, &t as char*, 0xB0B4C8FF);
+            y = y + 32.0;
+            pen.text(x, y, "SREG", 0x9A9AB0FF);
+            for (let n: int = 0; n < 8; n = n + 1) {
+                let bit: int = 7 - n;
+                let name: char* = "C";
+                if (bit == 1) { name = "Z"; } if (bit == 2) { name = "N"; } if (bit == 3) { name = "V"; }
+                if (bit == 4) { name = "S"; } if (bit == 5) { name = "H"; } if (bit == 6) { name = "T"; } if (bit == 7) { name = "I"; }
+                let col: u32 = 0x4A5068FF;
+                if ((c.sreg & (1 << bit)) != 0) { col = 0x7CFC9AFF; }
+                pen.text(x + 52.0 + (n as float) * 20.0, y, name, col);
+            }
+            y = y + 20.0;
+            for (let r: int = 0; r < 32; r = r + 1) {
+                let v: int = c.DATA[r] as int;
+                Io.snprintf(&t as char*, 80, "r%-2d %02X", r, v);
+                let col: u32 = 0xB0B4C8FF;
+                if (this.rig.paused && v != this.prevRegs[r]) { col = 0xFFD54FFF; }
+                pen.text(x + ((r / 8) as float) * 76.0, y + ((r % 8) as float) * 14.0, &t as char*, col);
+            }
+            y = y + 116.0;
+            Io.snprintf(&t as char*, 80, "X %02X%02X    Y %02X%02X    Z %02X%02X", c.DATA[27] as int, c.DATA[26] as int,
+                        c.DATA[29] as int, c.DATA[28] as int, c.DATA[31] as int, c.DATA[30] as int);
+            pen.text(x, y, &t as char*, 0xE8ECF8FF);
+            y = y + 18.0;
+            for (let port: int = 0; port < 3; port = port + 1) {
+                let letter: char* = "B";
+                if (port == 1) { letter = "C"; } if (port == 2) { letter = "D"; }
+                Io.snprintf(&t as char*, 80, "Port %s   DDR %02X   PORT %02X   PIN %02X", letter,
+                            c.DATA[0x24 + 3 * port] as int, c.DATA[0x25 + 3 * port] as int, c.pinLevels(port));
+                pen.text(x, y, &t as char*, 0xB0B4C8FF);
+                y = y + 14.0;
+            }
+            Io.snprintf(&t as char*, 80, "Timers   0: %d   1: %d   2: %d", c.TM_CNT[0], c.TM_CNT[1], c.TM_CNT[2]);
+            pen.text(x, y + 2.0, &t as char*, 0xB0B4C8FF);
+            y = y + 24.0;
+        } else {
+            let why: char* = "Press Run to see the chip";
+            if (this.rig.running()) { why = "No AVR chip in this circuit"; }
+            pen.text(x, y, why, 0x666A7AFF);
+            y = y + 24.0;
+        }
+        pen.fillRect(x, y, 300.0, 1.0, 0x343A52FF);
+        y = y + 8.0;
+        if (this.sel < 0 || this.sel >= (this.parts.len as int)) {
+            pen.text(x, y, "Click a part to read its pins", 0x666A7AFF);
+            return;
+        }
+        pen.text(x, y, Help.partName(this.parts.data[this.sel].kind), 0xE8ECF8FF);
+        y = y + 18.0;
+        let pins: int = this.pinCount(this.sel);
+        let rows: int = (pins + 1) / 2;
+        for (let p: int = 0; p < pins; p = p + 1) {
+            let v: char[16];
+            this.pinState(this.sel, p, &v as char*);
+            Io.snprintf(&t as char*, 80, "%s", this.pinLabel(this.sel, p));
+            let px: float = x + ((p / rows) as float) * 154.0;
+            let py: float = y + ((p % rows) as float) * 13.0;
+            if (py < 606.0) {
+                pen.text(px, py, &t as char*, 0x9A9AB0FF);
+                pen.text(px + 70.0, py, &v as char*, 0x7CFC9AFF);
+            }
+        }
+    }
+
+    // the chip the inspector reads: the selected one, else the first
+    shownCpu() => Cpu.Avr* {
+        if (this.sel >= 0 && this.sel < (this.parts.len as int)) {
+            let c: Cpu.Avr* = this.rig.cpuFor(this.sel);
+            if (c != nullptr) { return c; }
+        }
+        return &this.rig.sess.cpu;
+    }
+
+    // a button low enough for the inspector
+    smallButton(win: C.Win*, pen: C.Pen2D*, x: float, y: float, w: float, label: char*, on: bool) => bool {
+        let over: bool = win.mx >= x && win.mx < x + w && win.my >= y && win.my < y + 20.0;
+        let col: u32 = 0x1E2230FF;
+        if (over) { col = 0x2B3148FF; }
+        if (on) { col = 0x4B7BF2FF; }
+        pen.fillRoundRect(x, y, w, 20.0, 5.0, col);
+        pen.text(x + 8.0, y + (20.0 - pen.textHeight(1.0)) / 2.0, label, 0xE8ECF8FF);
+        return over && win.mousePressed();
+    }
+
+    // SRAM rows that fit in the panel and in the window
+    sramRows(win: C.Win*) => int {
+        let bottom: float = win.height() as float;
+        if (bottom > 614.0) { bottom = 614.0; }
+        let n: int = ((bottom - 174.0) / 14.0) as int;
+        if (n < 1) { n = 1; }
+        return n;
+    }
+
+    scrollSram(win: C.Win*, row: int) => void {
+        let most: int = 256 - this.sramRows(win);
+        let r: int = row;
+        if (r > most) { r = most; }
+        if (r < 0) { r = 0; }
+        this.sramRow = r;
+    }
+
+    // the 2 KB of SRAM: yellow = changed by the last step, blue = on the stack
+    sramView(win: C.Win*, pen: C.Pen2D*, x: float, y: float) => void {
+        if (!this.rig.running() || this.rig.chip < 0) {
+            let why: char* = "Press Run to see the chip";
+            if (this.rig.running()) { why = "No AVR chip in this circuit"; }
+            pen.text(x, y, why, 0x666A7AFF);
+            return;
+        }
+        let c: Cpu.Avr* = this.shownCpu();
+        let sp: int = (c.DATA[0x5D] as int) | ((c.DATA[0x5E] as int) << 8);
+        let t: char[48];
+        Io.snprintf(&t as char*, 48, "SP 0x%04X", sp);
+        pen.text(x, y + 3.0, &t as char*, 0xFFD54FFF);
+        if (this.smallButton(win, pen, x + 196.0, y, 48.0, "Start", false)) { this.scrollSram(win, 0); }
+        if (this.smallButton(win, pen, x + 250.0, y, 50.0, "Stack", false)) {
+            this.scrollSram(win, (sp + 1 - 256) / 8 - 2);            // the newest entry, two rows down
+        }
+        this.scrollSram(win, this.sramRow);                          // the window may have shrunk
+        let rows: int = this.sramRows(win);
+        let ry: float = y + 26.0;
+        for (let n: int = 0; n < rows; n = n + 1) {
+            let base: int = 256 + (this.sramRow + n) * 8;
+            Io.snprintf(&t as char*, 48, "%04X", base);
+            pen.text(x, ry, &t as char*, 0x9A9AB0FF);
+            for (let b: int = 0; b < 8; b = b + 1) {
+                let addr: int = base + b;
+                let v: int = c.DATA[addr] as int;
+                let col: u32 = 0xB0B4C8FF;
+                if (v == 0) { col = 0x4A5068FF; }
+                if (addr > sp) { col = 0x82AAFFFF; }
+                if (this.rig.paused && v != (this.prevRam[addr - 256] as int)) { col = 0xFFD54FFF; }
+                Io.snprintf(&t as char*, 48, "%02X", v);
+                pen.text(x + 44.0 + (b as float) * 24.0, ry, &t as char*, col);
+                let ch: int = 46;                                    // '.'
+                if (v >= 32 && v < 127) { ch = v; }
+                Io.snprintf(&t as char*, 48, "%c", ch);
+                pen.text(x + 240.0 + (b as float) * 8.0, ry, &t as char*, col);
+            }
+            ry = ry + 14.0;
+        }
+    }
+

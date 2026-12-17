@@ -1,0 +1,166 @@
+// adding wires and mouse press
+    // turn pot i so the wiper follows the mouse along the part
+    // where a pad's stick sits, from the part's centre, and how far it travels (part units)
+    stickY(i: int, side: int) => float {
+        let y: float = 40.0;                                       // the single stick, under its name
+        if (M.padSticks(M.padType(this.parts.data[i].val)) == 2) { y = -60.0; if (side == 1) { y = 60.0; } }
+        return y;
+    }
+    // the stick under the mouse, -1 = none
+    stickAt(i: int, mx: float, my: float) => int {
+        let found: int = -1;
+        if (this.parts.data[i].kind == M.PAD) {
+            let r: float = 30.0 * this.zoom;
+            for (let s: int = 0; s < M.padSticks(M.padType(this.parts.data[i].val)); s = s + 1) {
+                if (near(mx, my, this.sx(this.parts.data[i].x), this.sy(this.parts.data[i].y) + this.stickY(i, s) * this.zoom, r)) { found = s; }
+            }
+        }
+        return found;
+    }
+    turnStick(i: int, mx: float, my: float) => void {
+        let cy: float = this.sy(this.parts.data[i].y);
+        if (this.parts.data[i].kind == M.PAD) { cy = cy + this.stickY(i, this.stickSide) * this.zoom; }
+        let x: float = (mx - this.sx(this.parts.data[i].x)) / (24.0 * this.zoom) * 0.5 + 0.5;
+        let y: float = (my - cy) / (24.0 * this.zoom) * 0.5 + 0.5;
+        if (x < 0.0) { x = 0.0; } if (x > 1.0) { x = 1.0; }
+        if (y < 0.0) { y = 0.0; } if (y > 1.0) { y = 1.0; }
+        if (this.stickSide == 1) { this.parts.data[i].rx = x; this.parts.data[i].ry = y; }
+        else { this.parts.data[i].pos = x; this.parts.data[i].posY = y; }
+    }
+    // let go: the stick springs back
+    releaseStick(i: int) => void {
+        if (i < (this.parts.len as int) && (this.parts.data[i].kind == M.JOY || this.parts.data[i].kind == M.PAD)) {
+            this.parts.data[i].pos = 0.5; this.parts.data[i].posY = 0.5;
+            this.parts.data[i].rx = 0.5; this.parts.data[i].ry = 0.5;
+        }
+    }
+
+    turnPot(i: int, mx: float, my: float) => void {
+        if (this.parts.data[i].kind == M.JOY || this.parts.data[i].kind == M.PAD) { this.turnStick(i, mx, my); return; }
+        let t: float = 0.0;
+        if (this.parts.data[i].rot % 2 == 0) { t = (mx - this.sx(this.parts.data[i].x)) / (this.halfW(i) * this.zoom); }
+        else { t = (my - this.sy(this.parts.data[i].y)) / (this.halfH(i) * this.zoom); }
+        let p: float = (t + 1.0) * 0.5;
+        if (p < 0.0) { p = 0.0; }
+        if (p > 1.0) { p = 1.0; }
+        this.parts.data[i].pos = p;
+    }
+
+    addWire(a: int, b: int) => void {
+        let w: M.Wire;
+        w.a = a / M.SLOTS; w.ap = a % M.SLOTS;
+        w.b = b / M.SLOTS; w.bp = b % M.SLOTS;
+        this.wires.push(w);
+    }
+
+    // Ctrl+click: also join the following pins (up to 8 in all) while both sides keep the same first letter
+    addBus(a: int, b: int) => void {
+        let ia: int = a / M.SLOTS;
+        let ib: int = b / M.SLOTS;
+        let la: int = this.busKey(ia, a % M.SLOTS);
+        let lb: int = this.busKey(ib, b % M.SLOTS);
+        let going: bool = true;
+        // as many bits as both sides have: no fixed width
+        for (let k: int = 0; going && k < M.SLOTS; k = k + 1) {
+            let pa: int = a % M.SLOTS + k;
+            let pb: int = b % M.SLOTS + k;
+            going = pa < this.pinCount(ia) && pb < this.pinCount(ib);
+            if (going) { going = this.busKey(ia, pa) == la && this.busKey(ib, pb) == lb; }
+            if (going) { this.addWire(a + k, b + k); }
+        }
+    }
+
+    press(mx: float, my: float) => void {
+        let pin: int = -1;
+        let part: int = -1;
+        for (let i: int = 0; i < (this.parts.len as int); i = i + 1) {
+            for (let p: int = 0; p < this.pinCount(i); p = p + 1) {
+                if (near(mx, my, this.pinX(i * M.SLOTS + p, false), this.pinX(i * M.SLOTS + p, true), 8.0)) { pin = i * M.SLOTS + p; }
+            }
+            let dx: float = mx - this.sx(this.parts.data[i].x);
+            let dy: float = my - this.sy(this.parts.data[i].y);
+            let w: float = this.halfW(i) * this.zoom;
+            let h: float = this.halfH(i) * this.zoom;
+            if (dx >= -w && dx <= w && dy >= -h && dy <= h) { part = i; }
+        }
+        // drawing: a chip pin is dragged by its pad, to place it on the outline
+        if (this.drawMode && pin >= 0 && this.parts.data[pin / M.SLOTS].kind == M.PIN) { part = pin / M.SLOTS; pin = -1; }
+        let live: bool = false;
+        if (part >= 0 && this.rig.running()) {
+            let k: int = this.parts.data[part].kind;
+            live = k == M.BTN || k == M.POT || k == M.SW || k == M.KEY || k == M.JOY || this.stickAt(part, mx, my) >= 0;
+        }
+        if (live) {
+            this.stickSide = 0;
+            if (this.stickAt(part, mx, my) == 1) { this.stickSide = 1; }
+        }
+        // any plain click outside the selected group drops it
+        if (pin >= 0 || live || (part >= 0 && !this.busClick && !this.marked(part)) || (part < 0 && !this.busClick)) { this.mark.clear(); }
+        if (this.probeMode && pin >= 0) {
+            this.rig.setProbe(pin);
+            this.probeMode = false;
+        } else if (pin >= 0) {
+            this.sel = -1;
+            this.selWire = -1;
+            if (this.wireFrom < 0) { this.wireFrom = pin; }
+            else if (this.wireFrom != pin) {
+                this.snapshot();
+                if (this.busClick) { this.addBus(this.wireFrom, pin); }
+                else { this.addWire(this.wireFrom, pin); }
+                this.wireFrom = -1;
+            }
+        } else if (live) {
+            // while running, a button is pressed and a pot is turned by the mouse instead of being moved
+            this.sel = part;
+            this.selWire = -1;
+            this.wireFrom = -1;
+            if (this.parts.data[part].kind == M.SW) { this.parts.data[part].down = !this.parts.data[part].down; }
+            else if (this.parts.data[part].kind == M.BTN || this.parts.data[part].kind == M.KEY) { this.held = part; this.parts.data[part].down = true; }
+            else { this.potDrag = part; this.turnPot(part, mx, my); }
+        } else if (part >= 0 && this.busClick) {
+            // Ctrl+click adds a part to the selection or takes it out
+            if (this.sel >= 0) { this.setMark(this.sel, 1); }
+            if (this.marked(part)) { this.setMark(part, 0); } else { this.setMark(part, 1); }
+            this.sel = -1;
+            this.selWire = -1;
+            this.wireFrom = -1;
+        } else if (part >= 0) {
+            this.sel = -1;
+            this.selWire = -1;
+            this.wireFrom = -1;
+            this.sel = part;
+            this.drag = true;
+            this.moved = false;
+            this.grabX = (mx - this.panX) / this.zoom - this.parts.data[part].x;
+            this.grabY = (my - this.panY) / this.zoom - this.parts.data[part].y;
+        } else {
+            this.sel = -1;
+            this.selWire = -1;
+            this.wireFrom = -1;
+            // a wire is hit when the click is near its route
+            for (let i: int = 0; i < (this.wires.len as int); i = i + 1) {
+                let a: int = this.wires.data[i].a * M.SLOTS + this.wires.data[i].ap;
+                let b: int = this.wires.data[i].b * M.SLOTS + this.wires.data[i].bp;
+                let ax: float = this.pinX(a, false);
+                let ay: float = this.pinX(a, true);
+                let bx: float = this.pinX(b, false);
+                let by: float = this.pinX(b, true);
+                // a bus is picked by its thick middle, and stands for the wire of its lowest bit
+                let width: int = 1 + this.busRun(i, 1);
+                let lowest: bool = this.busRun(i, -1) == 0;
+                if (lowest && width > 1) {
+                    let lo: int = this.wireEnd(i, true);
+                    let hi: int = this.wireEnd(i, false);
+                    ax = this.busEnd(lo, width, false);
+                    ay = this.busEnd(lo, width, true);
+                    bx = this.busEnd(hi, width, false);
+                    by = this.busEnd(hi, width, true);
+                }
+                if (lowest && this.wireHit(mx, my, ax, ay, a, bx, by, b)) { this.selWire = i; }
+            }
+            if (this.selWire >= 0) { this.mark.clear(); }
+            else if (this.busClick) { this.boxing = true; this.boxX = mx; this.boxY = my; }
+            else { this.panning = true; }                      // nothing under the mouse: drag the view
+        }
+    }
+

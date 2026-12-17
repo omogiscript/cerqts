@@ -1,0 +1,126 @@
+// cpu.oms: constants and the opcode table
+const FLASH_WORDS: int = 16384;      // ATmega328P: 32 KB
+const DATA_SIZE: int = 2304;         // r0-r31 at 0x00, I/O at 0x20-0xFF, SRAM 0x100-0x8FF
+const PC_MASK: int = 0x3FFF;
+const EV_CAP: int = 4096;            // pin event ring buffer
+const REG_SREG: int = 0x5F;
+const REG_SPL: int = 0x5D;
+const REG_SPH: int = 0x5E;
+
+// All MCU state is inside Avr, so a program can hold several boards. OPID (decode table) is shared.
+let OPID: u8[65536];
+
+// timers 0, 1, 2 (index = timer number). Config is decoded from the registers when they are written.
+
+// handler ids
+const ID_NOP: int = 1;   const ID_MOVW: int = 2;  const ID_CPC: int = 3;   const ID_SBC: int = 4;
+const ID_ADD: int = 5;   const ID_CPSE: int = 6;  const ID_CP: int = 7;    const ID_SUB: int = 8;
+const ID_ADC: int = 9;   const ID_AND: int = 10;  const ID_EOR: int = 11;  const ID_OR: int = 12;
+const ID_MOV: int = 13;  const ID_CPI: int = 14;  const ID_SBCI: int = 15; const ID_SUBI: int = 16;
+const ID_ORI: int = 17;  const ID_ANDI: int = 18; const ID_LDI: int = 19;  const ID_LDQ: int = 20;
+const ID_STQ: int = 21;  const ID_LDS: int = 22;  const ID_STS: int = 23;  const ID_LDP: int = 24;
+const ID_STP: int = 25;  const ID_POP: int = 26;  const ID_PUSH: int = 27; const ID_LPM: int = 28;
+const ID_COM: int = 29;  const ID_NEG: int = 30;  const ID_SWAP: int = 31; const ID_INC: int = 32;
+const ID_ASR: int = 33;  const ID_LSR: int = 34;  const ID_ROR: int = 35;  const ID_DEC: int = 36;
+const ID_BSET: int = 37; const ID_BCLR: int = 38; const ID_RET: int = 39;  const ID_RETI: int = 40;
+const ID_SLEEP: int = 41; const ID_WDR: int = 42; const ID_IJMP: int = 43; const ID_ICALL: int = 44;
+const ID_JMP: int = 45;  const ID_CALL: int = 46; const ID_ADIW: int = 47; const ID_SBIW: int = 48;
+const ID_CBI: int = 49;  const ID_SBIC: int = 50; const ID_SBI: int = 51;  const ID_SBIS: int = 52;
+const ID_MUL: int = 53;  const ID_IN: int = 54;   const ID_OUT: int = 55;  const ID_RJMP: int = 56;
+const ID_RCALL: int = 57; const ID_BRBS: int = 58; const ID_BRBC: int = 59; const ID_BLD: int = 60;
+const ID_MULS: int = 65; const ID_MULSU: int = 66; const ID_FMUL: int = 67; const ID_FMULS: int = 68; const ID_FMULSU: int = 69;
+const ID_BST: int = 61;  const ID_SBRC: int = 62; const ID_SBRS: int = 63; const ID_BREAK: int = 64;
+
+function classify(op: int) => int {
+    if (op == 0x0000) { return ID_NOP; }
+    if ((op & 0xFF00) == 0x0100) { return ID_MOVW; }
+    if ((op & 0xFF00) == 0x0200) { return ID_MULS; }
+    if ((op & 0xFF88) == 0x0300) { return ID_MULSU; }
+    if ((op & 0xFF88) == 0x0308) { return ID_FMUL; }
+    if ((op & 0xFF88) == 0x0380) { return ID_FMULS; }
+    if ((op & 0xFF88) == 0x0388) { return ID_FMULSU; }
+    if ((op & 0xFC00) == 0x0400) { return ID_CPC; }
+    if ((op & 0xFC00) == 0x0800) { return ID_SBC; }
+    if ((op & 0xFC00) == 0x0C00) { return ID_ADD; }
+    if ((op & 0xFC00) == 0x1000) { return ID_CPSE; }
+    if ((op & 0xFC00) == 0x1400) { return ID_CP; }
+    if ((op & 0xFC00) == 0x1800) { return ID_SUB; }
+    if ((op & 0xFC00) == 0x1C00) { return ID_ADC; }
+    if ((op & 0xFC00) == 0x2000) { return ID_AND; }
+    if ((op & 0xFC00) == 0x2400) { return ID_EOR; }
+    if ((op & 0xFC00) == 0x2800) { return ID_OR; }
+    if ((op & 0xFC00) == 0x2C00) { return ID_MOV; }
+    if ((op & 0xF000) == 0x3000) { return ID_CPI; }
+    if ((op & 0xF000) == 0x4000) { return ID_SBCI; }
+    if ((op & 0xF000) == 0x5000) { return ID_SUBI; }
+    if ((op & 0xF000) == 0x6000) { return ID_ORI; }
+    if ((op & 0xF000) == 0x7000) { return ID_ANDI; }
+    if ((op & 0xF000) == 0xE000) { return ID_LDI; }
+    if ((op & 0xD000) == 0x8000) {
+        if ((op & 0x0200) == 0) { return ID_LDQ; }
+        return ID_STQ;
+    }
+    if ((op & 0xFC00) == 0x9000) {               // 0x9000-0x93FF: loads (90,91) and stores (92,93)
+        let low: int = op & 0xF;
+        if ((op & 0x0200) == 0) {
+            if (low == 0) { return ID_LDS; }
+            if (low == 1 || low == 2 || low == 9 || low == 0xA || low == 0xC || low == 0xD || low == 0xE) { return ID_LDP; }
+            if (low == 4 || low == 5) { return ID_LPM; }
+            if (low == 0xF) { return ID_POP; }
+            return 0;
+        }
+        if (low == 0) { return ID_STS; }
+        if (low == 1 || low == 2 || low == 9 || low == 0xA || low == 0xC || low == 0xD || low == 0xE) { return ID_STP; }
+        if (low == 0xF) { return ID_PUSH; }
+        return 0;
+    }
+    if ((op & 0xFE0F) == 0x9400) { return ID_COM; }
+    if ((op & 0xFE0F) == 0x9401) { return ID_NEG; }
+    if ((op & 0xFE0F) == 0x9402) { return ID_SWAP; }
+    if ((op & 0xFE0F) == 0x9403) { return ID_INC; }
+    if ((op & 0xFE0F) == 0x9405) { return ID_ASR; }
+    if ((op & 0xFE0F) == 0x9406) { return ID_LSR; }
+    if ((op & 0xFE0F) == 0x9407) { return ID_ROR; }
+    if ((op & 0xFE0F) == 0x940A) { return ID_DEC; }
+    if ((op & 0xFF8F) == 0x9408) { return ID_BSET; }
+    if ((op & 0xFF8F) == 0x9488) { return ID_BCLR; }
+    if (op == 0x9508) { return ID_RET; }
+    if (op == 0x9518) { return ID_RETI; }
+    if (op == 0x9588) { return ID_SLEEP; }
+    if (op == 0x9598) { return ID_BREAK; }
+    if (op == 0x95A8) { return ID_WDR; }
+    if (op == 0x95C8) { return ID_LPM; }
+    if (op == 0x9409) { return ID_IJMP; }
+    if (op == 0x9509) { return ID_ICALL; }
+    if ((op & 0xFE0E) == 0x940C) { return ID_JMP; }
+    if ((op & 0xFE0E) == 0x940E) { return ID_CALL; }
+    if ((op & 0xFF00) == 0x9600) { return ID_ADIW; }
+    if ((op & 0xFF00) == 0x9700) { return ID_SBIW; }
+    if ((op & 0xFF00) == 0x9800) { return ID_CBI; }
+    if ((op & 0xFF00) == 0x9900) { return ID_SBIC; }
+    if ((op & 0xFF00) == 0x9A00) { return ID_SBI; }
+    if ((op & 0xFF00) == 0x9B00) { return ID_SBIS; }
+    if ((op & 0xFC00) == 0x9C00) { return ID_MUL; }
+    if ((op & 0xF800) == 0xB000) { return ID_IN; }
+    if ((op & 0xF800) == 0xB800) { return ID_OUT; }
+    if ((op & 0xF000) == 0xC000) { return ID_RJMP; }
+    if ((op & 0xF000) == 0xD000) { return ID_RCALL; }
+    if ((op & 0xFC00) == 0xF000) { return ID_BRBS; }
+    if ((op & 0xFC00) == 0xF400) { return ID_BRBC; }
+    if ((op & 0xFE08) == 0xF800) { return ID_BLD; }
+    if ((op & 0xFE08) == 0xFA00) { return ID_BST; }
+    if ((op & 0xFE08) == 0xFC00) { return ID_SBRC; }
+    if ((op & 0xFE08) == 0xFE00) { return ID_SBRS; }
+    return 0;
+}
+
+function buildTable() => void {
+    for (let i: int = 0; i < 65536; i = i + 1) { OPID[i] = classify(i) as u8; }
+}
+
+function isTwoWord(op: int) => bool {
+    if ((op & 0xFE0E) == 0x940C || (op & 0xFE0E) == 0x940E) { return true; }   // JMP, CALL
+    if ((op & 0xFE0F) == 0x9000 || (op & 0xFE0F) == 0x9200) { return true; }   // LDS, STS
+    return false;
+}
+

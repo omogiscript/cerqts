@@ -1,0 +1,237 @@
+// typing and key bindings
+    startTyping(what: int) => void {
+        this.typing = what;
+        this.bindMod = 0;
+        this.textLen = 0;
+        this.text[0] = 0 as char;
+        this.note = "";
+    }
+
+    // Ctrl, Shift and Alt held right now, either side
+    modsDown(win: C.Win*) => int {
+        let m: int = 0;
+        if (win.keyDown(340) || win.keyDown(344)) { m = m | MOD_SHIFT; }
+        if (win.keyDown(341) || win.keyDown(345)) { m = m | MOD_CTRL; }
+        if (win.keyDown(342) || win.keyDown(346)) { m = m | MOD_ALT; }
+        return m;
+    }
+
+    // letters, digits, punctuation, arrows, Enter and Tab, alone or with Ctrl / Shift / Alt.  A modifier
+    // pressed and let go by itself is bound on its own.  Space, Esc and Delete stay with the editor
+    bindKey(win: C.Win*) => void {
+        if (win.keyPressed(256)) { this.typing = TYPE_NONE; this.note = ""; return; }
+        if (win.backspace()) {                     // take the key away
+            if (this.sel >= 0 && this.sel < (this.parts.len as int) && bindable(this.parts.data[this.sel].kind)) {
+                this.snapshot();
+                this.parts.data[this.sel].lbl0 = 0;
+                this.parts.data[this.sel].down = false;
+            }
+            this.typing = TYPE_NONE; this.note = ""; return;
+        }
+        let code: int = 0;
+        for (let c: int = 39; c <= 96; c = c + 1) { if (win.keyPressed(c)) { code = c; } }
+        for (let c: int = 257; c <= 258; c = c + 1) { if (win.keyPressed(c)) { code = c; } }
+        for (let c: int = 262; c <= 265; c = c + 1) { if (win.keyPressed(c)) { code = c; } }
+        if (code != 0) { code = code | this.modsDown(win); }
+        else {
+            for (let c: int = 340; c <= 346; c = c + 1) { if (c != 343 && win.keyPressed(c)) { this.bindMod = c; } }
+            if (this.bindMod != 0 && !win.keyDown(this.bindMod)) { code = this.bindMod; }
+        }
+        if (code == 0) { return; }
+        if (this.sel >= 0 && this.sel < (this.parts.len as int) && bindable(this.parts.data[this.sel].kind)) {
+            this.snapshot();
+            this.parts.data[this.sel].lbl0 = code;
+        }
+        this.typing = TYPE_NONE;
+        this.note = "";
+    }
+
+    keyName(code: int) => char* {
+        let k: int = baseKey(code);
+        let s: char* = "KEY";
+        if (k >= 39 && k <= 96) { Io.snprintf(&this.nameBuf as char*, 12, "%c", k); s = &this.nameBuf as char*; }
+        if (k == 257) { s = "Enter"; } if (k == 258) { s = "Tab"; }
+        if (k == 262) { s = "Right"; } if (k == 263) { s = "Left"; }
+        if (k == 264) { s = "Down"; } if (k == 265) { s = "Up"; }
+        if (k == 340 || k == 344) { s = "Shift"; }
+        if (k == 341 || k == 345) { s = "Ctrl"; }
+        if (k == 342 || k == 346) { s = "Alt"; }
+        if (modsOf(code) != 0) {
+            let c: char* = ""; let sh: char* = ""; let al: char* = "";
+            if ((code & MOD_CTRL) != 0) { c = "Ctrl+"; }
+            if ((code & MOD_SHIFT) != 0) { sh = "Shift+"; }
+            if ((code & MOD_ALT) != 0) { al = "Alt+"; }
+            Io.snprintf(&this.keyBuf as char*, 32, "%s%s%s%s", c, sh, al, s);
+            s = &this.keyBuf as char*;
+        }
+        return s;
+    }
+
+    // is the key itself down (a bound modifier counts on either side)
+    baseDown(win: C.Win*, k: int) => bool {
+        if (k == 340 || k == 344) { return win.keyDown(340) || win.keyDown(344); }
+        if (k == 341 || k == 345) { return win.keyDown(341) || win.keyDown(345); }
+        if (k == 342 || k == 346) { return win.keyDown(342) || win.keyDown(346); }
+        return win.keyDown(k);
+    }
+
+    // is this binding pressed.  While Ctrl+A is held, a binding for Ctrl+A wins over one for A
+    comboDown(win: C.Win*, code: int) => bool {
+        if (code <= 0 || !this.rig.running() || this.typing != TYPE_NONE) { return false; }
+        if (!this.baseDown(win, baseKey(code))) { return false; }
+        let held: int = this.modsDown(win);
+        let want: int = modsOf(code);
+        if ((held & want) != want) { return false; }
+        for (let q: int = 0; q < (this.bound.len as int); q = q + 1) {
+            let other: int = this.bound.data[q];
+            let m: int = modsOf(other);
+            if (baseKey(other) == baseKey(code) && m != want && (m & want) == want && (held & m) == m) { return false; }
+        }
+        return true;
+    }
+
+    // while running, a key that the circuit uses is not also a shortcut
+    keyTaken(win: C.Win*, code: int) => bool {
+        if (!this.rig.running()) { return false; }
+        if (!win.ctrlDown() && this.inputUses(code)) { return true; }
+        let held: int = this.modsDown(win);
+        for (let q: int = 0; q < (this.bound.len as int); q = q + 1) {
+            let b: int = this.bound.data[q];
+            let m: int = modsOf(b);
+            if (baseKey(b) == code && (held & m) == m && (!win.ctrlDown() || (m & MOD_CTRL) != 0)) { return true; }
+        }
+        return false;
+    }
+
+    // bound buttons, switches and Key parts, at any depth, follow the keyboard
+    boundKeys(win: C.Win*) => void {
+        this.bound.clear();
+        let nTop: int = this.parts.len as int;
+        for (let i: int = 0; i < (this.flat.len as int); i = i + 1) {
+            if ((this.flat.data[i].kind == M.BTN || this.flat.data[i].kind == M.JOY) && this.flat.data[i].lbl0 != 0) { this.bound.push(this.flat.data[i].lbl0); }
+        }
+        for (let q: int = 0; q < (this.lg.sws.len as int); q = q + 1) {
+            let code: int = this.lg.gates.data[this.lg.sws.data[q]].block;
+            if (code != 0) { this.bound.push(code); }
+        }
+        for (let q: int = 0; q < (this.lg.keys.len as int); q = q + 1) {
+            let code: int = this.lg.gates.data[this.lg.keys.data[q]].block;
+            if (code != 0) { this.bound.push(code); }
+        }
+
+        // buttons: down while the key is held (or the mouse, for one on the board)
+        for (let i: int = 0; i < (this.flat.len as int); i = i + 1) {
+            if ((this.flat.data[i].kind == M.BTN || this.flat.data[i].kind == M.JOY) && this.flat.data[i].lbl0 != 0) {
+                let down: bool = this.comboDown(win, this.flat.data[i].lbl0) || (i < nTop && this.held == i);
+                this.flat.data[i].down = down;
+                if (i < nTop) { this.parts.data[i].down = down; }
+            }
+        }
+        // switches: each press flips
+        for (let q: int = 0; q < (this.lg.sws.len as int); q = q + 1) {
+            let g: Lg.Gate* = &this.lg.gates.data[this.lg.sws.data[q]];
+            let now: int = 0;
+            if (this.comboDown(win, g.block)) { now = 1; }
+            if (now == 1 && g.last == 0) {
+                if (g.top >= 0 && g.top < nTop) {
+                    this.parts.data[g.top].down = !this.parts.data[g.top].down;
+                    if (g.top < (this.flat.len as int)) { this.flat.data[g.top].down = this.parts.data[g.top].down; }
+                } else { g.bit = 1 - g.bit; }
+                this.lg.stale = true;
+            }
+            g.last = now;
+        }
+        // Key parts
+        for (let q: int = 0; q < (this.lg.keys.len as int); q = q + 1) {
+            let g: Lg.Gate* = &this.lg.gates.data[this.lg.keys.data[q]];
+            let now: int = 0;
+            if (this.comboDown(win, g.block)) { now = 1; }
+            if (now != g.bit) { g.bit = now; this.lg.stale = true; }
+        }
+    }
+    hit(win: C.Win*, code: int) => bool { return win.keyPressed(code) && !this.keyTaken(win, code); }
+
+    // Enter applies, Esc cancels
+    typeInput(win: C.Win*) => void {
+        if (this.typing == TYPE_KEY) { this.bindKey(win); return; }
+        let t: char* = win.typedText();
+        let i: int = 0;
+        while (t[i] != 0 as char) {
+            let c: int = t[i] as int;
+            let fileSafe: bool = true;                     // a program name becomes part of a file name
+            if (this.typing == TYPE_LABEL && this.sel >= 0 && Lg.isProgramMemory(this.parts.data[this.sel].kind)) {
+                fileSafe = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 45 || c == 95;
+            }
+            if (fileSafe && c >= 32 && c < 127 && this.textLen < 63 && ((this.typing != TYPE_LABEL && this.typing != TYPE_SHAPE) || this.textLen < 8)) { this.text[this.textLen] = t[i]; this.textLen = this.textLen + 1; }
+            i = i + 1;
+        }
+        if (win.backspace() && this.textLen > 0) { this.textLen = this.textLen - 1; }
+        this.text[this.textLen] = 0 as char;
+        if (win.keyPressed(256)) { this.typing = TYPE_NONE; }
+        else if (win.keyPressed(257)) {
+            if (this.typing == TYPE_VALUE && this.sel >= 0) {
+                let k: int = this.parts.data[this.sel].kind;
+                let v: double = parseValue(k, &this.text as char*);
+                if (v > 0.0) {
+                    this.snapshot();
+                    this.parts.data[this.sel].val = clampValue(k, v) as float;
+                    this.note = "";
+                } else { this.note = "Not a value. Try 4.7k, 1M, 100u or 10n"; }
+            }
+            if (this.typing == TYPE_SHAPE && this.artSel >= 0 && this.artSel < (this.art.shapes.len as int)) {
+                if (this.textLen == 0) { this.removeShape(this.artSel); }
+                else {
+                    this.art.shapes.data[this.artSel].a = F.packText(&this.text as char*, 0);
+                    this.art.shapes.data[this.artSel].b = 0;
+                    if (this.textLen > 4) { this.art.shapes.data[this.artSel].b = F.packText(&this.text as char*, 4); }
+                    this.artTool = 0;
+                }
+            }
+            if (this.typing == TYPE_LABEL && this.sel >= 0) {
+                this.snapshot();
+                this.parts.data[this.sel].lbl0 = packLabel(&this.text as char*, 0);
+                this.parts.data[this.sel].lbl1 = packLabel(&this.text as char*, 4);
+            }
+            if (this.typing == TYPE_SERIAL && this.rig.running()) {
+                let sent: bool = true;
+                for (let n: int = 0; n <= this.textLen; n = n + 1) {
+                    let b: int = 10;                               // the line ends with a newline
+                    if (n < this.textLen) { b = this.text[n] as int; }
+                    if (sent) { sent = this.rig.sessFor(this.sel).cpu.serialSend(b); }
+                }
+                if (!sent) { this.note = "The chip's receive buffer is full"; }
+            }
+            this.typing = TYPE_NONE;
+        }
+    }
+
+    // centre the circuit and zoom so all of it is visible
+    fit(win: C.Win*) => void {
+        let x0: float = 0.0;
+        let y0: float = 0.0;
+        let x1: float = 0.0;
+        let y1: float = 0.0;
+        for (let i: int = 0; i < (this.parts.len as int); i = i + 1) {
+            let l: float = this.parts.data[i].x - this.halfW(i) - 30.0;
+            let r: float = this.parts.data[i].x + this.halfW(i) + 30.0;
+            let t: float = this.parts.data[i].y - this.halfH(i) - 30.0;
+            let b: float = this.parts.data[i].y + this.halfH(i) + 30.0;
+            if (i == 0 || l < x0) { x0 = l; }
+            if (i == 0 || r > x1) { x1 = r; }
+            if (i == 0 || t < y0) { y0 = t; }
+            if (i == 0 || b > y1) { y1 = b; }
+        }
+        let areaW: float = (win.width() as float) - 130.0;
+        let areaH: float = (win.height() as float) - 100.0;
+        let z: float = 1.0;
+        if (this.parts.len > 0) {
+            z = areaW / (x1 - x0);
+            if (areaH / (y1 - y0) < z) { z = areaH / (y1 - y0); }
+            if (z > 1.5) { z = 1.5; }
+            if (z < 0.25) { z = 0.25; }
+        }
+        this.zoom = z;
+        this.panX = 130.0 + areaW * 0.5 - (x0 + x1) * 0.5 * z;
+        this.panY = 100.0 + areaH * 0.5 - (y0 + y1) * 0.5 * z;
+    }
+

@@ -1,0 +1,124 @@
+// stack and flag helpers
+    // ---- stack
+    sp() => int { return (this.DATA[0x5D] as int) | ((this.DATA[0x5E] as int) << 8); }
+    setSp(v: int) => void {
+        this.DATA[0x5D] = (v & 0xFF) as u8;
+        this.DATA[0x5E] = ((v >> 8) & 0xFF) as u8;
+    }
+    push(v: int) => void {
+        let s: int = this.sp();
+        this.wr(s, v);
+        this.setSp((s - 1) & 0xFFFF);
+    }
+    pop() => int {
+        let s: int = (this.sp() + 1) & 0xFFFF;
+        this.setSp(s);
+        return this.rd(s);
+    }
+    pushPc() => void {
+        this.push(this.pc & 0xFF);
+        this.push((this.pc >> 8) & 0xFF);
+    }
+    pair(lo: int) => int { return (this.DATA[lo] as int) | ((this.DATA[lo + 1] as int) << 8); }
+    setPair(lo: int, v: int) => void {
+        this.DATA[lo] = (v & 0xFF) as u8;
+        this.DATA[lo + 1] = ((v >> 8) & 0xFF) as u8;
+    }
+
+    // ---- flag maths
+    fAdd(a: int, b: int, c: int) => int {
+        let sum: int = a + b + c;
+        let res: int = sum & 0xFF;
+        let nr: int = 0xFF ^ res;
+        let hc: int = (a & b) | (b & nr) | (nr & a);
+        let vv: int = (a & b & nr) | ((0xFF ^ a) & (0xFF ^ b) & res);
+        let s: int = this.sreg & 0xC0;
+        if ((hc & 0x80) != 0) { s = s | 1; }
+        if (res == 0) { s = s | 2; }
+        if ((res & 0x80) != 0) { s = s | 4; }
+        if ((vv & 0x80) != 0) { s = s | 8; }
+        if ((((res >> 7) & 1) ^ ((vv >> 7) & 1)) != 0) { s = s | 16; }
+        if ((hc & 0x08) != 0) { s = s | 32; }
+        this.sreg = s;
+        return res;
+    }
+
+    // a - b - c. keepZ is true for SBC, SBCI and CPC (Z only stays set if it was set).
+    fSub(a: int, b: int, c: int, keepZ: bool) => int {
+        let res: int = (a - b - c) & 0xFF;
+        let na: int = 0xFF ^ a;
+        let nb: int = 0xFF ^ b;
+        let hc: int = (na & b) | (b & res) | (res & na);
+        let vv: int = (a & nb & (0xFF ^ res)) | (na & b & res);
+        let s: int = this.sreg & 0xC0;
+        if ((hc & 0x80) != 0) { s = s | 1; }
+        let z: bool = res == 0;
+        if (keepZ && (this.sreg & 2) == 0) { z = false; }
+        if (z) { s = s | 2; }
+        if ((res & 0x80) != 0) { s = s | 4; }
+        if ((vv & 0x80) != 0) { s = s | 8; }
+        if ((((res >> 7) & 1) ^ ((vv >> 7) & 1)) != 0) { s = s | 16; }
+        if ((hc & 0x08) != 0) { s = s | 32; }
+        this.sreg = s;
+        return res;
+    }
+
+    fLogic(res: int) => int {
+        let s: int = this.sreg & 0xE1;               // keep I T H C; V = 0
+        if (res == 0) { s = s | 2; }
+        if ((res & 0x80) != 0) { s = s | 20; }       // N and S
+        this.sreg = s;
+        return res;
+    }
+
+    fShift(res: int, c: int) => int {                // LSR, ASR, ROR
+        let n: int = (res >> 7) & 1;
+        let v: int = n ^ c;
+        let s: int = this.sreg & 0xE0;
+        if (c != 0) { s = s | 1; }
+        if (res == 0) { s = s | 2; }
+        if (n != 0) { s = s | 4; }
+        if (v != 0) { s = s | 8; }
+        if ((n ^ v) != 0) { s = s | 16; }
+        this.sreg = s;
+        return res;
+    }
+
+    fIncDec(a: int, delta: int) => int {
+        let res: int = (a + delta) & 0xFF;
+        let s: int = this.sreg & 0xE1;
+        if (res == 0) { s = s | 2; }
+        if ((res & 0x80) != 0) { s = s | 4; }
+        let v: int = 0;
+        if (delta == 1 && a == 0x7F) { v = 1; }
+        if (delta != 1 && a == 0x80) { v = 1; }
+        if (v != 0) { s = s | 8; }
+        if ((((res >> 7) & 1) ^ v) != 0) { s = s | 16; }
+        this.sreg = s;
+        return res;
+    }
+
+    fWord(w: int, res: int, isAdd: bool) => void {    // ADIW / SBIW flags; w = old 16-bit value
+        let r15: int = (res >> 15) & 1;
+        let d15: int = (w >> 15) & 1;
+        let v: int = 0;
+        let c: int = 0;
+        if (isAdd) { v = (1 ^ d15) & r15; c = (1 ^ r15) & d15; }
+        else { v = d15 & (1 ^ r15); c = r15 & (1 ^ d15); }
+        let s: int = this.sreg & 0xE0;
+        if (c != 0) { s = s | 1; }
+        if ((res & 0xFFFF) == 0) { s = s | 2; }
+        if (r15 != 0) { s = s | 4; }
+        if (v != 0) { s = s | 8; }
+        if ((r15 ^ v) != 0) { s = s | 16; }
+        this.sreg = s;
+    }
+
+    // skip the next instruction: 2 cycles for a one-word one, 3 for a two-word one
+    skip() => int {
+        let nx: int = this.FLASH[this.pc];
+        if (isTwoWord(nx)) { this.pc = (this.pc + 2) & PC_MASK; return 3; }
+        this.pc = (this.pc + 1) & PC_MASK;
+        return 2;
+    }
+
