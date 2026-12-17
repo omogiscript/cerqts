@@ -203,5 +203,11 @@ Memory contents: raw bytes in projects/<name>.bin (RAM 256 and ROM 32K).
   cerqts-buses.patch (after logic): no 8-bit limit when wiring a bus (Ctrl+click
   pin, pin): as many bits as both sides have. Numbered pins are NAME + digits
   (D3, ADDR12), so wide chips can be grouped. Sent, waiting for a run.
-  NEXT: the face limits (16 lamps/displays, 48 shapes), built-in blocks wider
-  than 8 bits (Block.p is 32 pins, Logic.bus is an int).
+  cerqts-widths.patch (after buses): register, adder, counter, mux and hex
+  display are 8, 16 or 32 bits (select, Up / Down; width in Part.val). No limit
+  on lamps / displays or shapes on a chip face. Sent, waiting for a run.
+  cerqts-widths compiles.
+  cerqts-key.patch (after widths): Key part (M.KEY, Gates tab), Enter binds a
+  keyboard key (Part.lbl0), works inside chips; bound keys are not shortcuts
+  while running. Gamepad is still a built-in. Sent, waiting for a run.
+  NEXT: user to choose. RAM / ROM stay 8 bits wide.

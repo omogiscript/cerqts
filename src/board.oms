@@ -98,7 +98,7 @@ function baseHalfW(k: int) => float {
     if (k == M.LCD) { w = 100.0; }
     return w;
 }
-function baseHalfH(k: int) => float {
+function baseHalfH(k: int, bits: int) => float {
     let h: float = 12.0;
     if (k == M.UNO) { h = 135.0; }
     if (k == M.SERVO) { h = 26.0; }
@@ -117,16 +117,16 @@ function baseHalfH(k: int) => float {
     if (k == M.PIN) { h = 14.0; }
     if (k == M.RAM) { h = 122.0; }
     if (M.isBlock(k)) {
-        let left: int = M.outStart(k);
+        let left: int = M.outStartW(k, bits);
         if (k == M.RAM32) { left = 24; }                       // address, data and WE
         let rows: int = left;
-        if (M.outCount(k) > rows) { rows = M.outCount(k); }
+        if (M.outCountW(k, bits) > rows) { rows = M.outCountW(k, bits); }
         h = 10.0 + (rows as float) * 6.0;
         if (k == M.SCREEN && h < 100.0) { h = 100.0; }
     }
     return h;
 }
-function pinDx(k: int, n: int) => float {
+function pinDx(k: int, n: int, bits: int) => float {
     let dx: float = -30.0;
     if (n != 0) { dx = 30.0; }
     if (k == M.LED) { dx = -20.0; if (n != 0) { dx = 20.0; } }
@@ -146,17 +146,17 @@ function pinDx(k: int, n: int) => float {
         dx = -28.0;
         if (((k >= M.NAND && k <= M.XOR) || k == M.TRI || k == M.DFF) && n == 2) { dx = 28.0; }
         if (k == M.NOT && n == 1) { dx = 28.0; }
-        if (k == M.CLK || k == M.SW) { dx = 28.0; }
+        if (k == M.CLK || k == M.SW || k == M.KEY) { dx = 28.0; }
         if (k == M.RAM) { dx = -40.0; if (n >= 16 && n < 24) { dx = 40.0; } }
     }
     if (M.isBlock(k)) {
         let w: float = baseHalfW(k);
         dx = -w;
-        if (n >= M.outStart(k) && n < M.outStart(k) + M.outCount(k)) { dx = w; }
+        if (n >= M.outStartW(k, bits) && n < M.outStartW(k, bits) + M.outCountW(k, bits)) { dx = w; }
     }
     return dx;
 }
-function pinDy(k: int, n: int) => float {
+function pinDy(k: int, n: int, bits: int) => float {
     let dy: float = 0.0;
     if (k == M.GND) { dy = -16.0; }
     if (k == M.POT && n == 1) { dy = -16.0; }
@@ -195,9 +195,9 @@ function pinDy(k: int, n: int) => float {
     }
     if (M.isBlock(k)) {
         let row: int = n;
-        if (n >= M.outStart(k) && n < M.outStart(k) + M.outCount(k)) { row = n - M.outStart(k); }
+        if (n >= M.outStartW(k, bits) && n < M.outStartW(k, bits) + M.outCountW(k, bits)) { row = n - M.outStartW(k, bits); }
         if (k == M.RAM32 && n == 31) { row = 23; }
-        dy = -baseHalfH(k) + 16.0 + (row as float) * 12.0;
+        dy = -baseHalfH(k, bits) + 16.0 + (row as float) * 12.0;
     }
     return dy;
 }
@@ -342,6 +342,7 @@ function clampValue(k: int, v: double) => double {
 const TYPE_NONE: int = 0;
 const TYPE_VALUE: int = 1;       // typing the value of the selected part
 const TYPE_SERIAL: int = 2;      // typing a line to send to the chip
+const TYPE_KEY: int = 10;        // the next key pressed is given to the selected Key part
 const TYPE_SHAPE: int = 9;      // text on the drawing
 const TYPE_LABEL: int = 3;       // naming a chip pin
 
@@ -621,8 +622,10 @@ struct Board {
     sx(x: float) => float { return this.panX + x * this.zoom; }
     sy(y: float) => float { return this.panY + y * this.zoom; }
 
+    bitsOf(i: int) => int { return M.widthOf(this.parts.data[i].kind, this.parts.data[i].val); }
+
     pinCount(i: int) => int {
-        let n: int = M.pins(this.parts.data[i].kind);
+        let n: int = M.pinsW(this.parts.data[i].kind, this.bitsOf(i));
         if (this.parts.data[i].kind == M.SUB) {
             let d: Ch.ChipDef* = this.lib.find(this.parts.data[i].cid);
             if (d != nullptr) { n = d.pins; }
@@ -635,24 +638,24 @@ struct Board {
         return &this.nameBuf as char*;
     }
 
-    blockPin(k: int, p: int) => char* {
+    blockPin(k: int, p: int, w: int) => char* {
         let s: char* = "";
-        let out: int = M.outStart(k);
+        let out: int = M.outStartW(k, w);
         if (k == M.REG8 || k == M.CNT8) {
-            if (p < 8) { s = this.numbered("D", p); }
-            else if (p == 8) { s = "CLK"; }
+            if (p < w) { s = this.numbered("D", p); }
+            else if (p == w) { s = "CLK"; }
             else if (p >= out) { s = this.numbered("Q", p - out); }
             else if (k == M.REG8) { s = "HOLD"; }
-            else if (p == 9) { s = "LOAD"; }
+            else if (p == w + 1) { s = "LOAD"; }
             else { s = "RST"; }
         }
         if (k == M.ADD8 || k == M.MUX8) {
-            if (p < 8) { s = this.numbered("A", p); }
-            else if (p < 16) { s = this.numbered("B", p - 8); }
-            else if (p == 16) { if (k == M.ADD8) { s = "CIN"; } else { s = "SEL"; } }
-            else if (k == M.MUX8) { s = this.numbered("Y", p - 17); }
-            else if (p == 25) { s = "COUT"; }
-            else { s = this.numbered("S", p - 17); }
+            if (p < w) { s = this.numbered("A", p); }
+            else if (p < w * 2) { s = this.numbered("B", p - w); }
+            else if (p == w * 2) { if (k == M.ADD8) { s = "CIN"; } else { s = "SEL"; } }
+            else if (k == M.MUX8) { s = this.numbered("Y", p - out); }
+            else if (p == out + w) { s = "COUT"; }
+            else { s = this.numbered("S", p - out); }
         }
         if (k == M.HEXD) { s = this.numbered("D", p); }
         if (k == M.ROM32 || k == M.RAM32) {
@@ -686,7 +689,7 @@ struct Board {
         let k: int = this.parts.data[i].kind;
         let s: char* = M.pinName(k, p);
         if (M.isDigital(k)) { s = M.digitalPinName(k, p); }
-        if (M.isBlock(k)) { s = this.blockPin(k, p); }
+        if (M.isBlock(k)) { s = this.blockPin(k, p, this.bitsOf(i)); }
         if (k == M.SUB) {
             let d: Ch.ChipDef* = this.lib.find(this.parts.data[i].cid);
             if (d != nullptr && p < d.pins) { s = d.labels.data + p * 12; }
@@ -696,7 +699,7 @@ struct Board {
 
     // a chip's height follows its pin count: half the pins down each side
     baseH(i: int) => float {
-        let h: float = baseHalfH(this.parts.data[i].kind);
+        let h: float = baseHalfH(this.parts.data[i].kind, this.bitsOf(i));
         if (this.parts.data[i].kind == M.SUB) {
             h = 14.0 + (((this.pinCount(i) + 1) / 2) as float) * 8.0;
             let d: Ch.ChipDef* = this.lib.find(this.parts.data[i].cid);
@@ -731,8 +734,8 @@ struct Board {
         let i: int = id / M.SLOTS;
         let n: int = id % M.SLOTS;
         let k: int = this.parts.data[i].kind;
-        let dx: float = pinDx(k, n);
-        let dy: float = pinDy(k, n);
+        let dx: float = pinDx(k, n, this.bitsOf(i));
+        let dy: float = pinDy(k, n, this.bitsOf(i));
         if (k == M.SUB) {
             let left: int = (this.pinCount(i) + 1) / 2;
             dx = -44.0;
@@ -1074,7 +1077,6 @@ struct Board {
     toggleSpot() => void {
         if (this.sel < 0 || this.sel >= (this.parts.len as int) || !F.showable(this.parts.data[this.sel].kind)) { return; }
         let at: int = this.spotAt(this.sel);
-        if (at < 0 && (this.art.spots.len as int) >= F.MAX_SPOTS) { this.note = "No more parts can show on the face"; return; }
         this.snapshot();
         if (at >= 0) {
             for (let j: u64 = at as u64; j + 1 < this.art.spots.len; j = j + 1) { this.art.spots.data[j] = this.art.spots.data[j + 1]; }
@@ -1356,7 +1358,6 @@ struct Board {
             this.artY = y - this.art.shapes.data[found].y;
             return true;
         }
-        if ((this.art.shapes.len as int) >= F.MAX_SHAPES) { this.note = "No room for more shapes"; return true; }
         this.snapshot();
         let q: F.Shape;
         q.t = this.artTool - 1;
@@ -1488,7 +1489,9 @@ struct Board {
                 h = (h * 31 + (this.parts.data[i].lbl0 as i64)) & 2147483647;
                 h = (h * 31 + (this.parts.data[i].lbl1 as i64)) & 2147483647;
             }
+            if (this.parts.data[i].kind == M.KEY) { h = (h * 31 + (this.parts.data[i].lbl0 as i64)) & 2147483647; }
             if (this.parts.data[i].kind == M.CLK) { h = (h * 31 + ((this.parts.data[i].val * 10.0) as i64)) & 2147483647; }
+            if (M.sizable(this.parts.data[i].kind)) { h = (h * 31 + (this.bitsOf(i) as i64)) & 2147483647; }
         }
         for (let i: u64 = 0; i < this.wires.len; i = i + 1) {
             h = (h * 31 + ((this.wires.data[i].a * M.SLOTS + this.wires.data[i].ap) as i64) + 1) & 2147483647;
@@ -1895,6 +1898,28 @@ struct Board {
         }
     }
 
+    // make a block wider or narrower; wires stay on the same named pin, those on bits that are gone are removed
+    resize(i: int, dir: int) => void {
+        let k: int = this.parts.data[i].kind;
+        let was: int = this.bitsOf(i);
+        let now: int = was;
+        if (dir > 0 && was < 32) { now = was * 2; }
+        if (dir < 0 && was > 8) { now = was / 2; }
+        if (now == was) { return; }
+        this.snapshot();
+        this.parts.data[i].val = now as float;
+        let kept: u64 = 0;
+        for (let n: u64 = 0; n < this.wires.len; n = n + 1) {
+            let w: M.Wire = this.wires.data[n];
+            if (w.a == i) { w.ap = M.movePin(k, w.ap, was, now); }
+            if (w.b == i) { w.bp = M.movePin(k, w.bp, was, now); }
+            if (w.ap >= 0 && w.bp >= 0) { this.wires.data[kept] = w; kept = kept + 1; }
+        }
+        this.wires.len = kept;
+        this.selWire = -1;
+        this.wireFrom = -1;
+    }
+
     // arrow keys: next / previous E12 value for R and C, wiper for a pot
     adjust(dir: int) => void {
         if (this.sel >= 0) {
@@ -1914,6 +1939,8 @@ struct Board {
                 let v: double = this.parts.data[this.sel].val as double;
                 if (dir > 0) { v = v * 2.0; } else { v = v / 2.0; }
                 this.parts.data[this.sel].val = clampValue(k, v) as float;
+            } else if (M.sizable(k)) {
+                this.resize(this.sel, dir);
             } else if (k == M.POT) {
                 let p: float = this.parts.data[this.sel].pos + (dir as float) * 0.05;
                 if (p < 0.0) { p = 0.0; }
@@ -2075,7 +2102,7 @@ struct Board {
         let live: bool = false;
         if (part >= 0 && this.rig.running()) {
             let k: int = this.parts.data[part].kind;
-            live = k == M.BTN || k == M.POT || k == M.SW;
+            live = k == M.BTN || k == M.POT || k == M.SW || k == M.KEY;
         }
         // any plain click outside the selected group drops it
         if (pin >= 0 || live || (part >= 0 && !this.busClick && !this.marked(part)) || (part < 0 && !this.busClick)) { this.mark.clear(); }
@@ -2098,7 +2125,7 @@ struct Board {
             this.selWire = -1;
             this.wireFrom = -1;
             if (this.parts.data[part].kind == M.SW) { this.parts.data[part].down = !this.parts.data[part].down; }
-            else if (this.parts.data[part].kind == M.BTN) { this.held = part; this.parts.data[part].down = true; }
+            else if (this.parts.data[part].kind == M.BTN || this.parts.data[part].kind == M.KEY) { this.held = part; this.parts.data[part].down = true; }
             else { this.potDrag = part; this.turnPot(part, mx, my); }
         } else if (part >= 0 && this.busClick) {
             // Ctrl+click adds a part to the selection or takes it out
@@ -2154,8 +2181,48 @@ struct Board {
         this.note = "";
     }
 
+    // letters, digits, punctuation, arrows, Enter, Tab and the modifiers; Space, Esc and Delete stay with the editor
+    bindKey(win: C.Win*) => void {
+        if (win.keyPressed(256)) { this.typing = TYPE_NONE; this.note = ""; return; }
+        let code: int = 0;
+        for (let c: int = 39; c <= 96; c = c + 1) { if (win.keyPressed(c)) { code = c; } }
+        for (let c: int = 257; c <= 258; c = c + 1) { if (win.keyPressed(c)) { code = c; } }
+        for (let c: int = 262; c <= 265; c = c + 1) { if (win.keyPressed(c)) { code = c; } }
+        for (let c: int = 340; c <= 347; c = c + 1) { if (win.keyPressed(c)) { code = c; } }
+        if (code == 0) { return; }
+        if (this.sel >= 0 && this.sel < (this.parts.len as int) && this.parts.data[this.sel].kind == M.KEY) {
+            this.snapshot();
+            this.parts.data[this.sel].lbl0 = code;
+        }
+        this.typing = TYPE_NONE;
+        this.note = "";
+    }
+
+    keyName(code: int) => char* {
+        let s: char* = "KEY";
+        if (code >= 39 && code <= 96) { Io.snprintf(&this.nameBuf as char*, 12, "%c", code); s = &this.nameBuf as char*; }
+        if (code == 257) { s = "Enter"; } if (code == 258) { s = "Tab"; }
+        if (code == 262) { s = "Right"; } if (code == 263) { s = "Left"; }
+        if (code == 264) { s = "Down"; } if (code == 265) { s = "Up"; }
+        if (code == 340 || code == 344) { s = "Shift"; }
+        if (code == 341 || code == 345) { s = "Ctrl"; }
+        if (code == 342 || code == 346) { s = "Alt"; }
+        return s;
+    }
+
+    // while running, a key that a Key part uses is not also a shortcut
+    keyTaken(win: C.Win*, code: int) => bool {
+        if (!this.rig.running() || win.ctrlDown()) { return false; }
+        for (let q: int = 0; q < (this.lg.keys.len as int); q = q + 1) {
+            if (this.lg.gates.data[this.lg.keys.data[q]].block == code) { return true; }
+        }
+        return false;
+    }
+    hit(win: C.Win*, code: int) => bool { return win.keyPressed(code) && !this.keyTaken(win, code); }
+
     // Enter applies, Esc cancels
     typeInput(win: C.Win*) => void {
+        if (this.typing == TYPE_KEY) { this.bindKey(win); return; }
         let t: char* = win.typedText();
         let i: int = 0;
         while (t[i] != 0 as char) {
@@ -2261,7 +2328,7 @@ struct Board {
             return;
         }
         if (this.typing == TYPE_NONE) {
-            if (win.keyPressed(72)) { this.openHelp(); return; }                          // H
+            if (this.hit(win, 72)) { this.openHelp(); return; }                          // H
             if (win.mousePressed() && this.sel >= 0 && mx >= this.askX() && mx < this.askX() + 24.0 && my >= this.askY() && my < this.askY() + 24.0) {
                 this.openHelp();
                 return;
@@ -2269,12 +2336,12 @@ struct Board {
             if (this.sel >= 0 && this.parts.data[this.sel].kind == M.SUB) {
                 let ix: float = this.askX() + 30.0;
                 let iy: float = this.askY();
-                if (win.keyPressed(257) || (win.mousePressed() && mx >= ix && mx < ix + 96.0 && my >= iy && my < iy + 24.0)) {
+                if (this.hit(win, 257) || (win.mousePressed() && mx >= ix && mx < ix + 96.0 && my >= iy && my < iy + 24.0)) {
                     this.openInside();
                     return;
                 }
                 let vx: float = ix + 104.0;
-                if ((!win.ctrlDown() && win.keyPressed(86)) || (win.mousePressed() && mx >= vx && mx < vx + 96.0 && my >= iy && my < iy + 24.0)) {   // V
+                if ((!win.ctrlDown() && this.hit(win, 86)) || (win.mousePressed() && mx >= vx && mx < vx + 96.0 && my >= iy && my < iy + 24.0)) {   // V
                     this.toggleSee();
                     return;
                 }
@@ -2368,64 +2435,65 @@ struct Board {
                 this.held = -1;
             }
         }
-        if (win.keyPressed(82) && this.sel >= 0) {                 // R
+        if (this.hit(win, 82) && this.sel >= 0) {                 // R
             this.snapshot();
             this.parts.data[this.sel].rot = (this.parts.data[this.sel].rot + 1) % 4;
         }
         let pad: bool = this.padOn();              // a running gamepad takes the arrows and Enter
         if (pad) {
         } else if (this.sel >= 0) {
-            if (win.keyPressed(265)) { this.adjust(1); }           // Up
-            if (win.keyPressed(264)) { this.adjust(-1); }          // Down
+            if (this.hit(win, 265)) { this.adjust(1); }           // Up
+            if (this.hit(win, 264)) { this.adjust(-1); }          // Down
         } else {                                                   // nothing selected: scroll the view
-            if (win.keyPressed(265)) { this.panY = this.panY + 64.0; }
-            if (win.keyPressed(264)) { this.panY = this.panY - 64.0; }
+            if (this.hit(win, 265)) { this.panY = this.panY + 64.0; }
+            if (this.hit(win, 264)) { this.panY = this.panY - 64.0; }
         }
-        if (!pad && win.keyPressed(263)) { this.panX = this.panX + 64.0; }     // Left
-        if (!pad && win.keyPressed(262)) { this.panX = this.panX - 64.0; }     // Right
-        if (win.keyPressed(87)) { this.straight = !this.straight; }    // W: wire style
-        if (win.keyPressed(70)) { this.fit(win); }                   // F: show the whole circuit
-        if (win.keyPressed(80)) { this.probeMode = !this.probeMode; }   // P
-        if (win.keyPressed(261) || win.backspace()) {
+        if (!pad && this.hit(win, 263)) { this.panX = this.panX + 64.0; }     // Left
+        if (!pad && this.hit(win, 262)) { this.panX = this.panX - 64.0; }     // Right
+        if (this.hit(win, 87)) { this.straight = !this.straight; }    // W: wire style
+        if (this.hit(win, 70)) { this.fit(win); }                   // F: show the whole circuit
+        if (this.hit(win, 80)) { this.probeMode = !this.probeMode; }   // P
+        if (this.hit(win, 261) || win.backspace()) {
             if (this.drawMode && this.artSel >= 0) { this.snapshot(); this.removeShape(this.artSel); }
             else { this.erase(); }
         }
-        if (win.keyPressed(71)) {                                  // G
+        if (this.hit(win, 71)) {                                  // G
             this.freeDraw = !this.freeDraw;
             this.note = "Snap on";
             if (this.freeDraw) { this.note = "Snap off"; }
         }
-        if (this.drawMode && win.keyPressed(79)) { this.toggleSpot(); }          // O
-        if (this.drawMode && win.keyPressed(82) && this.artSel >= 0 && this.artSel < (this.art.shapes.len as int)
+        if (this.drawMode && this.hit(win, 79)) { this.toggleSpot(); }          // O
+        if (this.drawMode && this.hit(win, 82) && this.artSel >= 0 && this.artSel < (this.art.shapes.len as int)
             && this.art.shapes.data[this.artSel].t == 0) {                       // R: turn a rectangle 15 degrees
             this.snapshot();
             let a: float = this.art.shapes.data[this.artSel].ang + 15.0;
             if (a > 180.0) { a = a - 360.0; }
             this.art.shapes.data[this.artSel].ang = a;
         }
-        if (win.ctrlDown() && win.keyPressed(65)) {                   // Ctrl+A
+        if (win.ctrlDown() && this.hit(win, 65)) {                   // Ctrl+A
             this.sel = -1; this.selWire = -1;
             for (let i: int = 0; i < (this.parts.len as int); i = i + 1) { this.setMark(i, 1); }
         }
-        if (win.ctrlDown() && win.keyPressed(67)) { this.copyParts(); }      // Ctrl+C
-        if (win.ctrlDown() && win.keyPressed(86)) { this.paste(mx, my); }    // Ctrl+V
-        if (win.ctrlDown() && win.keyPressed(90)) { this.undo(); }
-        if (win.ctrlDown() && win.keyPressed(89)) { this.redo(); }    // Ctrl+Y
+        if (win.ctrlDown() && this.hit(win, 67)) { this.copyParts(); }      // Ctrl+C
+        if (win.ctrlDown() && this.hit(win, 86)) { this.paste(mx, my); }    // Ctrl+V
+        if (win.ctrlDown() && this.hit(win, 90)) { this.undo(); }
+        if (win.ctrlDown() && this.hit(win, 89)) { this.redo(); }    // Ctrl+Y
         if (win.keyPressed(256)) {
             if (this.drawMode) { this.toggleDraw(); }
             this.reset(); this.probeMode = false;
         }
-        if (win.keyPressed(32)) { this.toggle(); }
-        if (win.keyPressed(75)) { this.togglePause(); }                  // K: pause
-        if (win.keyPressed(78)) { this.step(false); }                    // N: next instruction
-        if (win.keyPressed(77)) { this.step(true); }                     // M: next clock edge
-        if (win.keyPressed(73)) { this.inspecting = !this.inspecting; }  // I: inspector
-        if (!pad && win.keyPressed(257) && this.sel >= 0) {                  // Enter: type a value
+        if (this.hit(win, 32)) { this.toggle(); }
+        if (this.hit(win, 75)) { this.togglePause(); }                  // K: pause
+        if (this.hit(win, 78)) { this.step(false); }                    // N: next instruction
+        if (this.hit(win, 77)) { this.step(true); }                     // M: next clock edge
+        if (this.hit(win, 73)) { this.inspecting = !this.inspecting; }  // I: inspector
+        if (!pad && this.hit(win, 257) && this.sel >= 0) {                  // Enter: type a value
             let k: int = this.parts.data[this.sel].kind;
             if (k == M.RES || k == M.CAP || k == M.XTAL || k == M.REG || k == M.CLK) { this.startTyping(TYPE_VALUE); }
+            if (k == M.KEY) { this.startTyping(TYPE_KEY); this.note = "Press the key for this part (Esc: cancel)"; }
             if (k == M.PIN || Lg.isProgramMemory(k)) { this.startTyping(TYPE_LABEL); }
         }
-        if (win.keyPressed(84) && this.rig.running()) { this.startTyping(TYPE_SERIAL); }   // T
+        if (this.hit(win, 84) && this.rig.running()) { this.startTyping(TYPE_SERIAL); }   // T
     }
 
     // 1 to 4 for an Uno or ATmega, counted in the order they were placed; 0 for anything else
@@ -2499,9 +2567,11 @@ struct Board {
                 F.drawPixels(pen, m.mem, x - 64.0 * z, y - 64.0 * z, 2.0 * z);
             } else {
                 let v: int = this.lg.value(m);
-                if (m.kind == M.HEXD) { v = this.lg.bus(m, 0, 8); }
+                if (m.kind == M.HEXD) { v = this.lg.bus(m, 0, m.w); }
                 let t: char[16];
-                Io.snprintf(&t as char*, 16, "0x%02X", v);
+                if (m.w == 32) { Io.snprintf(&t as char*, 16, "0x%08X", v); }
+                else if (m.w == 16) { Io.snprintf(&t as char*, 16, "0x%04X", v); }
+                else { Io.snprintf(&t as char*, 16, "0x%02X", v); }
                 pen.text(x - 14.0, y + 10.0, &t as char*, 0x7CFC9AFF);
             }
         }
@@ -2530,9 +2600,10 @@ struct Board {
                 }
                 if (k == M.HEXD) {
                     let m: Lg.Block* = this.lg.blockAt(inst);
-                    let v: int = -1;
-                    if (on && m != nullptr) { v = this.lg.bus(m, 0, 8); }
-                    F.drawHex(pen, px, py, z, v);
+                    let bits: int = M.widthOf(k, d.parts.data[j].val);
+                    let v: int = 0;
+                    if (on && m != nullptr) { v = this.lg.bus(m, 0, bits); }
+                    F.drawHex(pen, px, py, z, v, bits, on && m != nullptr);
                 }
                 if (k == M.SCREEN) {
                     let m: Lg.Block* = this.lg.blockAt(inst);
@@ -2778,7 +2849,7 @@ struct Board {
             let mm: float = this.mmOf(k, d.parts.data[j].cid, true);
             if (mm > 0.0) { return mm * M.UNITS_PER_MM * 0.5; }
         }
-        let h: float = baseHalfH(k);
+        let h: float = baseHalfH(k, M.widthOf(k, d.parts.data[j].val));
         if (k == M.SUB) {
             let c: Ch.ChipDef* = this.lib.find(d.parts.data[j].cid);
             if (c != nullptr) {
@@ -2789,7 +2860,7 @@ struct Board {
         return h;
     }
     inPins(d: Ch.ChipDef*, j: int) => int {
-        let n: int = M.pins(d.parts.data[j].kind);
+        let n: int = M.pinsW(d.parts.data[j].kind, M.widthOf(d.parts.data[j].kind, d.parts.data[j].val));
         if (d.parts.data[j].kind == M.SUB) {
             let c: Ch.ChipDef* = this.lib.find(d.parts.data[j].cid);
             if (c != nullptr) { n = c.pins; }
@@ -2801,8 +2872,9 @@ struct Board {
     inPin(d: Ch.ChipDef*, j: int, p: int, wantY: bool) => float {
         let k: int = d.parts.data[j].kind;
         let rot: int = d.parts.data[j].rot;
-        let dx: float = pinDx(k, p);
-        let dy: float = pinDy(k, p);
+        let bits: int = M.widthOf(k, d.parts.data[j].val);
+        let dx: float = pinDx(k, p, bits);
+        let dy: float = pinDy(k, p, bits);
         let c: Ch.ChipDef* = nullptr;
         if (k == M.SUB) { c = this.lib.find(d.parts.data[j].cid); }
         if (c != nullptr) {
@@ -2817,7 +2889,7 @@ struct Board {
             }
         } else if (this.inReal && M.mmW(k) > 0.0) {           // bring the pins in to the real body
             dx = dx * this.inHalfW(d, j) / baseHalfW(k);
-            dy = dy * this.inHalfH(d, j) / baseHalfH(k);
+            dy = dy * this.inHalfH(d, j) / baseHalfH(k, bits);
         }
         let ux: float = d.parts.data[j].x + F.turnX(dx, dy, rot);
         let uy: float = d.parts.data[j].y + F.turnY(dx, dy, rot);
@@ -2830,7 +2902,7 @@ struct Board {
         let k: int = d.parts.data[j].kind;
         let s: char* = M.pinName(k, p);
         if (M.isDigital(k)) { s = M.digitalPinName(k, p); }
-        if (M.isBlock(k)) { s = this.blockPin(k, p); }
+        if (M.isBlock(k)) { s = this.blockPin(k, p, M.widthOf(k, d.parts.data[j].val)); }
         if (k == M.SUB) {
             let c: Ch.ChipDef* = this.lib.find(d.parts.data[j].cid);
             if (c != nullptr && p < c.pins) { s = c.labels.data + p * 12; }
@@ -2939,12 +3011,15 @@ struct Board {
                     if (on && m != nullptr) { mem = m.mem; }
                     F.drawPixels(pen, mem, x - 64.0 * z, y - 64.0 * z, 2.0 * z);
                 } else if (k == M.HEXD) {
-                    let v: int = -1;
-                    if (on && m != nullptr) { v = this.lg.bus(m, 0, 8); }
-                    F.drawHex(pen, x, y, z * 1.4, v);
+                    let bits: int = M.widthOf(k, d.parts.data[j].val);
+                    let v: int = 0;
+                    if (on && m != nullptr) { v = this.lg.bus(m, 0, bits); }
+                    F.drawHex(pen, x, y, z * 1.4, v, bits, on && m != nullptr);
                 } else if (m != nullptr && (!inPlace || z >= 0.6)) {
                     let t: char[16];
-                    Io.snprintf(&t as char*, 16, "0x%02X", this.lg.value(m));
+                    if (m.w == 32) { Io.snprintf(&t as char*, 16, "0x%08X", this.lg.value(m)); }
+                    else if (m.w == 16) { Io.snprintf(&t as char*, 16, "0x%04X", this.lg.value(m)); }
+                    else { Io.snprintf(&t as char*, 16, "0x%02X", this.lg.value(m)); }
                     pen.text(x - 14.0, y + 10.0, &t as char*, 0x7CFC9AFF);
                 }
             }
@@ -3050,11 +3125,11 @@ struct Board {
         if (hoverP >= 0) { this.pinTip(win, pen, this.lg.childInst(inst, hoverJ), hoverP, !M.isDigital(d.parts.data[hoverJ].kind), this.inPinName(d, hoverJ, hoverP)); }
 
         // input that leaves or changes the view goes last, after d has been used
-        if (win.keyPressed(32)) { this.toggle(); }
-        if (win.keyPressed(75)) { this.togglePause(); }
-        if (win.keyPressed(78)) { this.step(false); }
-        if (win.keyPressed(77)) { this.step(true); }
-        if (win.keyPressed(70)) { this.inFit = true; }
+        if (this.hit(win, 32)) { this.toggle(); }
+        if (this.hit(win, 75)) { this.togglePause(); }
+        if (this.hit(win, 78)) { this.step(false); }
+        if (this.hit(win, 77)) { this.step(true); }
+        if (this.hit(win, 70)) { this.inFit = true; }
         if (back || win.keyPressed(256) || win.backspace()) { this.insideBack(); }
         else if (win.mousePressed() && my > 96.0) {
             if (under >= 0 && d.parts.data[under].kind == M.SUB) {
@@ -3099,6 +3174,13 @@ struct Board {
 
     // keys held right now: arrows, Z = A, X = B, C = Select, Enter = Start
     padKeys(win: C.Win*) => void {
+        // Key parts, at any depth, follow the keyboard
+        for (let q: int = 0; q < (this.lg.keys.len as int); q = q + 1) {
+            let g: Lg.Gate* = &this.lg.gates.data[this.lg.keys.data[q]];
+            let held: int = 0;
+            if (this.rig.running() && this.typing == TYPE_NONE && g.block > 0 && win.keyDown(g.block)) { held = 1; }
+            if (held != g.bit) { g.bit = held; this.lg.stale = true; }
+        }
         if (!this.padOn()) { return; }
         let bits: int = 0;
         if (this.typing == TYPE_NONE && !win.ctrlDown()) {
@@ -3182,7 +3264,7 @@ struct Board {
             if (k == M.REG) { col = 0x7A2E2EFF; label = "REG"; }
             if (M.isDigital(k)) { col = 0x26304AFF; label = ""; }
             if (k == M.SUB) { col = 0x202226FF; }
-            if (k == M.SW && this.parts.data[i].down) { col = 0x2E7D4FFF; }
+            if ((k == M.SW && this.parts.data[i].down) || (k == M.KEY && this.rig.running() && this.high(i * M.SLOTS))) { col = 0x2E7D4FFF; }
             if (k == M.LAMP && this.high(i * M.SLOTS)) { col = 0xFFC107FF; }
             let shaped: Ch.ChipDef* = nullptr;       // a chip with its own drawing replaces the plain box
             if (k == M.SUB) {
@@ -3222,7 +3304,11 @@ struct Board {
                 if (k == M.MUX8) { name = "MUX"; } if (k == M.HEXD) { name = "HEX"; } if (k == M.ROM32) { name = "ROM 32K"; }
                 if (k == M.RAM32) { name = "RAM 32K"; } if (k == M.SCREEN || k == M.LCD) { name = ""; }
                 if (k == M.PAD) { name = "PAD"; }
-                if (k == M.SW) { name = "SW"; } if (k == M.LAMP) { name = "LAMP"; } if (k == M.RAM) { name = "RAM"; }
+                if (this.bitsOf(i) > 8) {                    // wide blocks say how wide
+                    Io.snprintf(&this.nameBuf as char*, 12, "%s %d", name, this.bitsOf(i));
+                    name = &this.nameBuf as char*;
+                }
+                if (k == M.SW) { name = "SW"; } if (k == M.KEY) { name = this.keyName(this.parts.data[i].lbl0); } if (k == M.LAMP) { name = "LAMP"; } if (k == M.RAM) { name = "RAM"; }
                 let own: char[12];
                 if (k == M.PIN || Lg.isProgramMemory(k)) {
                     Ch.unpackLabel(this.parts.data[i].lbl0, this.parts.data[i].lbl1, 0, &own as char*);
@@ -3480,9 +3566,10 @@ struct Board {
             this.tool(win, pen, 446.0, "D flip-flop", M.DFF);
             this.tool(win, pen, 478.0, "RAM / ROM", M.RAM);
             this.tool(win, pen, 510.0, "Chip pin", M.PIN);
+            this.tool(win, pen, 542.0, "Key", M.KEY);
         } else if (this.tab == 3) {
-            this.tool(win, pen, 126.0, "Register 8", M.REG8);
-            this.tool(win, pen, 158.0, "Adder 8", M.ADD8);
+            this.tool(win, pen, 126.0, "Register", M.REG8);
+            this.tool(win, pen, 158.0, "Adder", M.ADD8);
             this.tool(win, pen, 190.0, "Counter 8", M.CNT8);
             this.tool(win, pen, 222.0, "Mux 8", M.MUX8);
             this.tool(win, pen, 254.0, "Hex display", M.HEXD);
@@ -3567,7 +3654,7 @@ struct Board {
         Io.snprintf(&status as char*, 160, "Firmware: %s", this.fw);
         pen.text(140.0, 56.0, &status as char*, 0x9A9AB0FF);
 
-        if (this.typing != TYPE_NONE) {
+        if (this.typing != TYPE_NONE && this.typing != TYPE_KEY) {
             let prompt: char* = "Value (Enter to set, Esc to cancel)";
             if (this.typing == TYPE_LABEL) { prompt = "Pin name, up to 8 characters (Enter to set)"; }
             if (this.typing == TYPE_LABEL && this.sel >= 0 && Lg.isProgramMemory(this.parts.data[this.sel].kind)) {

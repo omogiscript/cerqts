@@ -53,21 +53,55 @@ const SCREEN: int = 37;  // 64 x 64, 4 shades: 0..5 X, 6..11 Y, 12..13 C, 14 WE
 const LCD: int = 38;     // 160 x 144, 4 shades: 0..7 X, 8..15 Y, 16..17 C, 18 WE
 const PAD: int = 39;     // game buttons on the keyboard, 0..7: Right Left Up Down A B Select Start
 
-function isBlock(k: int) => bool { return k >= REG8; }
+const KEY: int = 40;     // 0 Q.  a button for one keyboard key: lbl0 = key code, 0 = not set
+function isBlock(k: int) => bool { return k >= REG8 && k <= PAD; }
+// Register, adder, counter, mux and hex display can be 8, 16 or 32 bits wide; the width is kept in Part.val.
+function sizable(k: int) => bool { return k >= REG8 && k <= HEXD; }
+function widthOf(k: int, val: float) => int {
+    let w: int = 8;
+    if (sizable(k) && val == 16.0) { w = 16; }
+    if (sizable(k) && val == 32.0) { w = 32; }
+    return w;
+}
 // first output pin of a block; parts with no outputs return their pin count
-function outStart(k: int) => int {
+function outStartW(k: int, w: int) => int {
     let s: int = 0;
-    if (k == REG8) { s = 10; } if (k == ADD8) { s = 17; } if (k == CNT8) { s = 11; } if (k == MUX8) { s = 17; }
-    if (k == HEXD) { s = 8; } if (k == ROM32) { s = 15; } if (k == RAM32) { s = 23; } if (k == SCREEN) { s = 15; }
+    if (k == REG8) { s = w + 2; } if (k == ADD8) { s = w * 2 + 1; } if (k == CNT8) { s = w + 3; } if (k == MUX8) { s = w * 2 + 1; }
+    if (k == HEXD) { s = w; } if (k == ROM32) { s = 15; } if (k == RAM32) { s = 23; } if (k == SCREEN) { s = 15; }
     if (k == LCD) { s = 19; }
     return s;
 }
-function outCount(k: int) => int {
+function outCountW(k: int, w: int) => int {
     let n: int = 0;
-    if (k == REG8 || k == CNT8 || k == MUX8 || k == ROM32 || k == RAM32) { n = 8; }
-    if (k == ADD8) { n = 9; }
-    if (k == PAD) { n = 8; }
+    if (k == REG8 || k == CNT8 || k == MUX8) { n = w; }
+    if (k == ROM32 || k == RAM32 || k == PAD) { n = 8; }
+    if (k == ADD8) { n = w + 1; }
     return n;
+}
+function pinsW(k: int, w: int) => int {
+    let n: int = pins(k);
+    if (k == REG8) { n = w * 2 + 2; }
+    if (k == ADD8) { n = w * 3 + 2; }
+    if (k == CNT8) { n = w * 2 + 3; }
+    if (k == MUX8) { n = w * 3 + 1; }
+    if (k == HEXD) { n = w; }
+    return n;
+}
+// where pin p moves when a block changes from width a to width b, -1 = that bit is gone
+function movePin(k: int, p: int, a: int, b: int) => int {
+    let buses: int = 1;                                     // input buses of a bits each, at the start
+    if (k == ADD8 || k == MUX8) { buses = 2; }
+    if (p < a * buses) {
+        let bit: int = p % a;
+        if (bit >= b) { return -1; }
+        return (p / a) * b + bit;
+    }
+    let out: int = outStartW(k, a);
+    if (p < out) { return p - a * buses + b * buses; }      // CLK, HOLD, LOAD, RST, CIN, SEL
+    let q: int = p - out;
+    if (k == ADD8 && q == a) { return outStartW(k, b) + b; }    // COUT
+    if (q >= b) { return -1; }
+    return outStartW(k, b) + q;
 }
 
 function isDigital(k: int) => bool { return k >= PIN; }
@@ -96,6 +130,7 @@ function mmW(k: int) => float {
     if (k == XTAL) { v = 11.0; }
     if (k == REG) { v = 10.0; }
     if (k == SW) { v = 8.5; }
+    if (k == KEY) { v = 6.0; }
     if (k == PIN) { v = 2.54; }
     return v;
 }
@@ -117,6 +152,7 @@ function mmH(k: int) => float {
     if (k == XTAL) { v = 4.7; }
     if (k == REG) { v = 4.5; }
     if (k == SW) { v = 3.6; }
+    if (k == KEY) { v = 6.0; }
     if (k == PIN) { v = 2.54; }
     return v;
 }
@@ -138,7 +174,7 @@ function pins(kind: int) => int {
     if (kind == HC595) { n = 13; }
     if (kind == ATMEGA) { n = 28; }
     if (kind == REG) { n = 3; }
-    if (kind == PIN || kind == CLK || kind == SW || kind == LAMP) { n = 1; }
+    if (kind == PIN || kind == CLK || kind == SW || kind == LAMP || kind == KEY) { n = 1; }
     if (kind >= NAND && kind <= XOR) { n = 3; }
     if (kind == TRI || kind == DFF) { n = 3; }
     if (kind == RAM) { n = 25; }
@@ -233,7 +269,7 @@ function digitalPinName(kind: int, i: int) => char* {
     if (kind == NOT) { s = "A"; if (i == 1) { s = "Y"; } }
     if (kind == TRI) { s = "A"; if (i == 1) { s = "EN"; } if (i == 2) { s = "Y"; } }
     if (kind == DFF) { s = "D"; if (i == 1) { s = "CLK"; } if (i == 2) { s = "Q"; } }
-    if (kind == CLK || kind == SW) { s = "Q"; }
+    if (kind == CLK || kind == SW || kind == KEY) { s = "Q"; }
     if (kind == LAMP) { s = "A"; }
     if (kind == RAM) { s = ramName(i); }
     return s;

@@ -8,9 +8,7 @@ module L = import "standard/1/List.oms";
 module M = import "model.oms";
 module Io = import "standard/1/c/console.oms";
 
-const MAX_SHAPES: int = 48;
 const MAX_PINS: int = 4096;     // the same as M.SLOTS
-const MAX_SPOTS: int = 16;
 const GRID: float = 4.0;
 const SCALE: float = 3.0;            // largest editor zoom
 const MAX_HALF: float = 4000.0;      // half a body side, in part units (about 1.2 m across)
@@ -197,11 +195,17 @@ function drawLcd(pen: C.Pen2D*, mem: u8*, ox: float, oy: float, s: float) => voi
 }
 
 // a hex readout centred at x,y; value -1 = not running
-function drawHex(pen: C.Pen2D*, x: float, y: float, z: float, value: int) => void {
-    pen.fillRoundRect(x - 18.0 * z, y - 8.0 * z, 36.0 * z, 16.0 * z, 3.0, 0x0E1016FF);
-    let t: char[8];
-    if (value < 0) { Io.snprintf(&t as char*, 8, "--"); }
-    else { Io.snprintf(&t as char*, 8, "%02X", value); }
+// a hex readout of a value `bits` wide; on = false shows dashes
+function drawHex(pen: C.Pen2D*, x: float, y: float, z: float, value: int, bits: int, on: bool) => void {
+    let side: float = 18.0;
+    if (bits == 16) { side = 30.0; }
+    if (bits == 32) { side = 52.0; }
+    pen.fillRoundRect(x - side * z, y - 8.0 * z, side * 2.0 * z, 16.0 * z, 3.0, 0x0E1016FF);
+    let t: char[16];
+    if (!on) { Io.snprintf(&t as char*, 16, "--"); }
+    else if (bits == 32) { Io.snprintf(&t as char*, 16, "%08X", value); }
+    else if (bits == 16) { Io.snprintf(&t as char*, 16, "%04X", value); }
+    else { Io.snprintf(&t as char*, 16, "%02X", value); }
     pen.text(x - pen.textWidth(&t as char*, 1.0) / 2.0, y - pen.textHeight(1.0) / 2.0, &t as char*, 0x7CFC9AFF);
 }
 
@@ -373,7 +377,7 @@ function readFaceFrom(f: Face*, root: J.JsonValue*, key: char*) => void {
     }
     let ds: J.JsonValue* = o.get("spots");
     if (ds != nullptr) {
-        for (let i: u64 = 0; i < ds.length() && (f.spots.len as int) < MAX_SPOTS; i = i + 1) {
+        for (let i: u64 = 0; i < ds.length(); i = i + 1) {
             let v: J.JsonValue* = ds.at(i);
             if (v.length() == 3) {
                 let d: Spot;
@@ -386,7 +390,7 @@ function readFaceFrom(f: Face*, root: J.JsonValue*, key: char*) => void {
     }
     let ss: J.JsonValue* = o.get("shapes");
     if (ss != nullptr) {
-        for (let i: u64 = 0; i < ss.length() && (f.shapes.len as int) < MAX_SHAPES; i = i + 1) {
+        for (let i: u64 = 0; i < ss.length(); i = i + 1) {
             let v: J.JsonValue* = ss.at(i);
             if (v.length() == 9 || v.length() == 10) {
                 let s: Shape;
