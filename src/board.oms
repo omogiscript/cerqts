@@ -1703,7 +1703,7 @@ struct Board {
         y = y + 22.0;
         if (this.sramOpen) { this.sramView(win, pen, x, y); return; }
         if (this.rig.running() && this.rig.chip >= 0) {
-            let c: Cpu.Avr* = &this.rig.sess.cpu;
+            let c: Cpu.Avr* = this.shownCpu();
             c.sync();                                                    // bring the timers up to date
             let sp: int = (c.DATA[0x5D] as int) | ((c.DATA[0x5E] as int) << 8);
             Io.snprintf(&t as char*, 80, "PC 0x%04X   next %04X   SP 0x%04X", c.pc * 2, c.FLASH[c.pc & 16383] as int, sp);
@@ -1774,6 +1774,15 @@ struct Board {
         }
     }
 
+    // the chip the inspector reads: the selected one, else the first
+    shownCpu() => Cpu.Avr* {
+        if (this.sel >= 0 && this.sel < (this.parts.len as int)) {
+            let c: Cpu.Avr* = this.rig.cpuFor(this.sel);
+            if (c != nullptr) { return c; }
+        }
+        return &this.rig.sess.cpu;
+    }
+
     // a button low enough for the inspector
     smallButton(win: C.Win*, pen: C.Pen2D*, x: float, y: float, w: float, label: char*, on: bool) => bool {
         let over: bool = win.mx >= x && win.mx < x + w && win.my >= y && win.my < y + 20.0;
@@ -1810,7 +1819,7 @@ struct Board {
             pen.text(x, y, why, 0x666A7AFF);
             return;
         }
-        let c: Cpu.Avr* = &this.rig.sess.cpu;
+        let c: Cpu.Avr* = this.shownCpu();
         let sp: int = (c.DATA[0x5D] as int) | ((c.DATA[0x5E] as int) << 8);
         let t: char[48];
         Io.snprintf(&t as char*, 48, "SP 0x%04X", sp);
@@ -2137,8 +2146,9 @@ struct Board {
     }
     // keep what the chip holds now, so the inspector can show what a step changed
     remember() => void {
-        for (let r: int = 0; r < 32; r = r + 1) { this.prevRegs[r] = this.rig.sess.cpu.DATA[r] as int; }
-        for (let i: int = 0; i < 2048; i = i + 1) { this.prevRam[i] = this.rig.sess.cpu.DATA[256 + i]; }
+        let c: Cpu.Avr* = this.shownCpu();
+        for (let r: int = 0; r < 32; r = r + 1) { this.prevRegs[r] = c.DATA[r] as int; }
+        for (let i: int = 0; i < 2048; i = i + 1) { this.prevRam[i] = c.DATA[256 + i]; }
     }
     step(clock: bool) => void {
         if (!this.rig.running()) { return; }
@@ -2322,7 +2332,7 @@ struct Board {
                 pen.text(x - 18.0, y - 6.0, label, 0xFFFFFFFF);
                 if (k == M.ATMEGA && this.rig.running()) {
                     let st: char* = "off";
-                    if (this.rig.chip == i && this.rig.live) { st = "run"; }
+                    if (this.rig.chipOn(i)) { st = "run"; }
                     pen.text(x - 18.0, y + 10.0, st, 0xB0B4C8FF);
                 }
             }

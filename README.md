@@ -29,6 +29,10 @@ Build and run `src/main.oms` with the OmniScript engine, from the repository roo
 | Look inside a chip | Live read-only view of its circuit | Works |
 | SRAM viewer | SRAM tab in the inspector | Works |
 
+## More than one chip
+
+Place a second Uno or ATmega328P and wire it up. The first chip placed uses the project's sketch. Chips 2 to 4 load `projects/<name>.chip2.hex` (`chip3`, `chip4`), or the first chip’s program if there is no such file. Build the first chip’s sketch first: without its HEX, every chip runs the built-in demo. Select a chip to see it in the inspector. The serial monitor and the servo, buzzer, display, LED strip and shift register work with the first chip only.
+
 ## Keys
 
 | Key | Action |
@@ -49,4 +53,4 @@ In the SRAM tab, the mouse wheel scrolls, **Stack** jumps to the stack pointer, 
 
 ## Limits
 
-16 chips, 32 pins per chip, nesting 8 deep, and one AVR core per circuit. Logic advances in 1 ms slices and PWM is averaged over each slice. The full list is in [GAPS.md](GAPS.md).
+16 chips, 32 pins per chip, nesting 8 deep, and four AVR chips per circuit. Logic advances in 1 ms slices and PWM is averaged over each slice. The full list is in [GAPS.md](GAPS.md).

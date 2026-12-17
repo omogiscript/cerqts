@@ -37,7 +37,8 @@ Patches on top of it, in order:
   cerquts-wires.patch         square wires, arrow scrolling, docs - applied, works
   cerquts-lanes.patch         separate wire lanes, hints moved to the bottom
                               - applied
-  cerquts-routing.patch       square wires go round parts
+  cerquts-routing.patch       square wires go round parts - applied, works, fast
+  cerquts-cores.patch         up to 4 AVR chips in one circuit
                               - sent, waiting for a run
 Once the last one works, commit and push.
 
@@ -81,7 +82,12 @@ Memory contents: raw bytes in projects/<name>.bin (RAM 256 and ROM 32K).
 6. LIMITS
 
 - 16 chips, 32 pins per chip, nesting 8 deep, 128 analog parts after expanding,
-  32 memory/block parts, 64 gate/analog connections, one AVR core per circuit.
+  32 memory/block parts, 64 gate/analog connections, 4 AVR chips per circuit.
+- Chip 1 is the first Uno or ATmega placed. Only it has the serial monitor, T,
+  servo, buzzer, OLED, LED strip and 74HC595.
+- Chips 2-4 load projects/<name>.chip2.hex (chip3, chip4), else chip 1's HEX.
+  Select one to see it in the inspector. No Build button for them yet. Their HEX is only
+  read once chip 1 has a HEX of its own.
 - Only parts placed directly in a chip can show on its face.
 - Deleting a Chip pin shifts the positions of later pins on the face.
 - Shape text does not scale or rotate.
@@ -99,5 +105,5 @@ Memory contents: raw bytes in projects/<name>.bin (RAM 256 and ROM 32K).
   1. A GIF for the README (needs the app running).
   2. Faster logic core, when bigger computers feel slow.
   3. Better wire routing, if the current one is not enough.
-  4. More than one AVR core per circuit.
+  4. A sketch and Build button for chips 2-4.
   5. Game Boy work: built-in CPU part, 160x144 screen, buttons, ROM picking.
