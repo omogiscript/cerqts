@@ -57,8 +57,6 @@ struct Block {
     lbl0: int = 0; lbl1: int = 0;     // program name of a memory part
     kind: int = 0;
     p: int[100];                // net of each pin, -1 = not used (a 32-bit adder has 98)
-    pad: int = 0;               // gamepad type
-    axis: int[4];               // stick positions 0..255: LX LY RX RY
     w: int = 8;                 // data width of a register, adder, counter or mux
     top: int = -1;              // top-level part index, -1 = inside a chip
     inst: int = -1;             // instance number after expanding chips
@@ -277,7 +275,6 @@ struct Logic {
             m.lbl0 = this.inst.data[n].lbl0; m.lbl1 = this.inst.data[n].lbl1;
             m.kind = kind; m.top = top; m.inst = n; m.state = 0; m.next = 0; m.last = 0;
             m.w = M.widthOf(kind, this.inst.data[n].val);
-            m.pad = M.padType(this.inst.data[n].val);
             let out: int = M.outStartW(kind, m.w);
             if (kind == M.RAM) { out = 16; }
             let outs: int = M.outCountW(kind, m.w);
@@ -522,10 +519,6 @@ struct Logic {
         else if (k == OUTBIT) {
             let m: Block* = this.blocks.data[g.block];
             if (m.kind == M.ADD8 && g.bit == m.w) { y = ((this.sum(m) >> (m.w as i64)) as int) & 1; }      // carry out
-            else if (m.kind == M.PAD && g.bit >= M.padButtons(m.pad)) {
-                let a: int = g.bit - M.padButtons(m.pad);
-                y = (m.axis[a / 8] >> (a % 8)) & 1;
-            }
             else { y = (this.value(m) >> g.bit) & 1; }
         }
         return y;
@@ -638,22 +631,6 @@ struct Logic {
                 }
             }
             if (more) { this.settle(parts); }
-        }
-    }
-
-    // a gamepad's buttons and sticks
-    setPad(r: int, bits: int, ax: int*) => void {
-        let m: Block* = this.blocks.data[r];
-        let changed: bool = m.state != bits;
-        for (let k: int = 0; k < 4; k = k + 1) { if (m.axis[k] != ax[k]) { changed = true; m.axis[k] = ax[k]; } }
-        if (changed) { m.state = bits; this.touch(r); this.stale = true; }
-    }
-
-    // input from the keyboard: one bit per pin for a gamepad type, code and DOWN for the keyboard
-    press(kind: int, pad: int, bits: int) => void {
-        for (let r: int = 0; r < this.blockN; r = r + 1) {
-            let m: Block* = this.blocks.data[r];
-            if (m.kind == kind && (kind != M.PAD || m.pad == pad) && m.state != bits) { m.state = bits; this.touch(r); this.stale = true; }
         }
     }
 

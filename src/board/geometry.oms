@@ -52,33 +52,6 @@
             else if (p < 18) { s = this.numbered("C", p - 16); }
             else { s = "WE"; }
         }
-        if (k == M.PAD) {
-            s = "Right";
-            if (p == 1) { s = "Left"; } if (p == 2) { s = "Up"; } if (p == 3) { s = "Down"; }
-            if (p == 4) { s = "A"; } if (p == 5) { s = "B"; } if (p == 6) { s = "Select"; } if (p == 7) { s = "Start"; }
-            if (w == 12 && p == 8) { s = "X"; }        // SNES
-            if (w == 12 && p == 9) { s = "Y"; } if (w == 12 && p == 10) { s = "L"; } if (w == 12 && p == 11) { s = "R"; }
-            if (w == 48 || w == 17) {
-                let nb: int = 16;
-                if (w == 17) { nb = 1; }
-                if (p >= nb) {
-                    let a: int = (p - nb) / 8;
-                    let axis: char* = "LX";
-                    if (a == 1) { axis = "LY"; } if (a == 2) { axis = "RX"; } if (a == 3) { axis = "RY"; }
-                    if (w == 17) { axis = "X"; if (a == 1) { axis = "Y"; } }
-                    s = this.numbered(axis, (p - nb) % 8);
-                }
-                else if (w == 17) { s = "SW"; }
-                else if (p >= 4) {
-                    s = "Cross";
-                    if (p == 5) { s = "Circle"; } if (p == 6) { s = "Square"; } if (p == 7) { s = "Tri"; }
-                    if (p == 8) { s = "L1"; } if (p == 9) { s = "R1"; } if (p == 10) { s = "L2"; } if (p == 11) { s = "R2"; }
-                    if (p == 12) { s = "Select"; } if (p == 13) { s = "Start"; } if (p == 14) { s = "L3"; } if (p == 15) { s = "R3"; }
-                }
-            }
-            if (w == 16) { if (p < 10) { s = this.numbered("K", p); } else { s = "KA"; if (p == 11) { s = "KB"; } if (p == 12) { s = "KC"; } if (p == 13) { s = "KD"; } if (p == 14) { s = "KE"; } if (p == 15) { s = "KF"; } } }
-        }
-        if (k == M.KBD) { if (p < 8) { s = this.numbered("D", p); } else { s = "DOWN"; } }
         if (k == M.SCREEN) {
             if (p < 6) { s = this.numbered("X", p); }
             else if (p < 12) { s = this.numbered("Y", p - 6); }
@@ -93,15 +66,6 @@
         let s: char* = M.pinName(k, p);
         if (M.isDigital(k)) { s = M.digitalPinName(k, p); }
         if (M.isBlock(k)) { s = this.blockPin(k, p, this.bitsOf(i)); }
-        if (k == M.PAD && p >= 4 && M.padType(this.parts.data[i].val) == 2) {
-            s = "B1";
-            if (p == 5) { s = "B2"; } if (p == 6) { s = "B3"; } if (p == 7) { s = "B4"; } if (p == 8) { s = "B5"; }
-            if (p == 9) { s = "B6"; } if (p == 10) { s = "Start"; } if (p == 11) { s = "Coin"; }
-        }
-        if (k == M.SUB) {
-            let d: Ch.ChipDef* = this.lib.find(this.parts.data[i].cid);
-            if (d != nullptr && p < d.pins) { s = d.labels.data + p * 12; }
-        }
         return s;
     }
 

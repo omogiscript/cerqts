@@ -8,7 +8,7 @@
         this.last = now;
         if (dt > 50000000) { dt = 50000000; }
         this.prepare();
-        this.padKeys(win);
+        this.boundKeys(win);
         this.rig.tick(dt, &this.flat, &this.flatW);
         if (this.insideOpen) { this.insideFrame(win, pen); return; }
 
@@ -107,19 +107,10 @@
                 if (k == M.REG8) { name = "REG"; } if (k == M.ADD8) { name = "ADD"; } if (k == M.CNT8) { name = "COUNT"; }
                 if (k == M.MUX8) { name = "MUX"; } if (k == M.HEXD) { name = "HEX"; } if (k == M.ROM32) { name = "ROM 32K"; }
                 if (k == M.RAM32) { name = "RAM 32K"; } if (k == M.SCREEN || k == M.LCD) { name = ""; }
-                if (k == M.PAD) { name = "PAD"; }
                 if (this.bitsOf(i) > 8) {                    // wide blocks say how wide
                     Io.snprintf(&this.nameBuf as char*, 12, "%s %d", name, this.bitsOf(i));
                     name = &this.nameBuf as char*;
                 }
-                if (k == M.PAD) {
-                    let t: int = M.padType(this.parts.data[i].val);
-                    name = "PAD";
-                    if (t == 1) { name = "SNES"; } if (t == 2) { name = "ARCADE"; } if (t == 3) { name = "D-PAD"; }
-                    if (t == 4) { name = "KEYPAD"; } if (t == 5) { name = "PAD 2"; }
-                    if (t == 6) { name = "PS PAD"; } if (t == 7) { name = "STICK"; }
-                }
-                if (k == M.KBD) { name = "KEYS"; }
                 if (k == M.SW) { name = "SW"; } if (k == M.KEY) { name = this.keyName(this.parts.data[i].lbl0); } if (k == M.LAMP) { name = "LAMP"; } if (k == M.RAM) { name = "RAM"; }
                 let own: char[12];
                 if (k == M.PIN || Lg.isProgramMemory(k)) {
@@ -227,11 +218,7 @@
                 fmtVal(k, this.parts.data[i].val as double, &t as char*);
                 pen.text(x - w, y + h + 4.0, &t as char*, 0xB0B4C8FF);
             }
-            if (k == M.PAD && M.padSticks(M.padType(this.parts.data[i].val)) > 0) {
-                this.drawStick(pen, x, y + this.stickY(i, 0) * z, z, this.parts.data[i].pos, this.parts.data[i].posY);
-                if (M.padSticks(M.padType(this.parts.data[i].val)) == 2) { this.drawStick(pen, x, y + this.stickY(i, 1) * z, z, this.parts.data[i].rx, this.parts.data[i].ry); }
-            }
-            else if (M.isBlock(k) && this.rig.running()) { this.drawBlock(pen, i, x, y, z); }
+            if (M.isBlock(k) && this.rig.running()) { this.drawBlock(pen, i, x, y, z); }
             for (let p: int = 0; p < this.pinCount(i); p = p + 1) {
                 let px: float = this.pinX(i * M.SLOTS + p, false);
                 let py: float = this.pinX(i * M.SLOTS + p, true);

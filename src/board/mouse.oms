@@ -1,42 +1,22 @@
 // adding wires and mouse press
     // turn pot i so the wiper follows the mouse along the part
-    // where a pad's stick sits, from the part's centre, and how far it travels (part units)
-    stickY(i: int, side: int) => float {
-        let y: float = 40.0;                                       // the single stick, under its name
-        if (M.padSticks(M.padType(this.parts.data[i].val)) == 2) { y = -60.0; if (side == 1) { y = 60.0; } }
-        return y;
-    }
-    // the stick under the mouse, -1 = none
-    stickAt(i: int, mx: float, my: float) => int {
-        let found: int = -1;
-        if (this.parts.data[i].kind == M.PAD) {
-            let r: float = 30.0 * this.zoom;
-            for (let s: int = 0; s < M.padSticks(M.padType(this.parts.data[i].val)); s = s + 1) {
-                if (near(mx, my, this.sx(this.parts.data[i].x), this.sy(this.parts.data[i].y) + this.stickY(i, s) * this.zoom, r)) { found = s; }
-            }
-        }
-        return found;
-    }
     turnStick(i: int, mx: float, my: float) => void {
         let cy: float = this.sy(this.parts.data[i].y);
-        if (this.parts.data[i].kind == M.PAD) { cy = cy + this.stickY(i, this.stickSide) * this.zoom; }
         let x: float = (mx - this.sx(this.parts.data[i].x)) / (24.0 * this.zoom) * 0.5 + 0.5;
         let y: float = (my - cy) / (24.0 * this.zoom) * 0.5 + 0.5;
         if (x < 0.0) { x = 0.0; } if (x > 1.0) { x = 1.0; }
         if (y < 0.0) { y = 0.0; } if (y > 1.0) { y = 1.0; }
-        if (this.stickSide == 1) { this.parts.data[i].rx = x; this.parts.data[i].ry = y; }
-        else { this.parts.data[i].pos = x; this.parts.data[i].posY = y; }
+        this.parts.data[i].pos = x; this.parts.data[i].posY = y;
     }
     // let go: the stick springs back
     releaseStick(i: int) => void {
-        if (i < (this.parts.len as int) && (this.parts.data[i].kind == M.JOY || this.parts.data[i].kind == M.PAD)) {
+        if (i < (this.parts.len as int) && this.parts.data[i].kind == M.JOY) {
             this.parts.data[i].pos = 0.5; this.parts.data[i].posY = 0.5;
-            this.parts.data[i].rx = 0.5; this.parts.data[i].ry = 0.5;
         }
     }
 
     turnPot(i: int, mx: float, my: float) => void {
-        if (this.parts.data[i].kind == M.JOY || this.parts.data[i].kind == M.PAD) { this.turnStick(i, mx, my); return; }
+        if (this.parts.data[i].kind == M.JOY) { this.turnStick(i, mx, my); return; }
         let t: float = 0.0;
         if (this.parts.data[i].rot % 2 == 0) { t = (mx - this.sx(this.parts.data[i].x)) / (this.halfW(i) * this.zoom); }
         else { t = (my - this.sy(this.parts.data[i].y)) / (this.halfH(i) * this.zoom); }
@@ -147,11 +127,7 @@
         let live: bool = false;
         if (part >= 0 && this.rig.running()) {
             let k: int = this.parts.data[part].kind;
-            live = k == M.BTN || k == M.POT || k == M.SW || k == M.KEY || k == M.JOY || this.stickAt(part, mx, my) >= 0;
-        }
-        if (live) {
-            this.stickSide = 0;
-            if (this.stickAt(part, mx, my) == 1) { this.stickSide = 1; }
+            live = k == M.BTN || k == M.POT || k == M.SW || k == M.KEY || k == M.JOY;
         }
         // any plain click outside the selected group drops it
         if (pin >= 0 || live || (part >= 0 && !this.busClick && !this.marked(part)) || (part < 0 && !this.busClick)) { this.mark.clear(); }

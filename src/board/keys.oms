@@ -93,7 +93,6 @@
     // while running, a key that the circuit uses is not also a shortcut
     keyTaken(win: C.Win*, code: int) => bool {
         if (!this.rig.running()) { return false; }
-        if (!win.ctrlDown() && this.inputUses(code)) { return true; }
         let held: int = this.modsDown(win);
         for (let q: int = 0; q < (this.bound.len as int); q = q + 1) {
             let b: int = this.bound.data[q];

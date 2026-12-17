@@ -51,42 +51,17 @@ const ROM32: int = 35;   // 32 KB: 0..14 A, 15..22 Q
 const RAM32: int = 36;   // 32 KB: 0..14 A, 15..22 D, 23..30 Q, 31 WE
 const SCREEN: int = 37;  // 64 x 64, 4 shades: 0..5 X, 6..11 Y, 12..13 C, 14 WE
 const LCD: int = 38;     // 160 x 144, 4 shades: 0..7 X, 8..15 Y, 16..17 C, 18 WE
-const PAD: int = 39;     // game buttons on the keyboard, 0..7: Right Left Up Down A B Select Start
 
+// 39 and 41 were the built-in gamepad and keyboard: do not reuse (see design/project.oms)
 const KEY: int = 40;     // 0 Q.  a button for one keyboard key: lbl0 = key code, 0 = not set
-const KBD: int = 41;     // the whole keyboard: D0..D7 = character code, DOWN = 1 while the key is held
 const JOY: int = 42;     // analog joystick module: 0 GND, 1 5V, 2 X, 3 Y, 4 SW (to ground when pressed)
-function isBlock(k: int) => bool { return (k >= REG8 && k <= PAD) || k == KBD; }
-// gamepad types, kept in Part.val: 0 classic, 1 SNES, 2 arcade, 3 D-pad, 4 keypad, 5 player two,
-// 6 PS (16 buttons, then LX LY RX RY, 8 bits each), 7 one stick (SW, then X and Y)
-function padButtons(t: int) => int {
-    let n: int = 8;
-    if (t == 1 || t == 2) { n = 12; }
-    if (t == 3) { n = 4; }
-    if (t == 4 || t == 6) { n = 16; }
-    if (t == 7) { n = 1; }
-    return n;
-}
-function padSticks(t: int) => int {
-    let n: int = 0;
-    if (t == 6) { n = 2; }
-    if (t == 7) { n = 1; }
-    return n;
-}
-const PAD_TYPES: int = 8;
-function padType(val: float) => int {
-    let t: int = 0;
-    for (let i: int = 1; i < PAD_TYPES; i = i + 1) { if (val == (i as float)) { t = i; } }
-    return t;
-}
-function padPins(t: int) => int { return padButtons(t) + padSticks(t) * 16; }
+function isBlock(k: int) => bool { return k >= REG8 && k <= LCD; }
 // Register, adder, counter, mux and hex display can be 8, 16 or 32 bits wide; the width is kept in Part.val.
 function sizable(k: int) => bool { return k >= REG8 && k <= HEXD; }
 function widthOf(k: int, val: float) => int {
     let w: int = 8;
     if (sizable(k) && val == 16.0) { w = 16; }
     if (sizable(k) && val == 32.0) { w = 32; }
-    if (k == PAD) { w = padPins(padType(val)); }
     return w;
 }
 // first output pin of a block; parts with no outputs return their pin count
@@ -101,8 +76,6 @@ function outCountW(k: int, w: int) => int {
     let n: int = 0;
     if (k == REG8 || k == CNT8 || k == MUX8) { n = w; }
     if (k == ROM32 || k == RAM32) { n = 8; }
-    if (k == PAD) { n = w; }
-    if (k == KBD) { n = 9; }
     if (k == ADD8) { n = w + 1; }
     return n;
 }
@@ -113,7 +86,6 @@ function pinsW(k: int, w: int) => int {
     if (k == CNT8) { n = w * 2 + 3; }
     if (k == MUX8) { n = w * 3 + 1; }
     if (k == HEXD) { n = w; }
-    if (k == PAD) { n = w; }
     return n;
 }
 // where pin p moves when a block changes from width a to width b, -1 = that bit is gone
@@ -219,8 +191,6 @@ function pins(kind: int) => int {
     if (kind == RAM32) { n = 32; }
     if (kind == SCREEN) { n = 15; }
     if (kind == LCD) { n = 19; }
-    if (kind == PAD) { n = 8; }
-    if (kind == KBD) { n = 9; }
     if (kind == SUB) { n = 0; }       // a chip's pin count comes from its definition
     return n;
 }

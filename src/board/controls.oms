@@ -137,21 +137,19 @@
             this.snapshot();
             this.parts.data[this.sel].rot = (this.parts.data[this.sel].rot + 1) % 4;
         }
-        let pad: bool = this.padOn();              // a running gamepad takes the arrows and Enter
-        if (pad) {
-        } else if (this.sel >= 0) {
+        if (this.sel >= 0) {
             if (this.hit(win, 265)) { this.adjust(1); }           // Up
             if (this.hit(win, 264)) { this.adjust(-1); }          // Down
         } else {                                                   // nothing selected: scroll the view
             if (this.hit(win, 265)) { this.panY = this.panY + 64.0; }
             if (this.hit(win, 264)) { this.panY = this.panY - 64.0; }
         }
-        if (!pad && this.hit(win, 263)) { this.panX = this.panX + 64.0; }     // Left
-        if (!pad && this.hit(win, 262)) { this.panX = this.panX - 64.0; }     // Right
+        if (this.hit(win, 263)) { this.panX = this.panX + 64.0; }     // Left
+        if (this.hit(win, 262)) { this.panX = this.panX - 64.0; }     // Right
         if (this.hit(win, 87)) { this.straight = !this.straight; }    // W: wire style
         if (this.hit(win, 70)) { this.fit(win); }                   // F: show the whole circuit
         if (this.hit(win, 80)) { this.probeMode = !this.probeMode; }   // P
-        if (this.hit(win, 261) || (win.backspace() && !this.inputOn(M.KBD))) {
+        if (this.hit(win, 261) || win.backspace()) {
             if (this.drawMode && this.artSel >= 0) { this.snapshot(); this.removeShape(this.artSel); }
             else { this.erase(); }
         }
@@ -185,7 +183,7 @@
         if (this.hit(win, 78)) { this.step(false); }                    // N: next instruction
         if (this.hit(win, 77)) { this.step(true); }                     // M: next clock edge
         if (this.hit(win, 73)) { this.inspecting = !this.inspecting; }  // I: inspector
-        if (!pad && this.hit(win, 257) && this.sel >= 0) {                  // Enter: type a value
+        if (this.hit(win, 257) && this.sel >= 0) {                  // Enter: type a value
             let k: int = this.parts.data[this.sel].kind;
             if (k == M.RES || k == M.CAP || k == M.XTAL || k == M.REG || k == M.CLK) { this.startTyping(TYPE_VALUE); }
             if (bindable(k)) { this.startTyping(TYPE_KEY); this.note = "Press a key or a combination such as Ctrl+A (Backspace: none, Esc: cancel)"; }

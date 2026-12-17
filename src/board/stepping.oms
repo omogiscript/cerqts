@@ -1,4 +1,4 @@
-// pause, step, gamepad keys
+// pause, step
     togglePause() => void {
         if (!this.rig.running()) { return; }
         if (!this.rig.paused) { this.remember(); }                   // nothing is highlighted until a step
@@ -18,75 +18,4 @@
         if (clock) { if (!this.rig.stepClock(&this.flat)) { this.note = "No Clock part to step"; } }
         else if (this.rig.chip < 0) { this.note = "No chip to step. Use Clock"; }
         else { this.rig.stepInsn(&this.flat); }
-    }
-
-    // is the circuit running with this kind of input block in it
-    inputOn(kind: int) => bool {
-        let on: bool = false;
-        if (this.rig.running()) {
-            for (let r: int = 0; r < this.lg.blockN; r = r + 1) {
-                if (this.lg.blocks.data[r].kind == kind) { on = true; }
-            }
-        }
-        return on;
-    }
-    padOn() => bool { return this.inputOn(M.PAD); }
-
-    // does a gamepad or the keyboard in the running circuit use this key?  Esc always stays with the editor
-    inputUses(code: int) => bool {
-        let used: bool = false;
-        if (this.rig.running() && code != 256) {
-            for (let r: int = 0; r < this.lg.blockN; r = r + 1) {
-                let m: Lg.Block* = this.lg.blocks.data[r];
-                if (m.kind == M.KBD) { used = true; }
-                if (m.kind == M.PAD) {
-                    for (let p: int = 0; p < M.padButtons(m.pad); p = p + 1) { if (padKey(m.pad, p) == code) { used = true; } }
-                    for (let a: int = 0; a < M.padSticks(m.pad) * 2; a = a + 1) { if (stickKey(a, false) == code || stickKey(a, true) == code) { used = true; } }
-                }
-            }
-        }
-        return used;
-    }
-
-    // keys held right now, for every gamepad type and the keyboard
-    padKeys(win: C.Win*) => void {
-        this.boundKeys(win);
-        let live: bool = this.typing == TYPE_NONE && !win.ctrlDown();
-        if (this.padOn()) {
-            for (let r: int = 0; r < this.lg.blockN; r = r + 1) {
-                let m: Lg.Block* = this.lg.blocks.data[r];
-                if (m.kind == M.PAD) {
-                    let bits: int = 0;
-                    for (let p: int = 0; p < M.padButtons(m.pad); p = p + 1) {
-                        if (live && win.keyDown(padKey(m.pad, p))) { bits = bits | (1 << p); }
-                    }
-                    let ax: int[4];
-                    for (let a: int = 0; a < 4; a = a + 1) {
-                        let v: float = 0.5;
-                        if (m.top >= 0 && m.top < (this.parts.len as int)) {          // on the board: the mouse moves it
-                            if (a == 0) { v = this.parts.data[m.top].pos; } if (a == 1) { v = this.parts.data[m.top].posY; }
-                            if (a == 2) { v = this.parts.data[m.top].rx; } if (a == 3) { v = this.parts.data[m.top].ry; }
-                        }
-                        if (live && a < M.padSticks(m.pad) * 2) {
-                            if (win.keyDown(stickKey(a, false))) { v = 0.0; }
-                            if (win.keyDown(stickKey(a, true))) { v = 1.0; }
-                        }
-                        ax[a] = (v * 255.0 + 0.5) as int;
-                    }
-                    this.lg.setPad(r, bits, &ax as int*);
-                }
-            }
-        }
-        if (!this.inputOn(M.KBD)) { this.kbdKey = 0; this.kbdCode = 0; return; }
-        let shift: bool = (this.modsDown(win) & MOD_SHIFT) != 0;
-        if (live) {                                            // the newest key wins
-            for (let c: int = 32; c <= 96; c = c + 1) { if (win.keyPressed(c)) { this.kbdKey = c; } }
-            for (let c: int = 257; c <= 265; c = c + 1) { if (charOf(c, false) != 0 && win.keyPressed(c)) { this.kbdKey = c; } }
-        }
-        let down: int = 0;
-        if (live && this.kbdKey != 0 && win.keyDown(this.kbdKey)) {
-            down = 256;
-            this.kbdCode = charOf(this.kbdKey, shift);
-        }
-        this.lg.press(M.KBD, 0, this.kbdCode | down);          // the code stays after the key is let go
     }

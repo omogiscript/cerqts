@@ -253,3 +253,12 @@ Memory contents: raw bytes in projects/<name>.bin (RAM 256 and ROM 32K).
   chip shows what is on its face, at any depth. Not compiled. Sent, waiting for a run.
   NEXT: (1) Uno face wrong: it should fit like cpu8 (chips/uno_board.chip);
   (2) remove the old built-in Arduino, keep only the composite (aggregate) Uno.
+
+  cerqts-gamepads.patch (17 Dec, on b88c243): built-in gamepads (kind 39) and Keyboard
+  (41) REMOVED; old saved ones load as unwired lamps. Replaced by project "gamepads"
+  (examples/gamepads.omni) with sub-projects chips/gamepads.<name>.chip: classic, snes,
+  arcade, dpad, keypad, player2, ps, stick, keyboard. All basic parts (buttons with key
+  bindings, resistors, pots, OR gates), wired to chip pins, clickable on the face.
+  Pads need 5V and GND. PS / stick axes are analog (mouse on pots, no stick keys).
+  Keyboard: letters, digits, Enter, arrows (no Space, Shift or Backspace). Joystick part
+  kept. Not compiled. Sent, waiting for a run.

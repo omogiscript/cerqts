@@ -32,61 +32,6 @@ const MOD_SHIFT: int = 2048;
 const MOD_ALT: int = 4096;
 function baseKey(code: int) => int { return code & 1023; }
 function modsOf(code: int) => int { return code & (MOD_CTRL | MOD_SHIFT | MOD_ALT); }
-// the keyboard key behind pin p of a gamepad type (GLFW codes)
-function padKey(t: int, p: int) => int {
-    let k: int = 0;
-    if (p == 0) { k = 262; } if (p == 1) { k = 263; } if (p == 2) { k = 265; } if (p == 3) { k = 264; }     // arrows
-    if (t == 0 || t == 1) {
-        if (p == 4) { k = 90; } if (p == 5) { k = 88; } if (p == 6) { k = 67; } if (p == 7) { k = 257; }    // Z X C Enter
-        if (p == 8) { k = 65; } if (p == 9) { k = 83; } if (p == 10) { k = 81; } if (p == 11) { k = 87; }   // A S Q W
-    }
-    if (t == 2) {
-        if (p == 4) { k = 90; } if (p == 5) { k = 88; } if (p == 6) { k = 67; }                             // Z X C
-        if (p == 7) { k = 65; } if (p == 8) { k = 83; } if (p == 9) { k = 68; }                             // A S D
-        if (p == 10) { k = 257; } if (p == 11) { k = 53; }                                                  // Enter, 5
-    }
-    if (t == 4) { if (p < 10) { k = 48 + p; } else { k = 55 + p; } }                                        // 0-9, A-F
-    if (t == 6) {
-        if (p == 4) { k = 90; } if (p == 5) { k = 88; } if (p == 6) { k = 67; } if (p == 7) { k = 86; }     // Z X C V
-        if (p == 8) { k = 81; } if (p == 9) { k = 69; } if (p == 10) { k = 49; } if (p == 11) { k = 51; }   // Q E 1 3
-        if (p == 12) { k = 53; } if (p == 13) { k = 257; } if (p == 14) { k = 70; } if (p == 15) { k = 72; } // 5 Enter F H
-    }
-    if (t == 7) { k = 0; if (p == 0) { k = 70; } }                                                          // F
-    if (t == 5) {
-        if (p == 0) { k = 76; } if (p == 1) { k = 74; } if (p == 2) { k = 73; } if (p == 3) { k = 75; }     // L J I K
-        if (p == 4) { k = 78; } if (p == 5) { k = 77; } if (p == 6) { k = 85; } if (p == 7) { k = 79; }     // N M U O
-    }
-    return k;
-}
-
-// the key that pushes an axis to one end: axis 0..3 = LX LY RX RY, high = right or down
-function stickKey(axis: int, high: bool) => int {
-    let k: int = 65;                                              // A D W S, then J L I K
-    if (axis == 0 && high) { k = 68; }
-    if (axis == 1) { k = 87; if (high) { k = 83; } }
-    if (axis == 2) { k = 74; if (high) { k = 76; } }
-    if (axis == 3) { k = 73; if (high) { k = 75; } }
-    return k;
-}
-
-// the character a key types, 0 = none.  Up 17, Down 18, Left 19, Right 20
-function charOf(k: int, shift: bool) => int {
-    let c: int = 0;
-    if (k >= 32 && k <= 96) {
-        c = k;
-        if (k >= 65 && k <= 90 && !shift) { c = k + 32; }
-        if (shift) {
-            if (k >= 48 && k <= 57) { let sym: char* = ")!@#$%^&*("; c = sym[k - 48] as int; }
-            if (k == 39) { c = 34; } if (k == 44) { c = 60; } if (k == 45) { c = 95; } if (k == 46) { c = 62; }
-            if (k == 47) { c = 63; } if (k == 59) { c = 58; } if (k == 61) { c = 43; } if (k == 91) { c = 123; }
-            if (k == 92) { c = 124; } if (k == 93) { c = 125; } if (k == 96) { c = 126; }
-        }
-    }
-    if (k == 257) { c = 13; } if (k == 258) { c = 9; } if (k == 259) { c = 8; }
-    if (k == 265) { c = 17; } if (k == 264) { c = 18; } if (k == 263) { c = 19; } if (k == 262) { c = 20; }
-    return c;
-}
-
 // can this part be given a key?  (KEY: parts saved before buttons had keys)
 function bindable(k: int) => bool { return k == M.BTN || k == M.SW || k == M.KEY || k == M.JOY; }
 const TYPE_SHAPE: int = 9;      // text on the drawing
@@ -134,7 +79,6 @@ struct Board {
     facePot: int = -1;           // face pot being turned (index into flat)
     facePotX: float = 0.0;       // its centre on screen
     potDrag: int = -1;           // pot or stick being turned by the mouse (run mode)
-    stickSide: int = 0;          // which stick of a pad is held: 0 left, 1 right
     probeMode: bool = false;
     helpOpen: bool = false;      // the help window is showing
     straight: bool = false;      // W: wires as straight lines instead of right angles
@@ -191,8 +135,6 @@ struct Board {
     prevRam: u8[2048];           // the same for SRAM (0x100-0x8FF)
     sramOpen: bool = false;      // the inspector shows SRAM instead of the CPU
     sramRow: int = 0;            // first SRAM row on screen, 8 bytes per row
-    kbdKey: int = 0;             // Keyboard part: the key being sent
-    kbdCode: int = 0;            // and its character code
     typing: int = 0;             // TYPE_*; while not 0 the keyboard goes to the text box, not to shortcuts
     text: char[64];
     textLen: int = 0;

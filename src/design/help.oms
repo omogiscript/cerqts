@@ -17,8 +17,6 @@ function partName(k: int) => char* {
     if (k == M.MUX8) { s = "Mux"; } if (k == M.HEXD) { s = "Hex display"; } if (k == M.ROM32) { s = "ROM 32K"; }
     if (k == M.RAM32) { s = "RAM 32K"; } if (k == M.SCREEN) { s = "Screen 64x64"; }
     if (k == M.LCD) { s = "Screen 160x144"; }
-    if (k == M.PAD) { s = "Gamepad"; }
-    if (k == M.KBD) { s = "Keyboard"; }
     if (k == M.JOY) { s = "Joystick"; }
     if (k == M.KEY) { s = "Key"; }
     return s;
@@ -66,9 +64,7 @@ function brief(k: int) => char* {
     if (k == M.SCREEN) { s = "WE rising draws shade C at X, Y."; }
     if (k == M.LCD) { s = "160x144, 4 shades. WE rising draws shade C at X, Y."; }
     if (k == M.KEY) { s = "1 while its key or the mouse is held. Enter picks the key."; }
-    if (k == M.PAD) { s = "Plays from the keyboard: arrows, Z X C, Enter."; }
     if (k == M.JOY) { s = "Drag in Run. X, Y: analog volts. SW: bind a key."; }
-    if (k == M.KBD) { s = "D0..D7: character code. DOWN: 1 while held."; }
     return s;
 }
 

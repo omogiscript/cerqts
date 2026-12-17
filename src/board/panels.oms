@@ -9,19 +9,6 @@
         }
     }
 
-    // a palette button for one gamepad type; a placed pad keeps its type
-    padTool(win: C.Win*, pen: C.Pen2D*, y: float, label: char*, t: int) => void {
-        if (y + 32.0 > this.palBottom) { this.palBottom = y + 32.0; }
-        let top: float = y - this.palScroll;
-        if (top >= 122.0) {
-            if (win.mx >= 10.0 && win.mx < 120.0 && win.my >= top && win.my < top + 32.0) { this.hoverKind = M.PAD; }
-            if (button(win, pen, 10.0, top, 110.0, label) && !this.helpOpen) {
-                this.add(M.PAD, win);
-                this.parts.data[this.sel].val = t as float;
-            }
-        }
-    }
-
     tip(win: C.Win*, pen: C.Pen2D*, title: char*, text: char*) => void {
         let w: float = pen.textWidth(text, 1.0);
         if (pen.textWidth(title, 1.0) > w) { w = pen.textWidth(title, 1.0); }
@@ -140,15 +127,6 @@
             this.tool(win, pen, 318.0, "RAM 32K", M.RAM32);
             this.tool(win, pen, 350.0, "Screen 64", M.SCREEN);
             this.tool(win, pen, 382.0, "Screen GB", M.LCD);
-            this.padTool(win, pen, 414.0, "Gamepad", 0);
-            this.padTool(win, pen, 446.0, "SNES pad", 1);
-            this.padTool(win, pen, 478.0, "Arcade pad", 2);
-            this.padTool(win, pen, 510.0, "D-pad", 3);
-            this.padTool(win, pen, 542.0, "Keypad", 4);
-            this.padTool(win, pen, 574.0, "Player 2 pad", 5);
-            this.padTool(win, pen, 606.0, "PS pad", 6);
-            this.padTool(win, pen, 638.0, "Stick pad", 7);
-            this.tool(win, pen, 670.0, "Keyboard", M.KBD);
         } else {
             if (this.lib.count == 0) { pen.text(10.0, 132.0, "No chips yet", 0x666A7AFF); }
             let pick: int = -1;

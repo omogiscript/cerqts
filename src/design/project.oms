@@ -34,6 +34,13 @@ function readCircuit(root: J.JsonValue*, parts: L.List<M.Part>*, wires: L.List<M
             }
         }
     }
+    // old built-in gamepads (39) and keyboards (41): now an unwired lamp, so indexes stay the same
+    let gone: L.List<int>;
+    for (let i: u64 = 0; i < parts.len; i = i + 1) {
+        let old: int = 0;
+        if (parts.data[i].kind == 39 || parts.data[i].kind == 41) { old = 1; parts.data[i].kind = M.LAMP; parts.data[i].val = 0.0; }
+        gone.push(old);
+    }
     let ws: J.JsonValue* = root.get("wires");
     if (ws != nullptr) {
         for (let i: u64 = 0; i < ws.length(); i = i + 1) {
@@ -45,7 +52,8 @@ function readCircuit(root: J.JsonValue*, parts: L.List<M.Part>*, wires: L.List<M
                 w.b = v.at(2).asNum(0.0) as int;
                 w.bp = v.at(3).asNum(0.0) as int;
                 let n: int = parts.len as int;
-                if (w.a >= 0 && w.a < n && w.b >= 0 && w.b < n && w.ap >= 0 && w.ap < M.SLOTS && w.bp >= 0 && w.bp < M.SLOTS) { wires.push(w); }
+                if (w.a >= 0 && w.a < n && w.b >= 0 && w.b < n && w.ap >= 0 && w.ap < M.SLOTS && w.bp >= 0 && w.bp < M.SLOTS
+                    && gone.data[w.a] == 0 && gone.data[w.b] == 0) { wires.push(w); }
             }
         }
     }
