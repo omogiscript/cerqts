@@ -25,7 +25,7 @@ const MAX_METERS: int = 16;       // servos and buzzers that can follow a pin at
 const MAX_SIDES: int = 3;         // AVR chips that can run beside the first one
 
 // an extra AVR chip: its own core and program, on the same circuit and the same time.
-// Devices that decode pin edges, the serial monitor and T stay with the first chip.
+// Devices that decode pin edges stay with the first chip.
 struct Side {
     sess: Sess.Session;
     part: int = -1;
@@ -262,6 +262,15 @@ struct Rig {
             n = n + 1;
         }
         this.sides = n;
+    }
+
+    // the session whose serial port part i uses: its own if it is an extra chip, else the first chip's
+    sessFor(i: int) => Sess.Session* {
+        for (let j: int = 0; j < this.sides; j = j + 1) {
+            let s: Side* = this.side[j];
+            if (s.part == i) { return &s.sess; }
+        }
+        return &this.sess;
     }
 
     // the core running part i, nullptr when it is not a running chip
@@ -781,6 +790,7 @@ struct Rig {
                 let up: bool = this.chipLive(s.part);
                 if (up && !s.live) {
                     sc.reset();
+                    s.sess.seen = 0;                         // its serial count starts again
                     s.target = 0; s.owed = 0;
                     for (let p: int = 0; p < 32; p = p + 1) { s.lastIn[p] = -1; s.hiPrev[p] = 0; }
                 }
@@ -831,6 +841,10 @@ struct Rig {
         }
         this.updateParts();
         this.sess.pumpSerial();
+        for (let j: int = 0; j < this.sides; j = j + 1) {
+            let s: Side* = this.side[j];
+            if (s.sess.running) { s.sess.pumpSerial(); }
+        }
     }
 
     setPaused(on: bool) => void {

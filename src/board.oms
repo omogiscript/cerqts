@@ -19,6 +19,7 @@ module Pj = import "project.oms";
 module Help = import "help.oms";
 module F = import "face.oms";
 module Cpu = import "avr/cpu.oms";
+module Sess = import "session.oms";
 
 function near(ax: float, ay: float, bx: float, by: float, r: float) => bool {
     return (ax - bx) * (ax - bx) + (ay - by) * (ay - by) <= r * r;
@@ -1400,7 +1401,7 @@ struct Board {
                 for (let n: int = 0; n <= this.textLen; n = n + 1) {
                     let b: int = 10;                               // the line ends with a newline
                     if (n < this.textLen) { b = this.text[n] as int; }
-                    if (sent) { sent = this.rig.sess.cpu.serialSend(b); }
+                    if (sent) { sent = this.rig.sessFor(this.sel).cpu.serialSend(b); }
                 }
                 if (!sent) { this.note = "The chip's receive buffer is full"; }
             }
@@ -1587,17 +1588,24 @@ struct Board {
         if (win.keyPressed(84) && this.rig.running()) { this.startTyping(TYPE_SERIAL); }   // T
     }
 
-    // which chip Code edits: the selected Uno or ATmega, counted in the order they were placed, else 1
-    chipNumber() => int {
-        if (this.sel < 0 || this.sel >= (this.parts.len as int)) { return 1; }
-        let k: int = this.parts.data[this.sel].kind;
-        if (k != M.UNO && k != M.ATMEGA) { return 1; }
+    // 1 to 4 for an Uno or ATmega, counted in the order they were placed; 0 for anything else
+    numberOf(at: int) => int {
+        if (at < 0 || at >= (this.parts.len as int)) { return 0; }
+        let k: int = this.parts.data[at].kind;
+        if (k != M.UNO && k != M.ATMEGA) { return 0; }
         let n: int = 1;
-        for (let i: int = 0; i < this.sel; i = i + 1) {
+        for (let i: int = 0; i < at; i = i + 1) {
             let other: int = this.parts.data[i].kind;
             if (other == M.UNO || other == M.ATMEGA) { n = n + 1; }
         }
-        if (n > 4) { n = 1; }
+        if (n > 4) { n = 0; }
+        return n;
+    }
+
+    // which chip Code edits: the selected one, else 1
+    chipNumber() => int {
+        let n: int = this.numberOf(this.sel);
+        if (n == 0) { n = 1; }
         return n;
     }
 
@@ -2343,6 +2351,11 @@ struct Board {
                     pen.text(x - w, y + h + 4.0, &t as char*, 0xB0B4C8FF);
                 }
             }
+            if ((k == M.UNO || k == M.ATMEGA) && this.numberOf(i) > 0) {   // which sketch is whose
+                let tag: char[16];
+                Io.snprintf(&tag as char*, 16, "chip %d", this.numberOf(i));
+                pen.text(x - w, y - h - 18.0, &tag as char*, 0xFFD54FFF);
+            }
             if (k == M.ATMEGA || k == M.XTAL || k == M.REG) {
                 pen.text(x - 18.0, y - 6.0, label, 0xFFFFFFFF);
                 if (k == M.ATMEGA && this.rig.running()) {
@@ -2574,16 +2587,20 @@ struct Board {
         // serial monitor: last 6 complete lines, then the line being received
         if (this.rig.running()) {
             let top: float = wy - 8.0 - 7.0 * 14.0;
-            pen.text(140.0, top - 16.0, "Serial", 0x9A9AB0FF);
-            let n: int = this.rig.sess.lineN;
+            let port: Sess.Session* = this.rig.sessFor(this.sel);   // the selected chip, else the first
+            let title: char[32];
+            Io.snprintf(&title as char*, 32, "Serial");
+            if (port != &this.rig.sess) { Io.snprintf(&title as char*, 32, "Serial - chip %d", this.chipNumber()); }
+            pen.text(140.0, top - 16.0, &title as char*, 0x9A9AB0FF);
+            let n: int = port.lineN;
             for (let k: int = 0; k < 6; k = k + 1) {
                 let idx: int = n - 6 + k;
                 if (idx >= 0) {
-                    let s: char* = (&this.rig.sess.lines as char*) + (idx % 8) * 64;
+                    let s: char* = (&port.lines as char*) + (idx % 8) * 64;
                     pen.text(140.0, top + (k as float) * 14.0, s, 0x7CFC9AFF);
                 }
             }
-            pen.text(140.0, top + 6.0 * 14.0, &this.rig.sess.line as char*, 0x5E9A70FF);
+            pen.text(140.0, top + 6.0 * 14.0, &port.line as char*, 0x5E9A70FF);
         }
         let status: char[160];
         Io.snprintf(&status as char*, 160, "Firmware: %s", this.fw);
