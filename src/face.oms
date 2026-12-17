@@ -168,6 +168,27 @@ function drawPixels(pen: C.Pen2D*, mem: u8*, ox: float, oy: float, s: float) => 
     }
 }
 
+// the 160 x 144 screen, top left at ox,oy, s screen pixels each. mem may be nullptr (blank)
+function drawLcd(pen: C.Pen2D*, mem: u8*, ox: float, oy: float, s: float) => void {
+    pen.fillRect(ox, oy, 160.0 * s, 144.0 * s, 0x9BBC0FFF);
+    if (mem == nullptr) { return; }
+    for (let row: int = 0; row < 144; row = row + 1) {
+        let start: int = 0;
+        for (let cx: int = 1; cx <= 160; cx = cx + 1) {
+            let c: int = mem[row * 160 + start] as int;
+            let same: bool = false;
+            if (cx < 160) { same = (mem[row * 160 + cx] as int) == c; }
+            if (!same) {
+                let col: u32 = 0x8BAC0FFF;
+                if (c == 2) { col = 0x306230FF; }
+                if (c == 3) { col = 0x0F380FFF; }
+                if (c != 0) { pen.fillRect(ox + (start as float) * s, oy + (row as float) * s, ((cx - start) as float) * s, s, col); }
+                start = cx;
+            }
+        }
+    }
+}
+
 // a hex readout centred at x,y; value -1 = not running
 function drawHex(pen: C.Pen2D*, x: float, y: float, z: float, value: int) => void {
     pen.fillRoundRect(x - 18.0 * z, y - 8.0 * z, 36.0 * z, 16.0 * z, 3.0, 0x0E1016FF);

@@ -94,6 +94,7 @@ function baseHalfW(k: int) => float {
     if (k == M.SUB) { w = 44.0; }
     if (M.isBlock(k)) { w = 44.0; }
     if (k == M.SCREEN) { w = 84.0; }
+    if (k == M.LCD) { w = 100.0; }
     return w;
 }
 function baseHalfH(k: int) => float {
@@ -627,6 +628,17 @@ struct Board {
             else if (p < 23) { s = this.numbered("D", p - 15); }
             else if (p < 31) { s = this.numbered("Q", p - 23); }
             else { s = "WE"; }
+        }
+        if (k == M.LCD) {
+            if (p < 8) { s = this.numbered("X", p); }
+            else if (p < 16) { s = this.numbered("Y", p - 8); }
+            else if (p < 18) { s = this.numbered("C", p - 16); }
+            else { s = "WE"; }
+        }
+        if (k == M.PAD) {
+            s = "Right";
+            if (p == 1) { s = "Left"; } if (p == 2) { s = "Up"; } if (p == 3) { s = "Down"; }
+            if (p == 4) { s = "A"; } if (p == 5) { s = "B"; } if (p == 6) { s = "Select"; } if (p == 7) { s = "Start"; }
         }
         if (k == M.SCREEN) {
             if (p < 6) { s = this.numbered("X", p); }
@@ -1553,15 +1565,17 @@ struct Board {
             this.snapshot();
             this.parts.data[this.sel].rot = (this.parts.data[this.sel].rot + 1) % 4;
         }
-        if (this.sel >= 0) {
+        let pad: bool = this.padOn();              // a running gamepad takes the arrows and Enter
+        if (pad) {
+        } else if (this.sel >= 0) {
             if (win.keyPressed(265)) { this.adjust(1); }           // Up
             if (win.keyPressed(264)) { this.adjust(-1); }          // Down
         } else {                                                   // nothing selected: scroll the view
             if (win.keyPressed(265)) { this.panY = this.panY + 64.0; }
             if (win.keyPressed(264)) { this.panY = this.panY - 64.0; }
         }
-        if (win.keyPressed(263)) { this.panX = this.panX + 64.0; }     // Left
-        if (win.keyPressed(262)) { this.panX = this.panX - 64.0; }     // Right
+        if (!pad && win.keyPressed(263)) { this.panX = this.panX + 64.0; }     // Left
+        if (!pad && win.keyPressed(262)) { this.panX = this.panX - 64.0; }     // Right
         if (win.keyPressed(87)) { this.straight = !this.straight; }    // W: wire style
         if (win.keyPressed(70)) { this.fit(win); }                   // F: show the whole circuit
         if (win.keyPressed(80)) { this.probeMode = !this.probeMode; }   // P
@@ -1580,7 +1594,7 @@ struct Board {
         if (win.keyPressed(78)) { this.step(false); }                    // N: next instruction
         if (win.keyPressed(77)) { this.step(true); }                     // M: next clock edge
         if (win.keyPressed(73)) { this.inspecting = !this.inspecting; }  // I: inspector
-        if (win.keyPressed(257) && this.sel >= 0) {                  // Enter: type a value
+        if (!pad && win.keyPressed(257) && this.sel >= 0) {                  // Enter: type a value
             let k: int = this.parts.data[this.sel].kind;
             if (k == M.RES || k == M.CAP || k == M.XTAL || k == M.REG || k == M.CLK) { this.startTyping(TYPE_VALUE); }
             if (k == M.PIN) { this.startTyping(TYPE_LABEL); }
@@ -1632,7 +1646,9 @@ struct Board {
     drawBlock(pen: C.Pen2D*, i: int, x: float, y: float, z: float) => void {
         let m: Lg.Block* = this.lg.blockFor(i);
         if (m != nullptr) {
-            if (m.kind == M.SCREEN) {
+            if (m.kind == M.LCD) {
+                F.drawLcd(pen, m.mem, x - 80.0 * z, y - 72.0 * z, z);
+            } else if (m.kind == M.SCREEN) {
                 F.drawPixels(pen, m.mem, x - 64.0 * z, y - 64.0 * z, 2.0 * z);
             } else {
                 let v: int = this.lg.value(m);
@@ -2076,10 +2092,14 @@ struct Board {
                 Ch.unpackLabel(d.parts.data[j].lbl0, d.parts.data[j].lbl1, 0, &own as char*);
                 if (d.parts.data[j].lbl0 != 0) { name = &own as char*; }
             }
-            if (k != M.SCREEN && k != M.HEXD) { pen.text(x - pen.textWidth(name, 1.0) / 2.0, y - 6.0, name, 0xE8ECF8FF); }
-            if (k == M.HEXD || k == M.SCREEN || (M.isBlock(k) && on)) {
+            if (k != M.SCREEN && k != M.LCD && k != M.HEXD) { pen.text(x - pen.textWidth(name, 1.0) / 2.0, y - 6.0, name, 0xE8ECF8FF); }
+            if (k == M.HEXD || k == M.SCREEN || k == M.LCD || (M.isBlock(k) && on)) {
                 let m: Lg.Block* = this.lg.blockAt(child);
-                if (k == M.SCREEN) {
+                if (k == M.LCD) {
+                    let mem: u8* = nullptr;
+                    if (on && m != nullptr) { mem = m.mem; }
+                    F.drawLcd(pen, mem, x - 80.0 * z, y - 72.0 * z, z);
+                } else if (k == M.SCREEN) {
                     let mem: u8* = nullptr;
                     if (on && m != nullptr) { mem = m.mem; }
                     F.drawPixels(pen, mem, x - 64.0 * z, y - 64.0 * z, 2.0 * z);
@@ -2183,6 +2203,33 @@ struct Board {
         else { this.rig.stepInsn(&this.flat); }
     }
 
+    // is the circuit running with a gamepad in it
+    padOn() => bool {
+        if (!this.rig.running()) { return false; }
+        for (let r: int = 0; r < this.lg.blockN; r = r + 1) {
+            let m: Lg.Block* = this.lg.blocks[r];
+            if (m.kind == M.PAD) { return true; }
+        }
+        return false;
+    }
+
+    // keys held right now: arrows, Z = A, X = B, C = Select, Enter = Start
+    padKeys(win: C.Win*) => void {
+        if (!this.padOn()) { return; }
+        let bits: int = 0;
+        if (this.typing == TYPE_NONE && !win.ctrlDown()) {
+            if (win.keyDown(262)) { bits = bits | 1; }
+            if (win.keyDown(263)) { bits = bits | 2; }
+            if (win.keyDown(265)) { bits = bits | 4; }
+            if (win.keyDown(264)) { bits = bits | 8; }
+            if (win.keyDown(90)) { bits = bits | 16; }
+            if (win.keyDown(88)) { bits = bits | 32; }
+            if (win.keyDown(67)) { bits = bits | 64; }
+            if (win.keyDown(257)) { bits = bits | 128; }
+        }
+        this.lg.press(bits);
+    }
+
     // ---- one frame: input, simulate, draw ----
     frame(win: C.Win*, pen: C.Pen2D*) => void {
         if (this.faceOpen) { this.faceFrame(win, pen); return; }
@@ -2192,6 +2239,7 @@ struct Board {
         this.last = now;
         if (dt > 50000000) { dt = 50000000; }
         this.prepare();
+        this.padKeys(win);
         this.rig.tick(dt, &this.flat, &this.flatW);
         if (this.insideOpen) { this.insideFrame(win, pen); return; }
 
@@ -2268,7 +2316,8 @@ struct Board {
                 if (k == M.TRI) { name = "TRI"; } if (k == M.DFF) { name = "DFF"; } if (k == M.CLK) { name = "CLK"; }
                 if (k == M.REG8) { name = "REG"; } if (k == M.ADD8) { name = "ADD"; } if (k == M.CNT8) { name = "COUNT"; }
                 if (k == M.MUX8) { name = "MUX"; } if (k == M.HEXD) { name = "HEX"; } if (k == M.ROM32) { name = "ROM 32K"; }
-                if (k == M.RAM32) { name = "RAM 32K"; } if (k == M.SCREEN) { name = ""; }
+                if (k == M.RAM32) { name = "RAM 32K"; } if (k == M.SCREEN || k == M.LCD) { name = ""; }
+                if (k == M.PAD) { name = "PAD"; }
                 if (k == M.SW) { name = "SW"; } if (k == M.LAMP) { name = "LAMP"; } if (k == M.RAM) { name = "RAM"; }
                 let own: char[12];
                 if (k == M.PIN) {
@@ -2531,6 +2580,8 @@ struct Board {
             this.tool(win, pen, 286.0, "ROM 32K", M.ROM32);
             this.tool(win, pen, 318.0, "RAM 32K", M.RAM32);
             this.tool(win, pen, 350.0, "Screen 64", M.SCREEN);
+            this.tool(win, pen, 382.0, "Screen GB", M.LCD);
+            this.tool(win, pen, 414.0, "Gamepad", M.PAD);
         } else {
             if (this.lib.count == 0) { pen.text(10.0, 132.0, "No chips yet", 0x666A7AFF); }
             let pick: int = -1;

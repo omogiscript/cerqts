@@ -50,6 +50,8 @@ const HEXD: int = 34;    // 0..7 D, shows the byte
 const ROM32: int = 35;   // 32 KB: 0..14 A, 15..22 Q
 const RAM32: int = 36;   // 32 KB: 0..14 A, 15..22 D, 23..30 Q, 31 WE
 const SCREEN: int = 37;  // 64 x 64, 4 shades: 0..5 X, 6..11 Y, 12..13 C, 14 WE
+const LCD: int = 38;     // 160 x 144, 4 shades: 0..7 X, 8..15 Y, 16..17 C, 18 WE
+const PAD: int = 39;     // game buttons on the keyboard, 0..7: Right Left Up Down A B Select Start
 
 function isBlock(k: int) => bool { return k >= REG8; }
 // first output pin of a block; parts with no outputs return their pin count
@@ -57,12 +59,14 @@ function outStart(k: int) => int {
     let s: int = 0;
     if (k == REG8) { s = 10; } if (k == ADD8) { s = 17; } if (k == CNT8) { s = 11; } if (k == MUX8) { s = 17; }
     if (k == HEXD) { s = 8; } if (k == ROM32) { s = 15; } if (k == RAM32) { s = 23; } if (k == SCREEN) { s = 15; }
+    if (k == LCD) { s = 19; }
     return s;
 }
 function outCount(k: int) => int {
     let n: int = 0;
     if (k == REG8 || k == CNT8 || k == MUX8 || k == ROM32 || k == RAM32) { n = 8; }
     if (k == ADD8) { n = 9; }
+    if (k == PAD) { n = 8; }
     return n;
 }
 
@@ -98,6 +102,8 @@ function pins(kind: int) => int {
     if (kind == ROM32) { n = 23; }
     if (kind == RAM32) { n = 32; }
     if (kind == SCREEN) { n = 15; }
+    if (kind == LCD) { n = 19; }
+    if (kind == PAD) { n = 8; }
     if (kind == SUB) { n = 0; }       // a chip's pin count comes from its definition
     return n;
 }

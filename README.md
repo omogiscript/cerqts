@@ -29,6 +29,10 @@ Build and run `src/main.oms` with the OmniScript engine, from the repository roo
 | Look inside a chip | Live read-only view of its circuit | Works |
 | SRAM viewer | SRAM tab in the inspector | Works |
 
+## Screen and gamepad
+
+Under **Blocks**, **Screen GB** is a 160x144 screen with 4 shades and **Gamepad** turns the keyboard into eight outputs: arrows, Z (A), X (B), C (Select) and Enter (Start). While a circuit with a gamepad runs, the arrows and Enter go to the gamepad instead of scrolling and editing. Neither part can be shown on a chip’s face yet.
+
 ## More than one chip
 
 Place a second Uno or ATmega328P and wire it up. The first chip placed uses the project's sketch. Chips 2 to 4 load `projects/<name>.chip2.hex` (`chip3`, `chip4`), or the first chip’s program if there is no such file. To write a chip’s sketch, select it and press **Code**, then **Build**. With nothing selected, **Code** edits the first chip’s sketch. Each chip is labelled with its number. Select one to see it in the inspector. The serial monitor and **T** follow the selected chip. The servo, buzzer, display, LED strip and shift register work with the first chip only.

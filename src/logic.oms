@@ -460,6 +460,7 @@ struct Logic {
             if (k == M.RAM) { clockPin = 24; }
             if (k == M.RAM32) { clockPin = 31; }
             if (k == M.SCREEN) { clockPin = 14; }
+            if (k == M.LCD) { clockPin = 18; }
             m.next = m.state;
             if (clockPin >= 0) {
                 let c: int = this.read(m.p[clockPin]);
@@ -472,6 +473,11 @@ struct Logic {
                     }
                     if (k == M.RAM) { m.mem[this.bus(m, 0, 8)] = this.bus(m, 8, 8) as u8; any = true; this.touch(r); }
                     if (k == M.RAM32) { m.mem[this.bus(m, 0, 15)] = this.bus(m, 15, 8) as u8; any = true; this.touch(r); }
+                    if (k == M.LCD) {
+                        let px: int = this.bus(m, 0, 8);
+                        let py: int = this.bus(m, 8, 8);
+                        if (px < 160 && py < 144) { m.mem[py * 160 + px] = this.bus(m, 16, 2) as u8; }
+                    }
                     if (k == M.SCREEN) { m.mem[this.bus(m, 6, 6) * 64 + this.bus(m, 0, 6)] = this.bus(m, 12, 2) as u8; }
                 }
                 m.last = c;
@@ -513,6 +519,14 @@ struct Logic {
                 }
             }
             if (more) { this.settle(parts); }
+        }
+    }
+
+    // the buttons held down, one bit each, go to every gamepad
+    press(bits: int) => void {
+        for (let r: int = 0; r < this.blockN; r = r + 1) {
+            let m: Block* = this.blocks[r];
+            if (m.kind == M.PAD && m.state != bits) { m.state = bits; this.touch(r); this.stale = true; }
         }
     }
 

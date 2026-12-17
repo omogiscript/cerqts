@@ -16,6 +16,8 @@ function partName(k: int) => char* {
     if (k == M.REG8) { s = "Register 8"; } if (k == M.ADD8) { s = "Adder 8"; } if (k == M.CNT8) { s = "Counter 8"; }
     if (k == M.MUX8) { s = "Mux 8"; } if (k == M.HEXD) { s = "Hex display"; } if (k == M.ROM32) { s = "ROM 32K"; }
     if (k == M.RAM32) { s = "RAM 32K"; } if (k == M.SCREEN) { s = "Screen 64x64"; }
+    if (k == M.LCD) { s = "Screen 160x144"; }
+    if (k == M.PAD) { s = "Gamepad"; }
     return s;
 }
 
@@ -59,6 +61,8 @@ function brief(k: int) => char* {
     if (k == M.ROM32) { s = "32 KB read-only, loaded from the project's .bin file."; }
     if (k == M.RAM32) { s = "32 KB memory. WE rising writes."; }
     if (k == M.SCREEN) { s = "WE rising draws shade C at X, Y."; }
+    if (k == M.LCD) { s = "160x144, 4 shades. WE rising draws shade C at X, Y."; }
+    if (k == M.PAD) { s = "Arrows, Z = A, X = B, C = Select, Enter = Start."; }
     return s;
 }
 
