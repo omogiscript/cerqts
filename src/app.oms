@@ -116,6 +116,10 @@ struct App {
             Io.snprintf(&dst as char*, 128, "projects/sketches/s_%s/s_%s.ino", name, name);
             let sketch: bool = Fs.exists(&src as char*);
             if (sketch) { ok = ok && Sk.copyFile(&src as char*, &dst as char*); }
+            // the instruction set and program of a user-designed machine
+            Io.snprintf(&src as char*, 128, "examples/%s.asm", name);
+            Io.snprintf(&dst as char*, 128, "projects/%s.asm", name);
+            if (Fs.exists(&src as char*)) { ok = ok && Sk.copyFile(&src as char*, &dst as char*); }
             // memory contents for RAM / ROM parts
             Io.snprintf(&src as char*, 128, "examples/%s.bin", name);
             Io.snprintf(&dst as char*, 128, "projects/%s.bin", name);

@@ -22,3 +22,9 @@ Program:
 
 The screen fills a diagonal line, a few pixels apart at first, then the gaps close.
 The hex display shows OUT. To change the speed, select the clock and press Up or Down.
+
+## Your own instructions
+
+`computer8.asm` names each instruction and holds the program. Edit `projects/computer8.asm` in any text editor, save, then Stop and Run. If you copied this example earlier, copy the `.asm` file into `projects` yourself.
+
+`.op ADD 00000000 nnnnnnnn` means: the instruction `ADD` is these bits, with your number in place of the letters. `.lanes` says where each byte of an instruction goes, to match how your machine is wired.

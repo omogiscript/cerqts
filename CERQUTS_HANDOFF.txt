@@ -1,3 +1,22 @@
+0. WHAT CERQUTS IS (read first; if anything below disagrees, this wins)
+
+An app for building any computing device (console, laptop, phone, or something
+new) from low-level parts upward.
+- A small set of basic parts. Everything bigger is made by combining smaller
+  things into a new part, which can be opened, changed and reused, at any depth.
+- Users can design their own architecture: their own CPU, instruction set and
+  memory layout, not only assemble ready-made parts.
+- The code tools are not limited to Arduino. A user's own CPU needs its own
+  assembler (later perhaps a compiler), defined by the user.
+- Users write and build their own code. The Code view shows ALL code that
+  belongs to the project, not just an Arduino sketch: every chip's sketch, the
+  .asm (instruction set and program), and any later code or definition files.
+  Build, errors and line numbers work for whichever file is open.
+- Arduino/AVR is one ready-made part among others.
+- Built-in blocks (counter, register, screen, gamepad) are shortcuts, not the
+  model. Fast built-in stand-ins are fine if the part can also be built by hand.
+- The Game Boy and PS5 were only examples. No emulators.
+
 CERQUTS - GUIDE AND HANDOFF (17 December 2026)
 
 Paste or attach this at the start of the next chat, together with OMOGISCRIPT_SYNTAX_GUIDE.md.
@@ -107,9 +126,16 @@ Memory contents: raw bytes in projects/<name>.bin (RAM 256 and ROM 32K).
 - Chips are found by file name; renaming a .chip breaks projects using it.
 
 
-7. WHAT NEXT (suggested order)
+7. WHAT NEXT (proposed, user to confirm)
 
-  1. Game Boy work, one stage per patch: (screen and gamepad sent), next the
-     CPU part, then ROM picking.
-  2. A GIF for the README (the user records it).
-  3. Faster logic core and better wire routing, only if they become a problem.
+  cerquts-asm.patch sent, waiting: user-defined assembler (src/asm.oms),
+  projects/<n>.asm -> <n>.bin on Run. NEXT: a file list in the Code view (sketches, .asm) with Build for each.
+
+  BUG: in sketchpad only X reaches the pad; arrows do not (suspect win.keyDown;
+  asked the user for that function).
+  1. Key part (clickable, tied to a keyboard key); gamepad becomes a chip of Keys.
+  2. Remove what stops parts nesting: chip pins, faces and limits (16 chips,
+     32 pins, 32 blocks, 128 parts), wide buses.
+  3. Define-your-own instruction set with an assembler in the Code view, for a
+     CPU the user built.
+  4. Faster logic core, so hand-built machines stay usable.

@@ -17,6 +17,7 @@ module Ch = import "chips.oms";
 module Lg = import "logic.oms";
 module Pj = import "project.oms";
 module Help = import "help.oms";
+module As = import "asm.oms";
 module F = import "face.oms";
 module Cpu = import "avr/cpu.oms";
 module Sess = import "session.oms";
@@ -358,6 +359,7 @@ struct Board {
     nameBuf: char[12];           // label of a numbered pin
     tab: int = 0;                // palette: 0 parts, 1 logic, 2 chips, 3 blocks
     romPath: char[128];          // projects/<name>.bin, contents for RAM parts
+    asmError: char[128];         // why the last assembly failed
     hexPath: char[128];          // projects/<name>.hex, set by the app; used by Run when the file exists
     fw: char* = "built-in demo"; // what the last Run loaded
     note: char* = "";
@@ -1623,10 +1625,23 @@ struct Board {
         return n;
     }
 
+    // projects/<name>.asm, if there is one, becomes projects/<name>.bin before a run
+    buildProgram() => bool {
+        let path: char[128];
+        let n: int = 0;
+        while (n < 127 && this.romPath[n] != 0 as char) { path[n] = this.romPath[n]; n = n + 1; }
+        path[n] = 0 as char;
+        if (n < 3) { return true; }
+        path[n - 3] = 'a'; path[n - 2] = 's'; path[n - 1] = 'm';
+        if (!Fs.exists(&path as char*)) { return true; }
+        return As.assemble(&path as char*, this.romPath, &this.asmError as char*, 128);
+    }
+
     // Run loads projects/<name>.hex when it exists, else the built-in demo
     toggle() => void {
         if (this.rig.running()) { this.rig.stop(); }
         else {
+            if (!this.buildProgram()) { this.note = &this.asmError as char*; return; }
             this.lg.reset();                     // power-on: flip-flops cleared, ROM file re-read
             let ok: bool = false;
             this.note = "";
