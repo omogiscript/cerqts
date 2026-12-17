@@ -446,7 +446,7 @@ struct App {
         if (this.coding) { this.code(win, pen); }
         else {
             this.board.frame(win, pen);
-            if (!this.board.faceOpen) {
+            if (!this.board.faceOpen && !this.board.insideOpen) {
                 if (this.button(win, pen, (win.width() as float) - 104.0, 56.0, 96.0, "Code")) { this.openCode(); }
                 if (this.button(win, pen, (win.width() as float) - 216.0, 56.0, 104.0, "Make chip")) { this.board.makeChip(&this.current as char*); }
                 if (this.button(win, pen, (win.width() as float) - 312.0, 56.0, 88.0, "Shape")) { this.board.openShape(); }

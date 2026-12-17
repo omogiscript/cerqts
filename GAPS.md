@@ -10,6 +10,7 @@
 - (none logged yet)
 
 ## Unverified code (nothing below has been compiled or run)
+- Looking inside a chip was written without an engine. The view is read-only, draws wires as straight lines without bus grouping, and shows 7-segment and other animated analog parts as plain boxes.
 - The inspector panel was written without an engine. It shows top-level parts only, and SRAM is not browsable yet.
 - Chip face displays, and pause / step, were written without an engine. Only parts placed directly in a chip can show on its face, not those of chips nested inside it.
 - Chip shape editor (`face.oms`, hooks in board/chips/app) was written without an engine. Text in a chip drawing does not scale or rotate with the view. LEDs and screens inside a chip are still not shown on its face.

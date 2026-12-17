@@ -56,7 +56,7 @@ struct Logic {
     inst: L.List<M.Part>;       // every part after expanding chips
     topOf: L.List<int>;         // its top-level index, or -1
     stack: L.List<int>;         // instance numbers of the circuit being expanded; after build: analog index of each instance
-    childBase: L.List<int>;     // per top-level part: instance of the first part inside its chip, -1 = none
+    childBase: L.List<int>;     // per instance: instance of the first part inside it, -1 = not a chip
     useHead: L.List<int>;       // first reader entry of each net, -1 = none
     useGate: L.List<int>;       // reader entry: the gate
     useNext: L.List<int>;       // reader entry: next one for the same net
@@ -85,6 +85,7 @@ struct Logic {
         let n: int = this.inst.len as int;
         this.inst.push(p);
         this.topOf.push(top);
+        this.childBase.push(-1);
         for (let k: int = 0; k < M.SLOTS; k = k + 1) { this.uf.push(this.uf.len as int); }
         return n;
     }
@@ -215,13 +216,11 @@ struct Logic {
     build(parts: L.List<M.Part>*, wires: L.List<M.Wire>*, lib: Ch.Library*, flat: L.List<M.Part>*, flatW: L.List<M.Wire>*) => void {
         this.gates.clear(); this.val.clear(); this.ext.clear(); this.head.clear(); this.uf.clear(); this.netOf.clear();
         this.useHead.clear(); this.useGate.clear(); this.useNext.clear();
-        this.topNet.clear(); this.inst.clear(); this.topOf.clear(); this.stack.clear(); flat.clear(); flatW.clear();
+        this.childBase.clear(); this.topNet.clear(); this.inst.clear(); this.topOf.clear(); this.stack.clear(); flat.clear(); flatW.clear();
         this.blockN = 0; this.brN = 0; this.tooBig = false; this.nLamp = 0;
         this.uf.push(0);
         let nTop: int = parts.len as int;
         for (let i: int = 0; i < nTop; i = i + 1) { this.stack.push(this.addInst(parts.data[i], i)); }
-        this.childBase.clear();
-        for (let i: int = 0; i < nTop; i = i + 1) { this.childBase.push(-1); }
         this.connect(wires, 0);
         for (let i: int = 0; i < nTop; i = i + 1) { if (parts.data[i].kind == M.SUB) { this.expand(lib, i, 0); } }
         let total: int = this.inst.len as int;
@@ -364,6 +363,10 @@ struct Logic {
     levelOf(inst: int) => int {
         if (inst < 0) { return 0; }
         return this.read(this.netOf.data[this.root(this.id(inst, 0))]);
+    }
+    netAt(inst: int, pin: int) => int {
+        if (inst < 0 || inst >= (this.inst.len as int)) { return -1; }
+        return this.netOf.data[this.root(this.id(inst, pin))];
     }
     flatOfInst(inst: int) => int {
         let at: int = -1;
