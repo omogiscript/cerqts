@@ -278,3 +278,8 @@ Memory contents: raw bytes in projects/<name>.bin (RAM 256 and ROM 32K).
   (leads, shadows, resistor colour bands, LED glow, Uno and IC details, pads), edged
   wires, outline selection, softer grid. Not changed: app UI, look-inside view,
   drawn chip faces, bus wires. Not compiled. Sent, waiting for a run.
+
+  cerqts-unoface.patch (17 Dec, on 4a50a0d; all earlier patches compile): chips/uno_board.chip
+  has a drawn board face at real size (53.4 x 68.6 mm), D0-D13 right, power and analog left,
+  inner parts inside the outline. Data only, no code change. The composite has no 3V3 pin (built-in does). Sent, waiting for a run.
+  NEXT: after it looks right, remove the built-in Uno (M.UNO) and keep the composite.
