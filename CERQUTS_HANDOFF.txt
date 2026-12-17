@@ -24,7 +24,7 @@ Paste or attach this at the start of the next chat, together with OMOGISCRIPT_SY
 
 1. PROJECT
 
-cerqts: a circuit simulator written in OmniScript, for people building their
+cerqts: a circuit simulator written in Omogiscript, for people building their
 own Arduinos and computers. Arduino is a prebuilt composite, and people can
 build their own bare-metal chips, CPUs and consoles inside the app.
 Repo: github.com/omogiscript/cerqts      Local folder: C:\dev\cerqts

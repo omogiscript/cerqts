@@ -18,7 +18,7 @@ Later: designing your own board around a bare ATmega328P, robot physics, Mega an
 
 ## Where we are
 
-This comes from reading your files and a 14 December copy of `0m0g1/omniscript`. Nothing was compiled or run.
+This comes from reading your files and a 14 December copy of `omogiscript/omogiscript`. Nothing was compiled or run.
 
 | Area | State | What happens to it |
 | --- | --- | --- |

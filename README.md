@@ -1,10 +1,10 @@
 # cerqts
 
-A circuit simulator written in OmniScript, for people building their own Arduinos and computers. Draw a circuit, write a sketch and run both together. The Arduino is a prebuilt part, and you can make your own chips, CPUs and consoles inside the app.
+A circuit simulator written in Omogiscript, for people building their own Arduinos and computers. Draw a circuit, write a sketch and run both together. The Arduino is a prebuilt part, and you can make your own chips, CPUs and consoles inside the app.
 
 ## Running it
 
-Build and run `src/main.oms` with the OmniScript engine, from the repository root (the app looks for `examples/`, `chips/` and `projects/` there). Building sketches needs `arduino-cli`; the app offers to install it.
+Build and run `src/main.oms` with the Omogiscript engine, from the repository root (the app looks for `examples/`, `chips/` and `projects/` there). Building sketches needs `arduino-cli`; the app offers to install it.
 
 ## First circuit
 
