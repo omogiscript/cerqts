@@ -141,6 +141,29 @@ Memory contents: raw bytes in projects/<name>.bin (RAM 256 and ROM 32K).
   cerqts-chip.patch: name is cerqts; chips/cpu8.chip and the plotter example
   that uses it. Sent, waiting for a run.
 
+  cerqts-seethrough.patch: V or "See through" on a placed chip draws its live
+  circuit inside its shape on the main canvas; Up / Down sizes it (Part.see,
+  10th number in the saved part). Sent, waiting for a run.
+
+  cerqts-sizes.patch (after seethrough): mm sizes (model.oms mmW/mmH, 16 units =
+  2.54 mm), Make chip asks Board or Chip (Face.board). Sent, waiting for a run.
+  User wants TRUE SIZE for later export to real boards. Still to do: (3) see-through
+  at true size without resizing the chip (remove Part.see scaling), true-size
+  footprints on a board view; (4) export, needs footprints and copper routing.
+
+  cerqts-truesize.patch (after sizes): see-through no longer resizes; a board
+  shows its parts at 1:1 real size, a chip fits its inside in the package; canvas
+  zoom to 40x. Sent, waiting for a run.
+  Export decision: do NOT build a KiCad inside cerqts. Later, export a KiCad
+  netlist with a footprint name per part; manufacturer swaps and routing stay in KiCad.
+
+  cerqts-draw.patch (after truesize; legs patch dropped): the Shape screen is gone.
+  "Draw" draws on the workspace (Board.art, saved as "art"); Chip pins are the
+  ports; Make chip derives "face". Sent, waiting for a run.
+
+  cerqts-handles.patch (after draw): resize / turn handles on drawn shapes,
+  Shape.ang (10th number). Sent, waiting for a run.
+
   1. Key part (clickable, tied to a keyboard key); gamepad becomes a chip of Keys.
   2. Remove what stops parts nesting: chip pins, faces and limits (16 chips,
      32 pins, 32 blocks, 128 parts), wide buses.

@@ -10,6 +10,7 @@
 - (none logged yet)
 
 ## Limits and notes
+- See-through chips. Chips nested inside show as solid. A board shows real body sizes, but pin positions are the schematic ones squeezed onto the body, not real footprints. Projects saved with a see-through chip do not load that part in older builds.
 - Looking inside a chip. The view is read-only, draws wires without bus grouping, and shows 7-segment and other animated analog parts as plain boxes.
 - The inspector panel. It shows top-level parts only.
 - Chip face displays, and pause / step. Only parts placed directly in a chip can show on its face, not those of chips nested inside it.

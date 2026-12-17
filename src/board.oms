@@ -342,6 +342,7 @@ function clampValue(k: int, v: double) => double {
 const TYPE_NONE: int = 0;
 const TYPE_VALUE: int = 1;       // typing the value of the selected part
 const TYPE_SERIAL: int = 2;      // typing a line to send to the chip
+const TYPE_SHAPE: int = 9;      // text on the drawing
 const TYPE_LABEL: int = 3;       // naming a chip pin
 
 struct Board {
@@ -396,17 +397,37 @@ struct Board {
     palScroll: float = 0.0;      // how far the palette is scrolled
     palBottom: float = 0.0;      // lowest button of the open tab, before scrolling
     face: F.Face;                // this project's look when used as a chip
-    faceEd: F.Editor;
-    faceOpen: bool = false;      // the shape editor is showing
-    facePre: char* = nullptr;    // project text from before the current click, for undo
-    faceLabels: char[384];       // pin names shown in the shape editor
+    art: F.Face;                 // the outline drawn on the workspace (and which parts show on the face)
+    drawMode: bool = false;      // the palette holds the drawing tools
+    artTool: int = 0;            // 0 move, 1 rectangle, 2 line, 3 circle, 4 text
+    artColor: int = 0;
+    artFill: int = 0;
+    artSel: int = -1;            // selected shape
+    artMoving: bool = false;
+    artDrawing: bool = false;
+    artX: float = 0.0;           // grab offset while moving, start corner while drawing
+    artY: float = 0.0;
+    artHandle: int = -1;         // handle being dragged: corner 0..3, line end 0..1, radius 0, 4 = rotate
+    artStart: F.Shape;           // the shape as it was when the handle was grabbed
     insideOpen: bool = false;    // looking inside a placed chip
     insidePath: int[8];          // part index at each level, starting with the top-level chip
     insideDepth: int = 0;
     inPanX: float = 0.0;
     inPanY: float = 0.0;
     inZoom: float = 1.0;
+    inRot: int = 0;              // quarter turns of the circuit being drawn
+    inReal: bool = false;        // drawing a board: parts at their real size
     inFit: bool = false;         // centre the view on the next frame
+    seeHoverInst: int = -1;      // pin under the mouse inside a see-through chip
+    seeHoverPin: int = -1;
+    seeHoverAnalog: bool = false;
+    seeHoverName: char[16];
+    askMake: bool = false;       // Make chip was pressed: asking board or chip
+    makeName: char* = nullptr;
+    makeNote: char[160];
+    inHoverJ: int = -1;          // set by drawInside
+    inHoverP: int = -1;
+    inUnder: int = -1;
     inspecting: bool = false;    // the inspector panel is showing
     prevRegs: int[32];           // registers before the last step, to highlight what changed
     prevRam: u8[2048];           // the same for SRAM (0x100-0x8FF)
@@ -435,9 +456,11 @@ struct Board {
         this.rig.setProbe(-1);
         this.probeMode = false;
         this.helpOpen = false;
-        this.faceOpen = false;
+        this.drawMode = false; this.artSel = -1; this.artTool = 0; this.artMoving = false; this.artDrawing = false;
+        this.askMake = false;
         this.insideOpen = false;
         F.reset(&this.face);
+        F.reset(&this.art);
         this.fw = "built-in demo"; this.note = "";
         this.panX = 300.0; this.panY = 250.0; this.zoom = 1.0;
     }
@@ -461,6 +484,7 @@ struct Board {
             J.pushNum(p, this.parts.data[i].cid as double);
             J.pushNum(p, this.parts.data[i].lbl0 as double);
             J.pushNum(p, this.parts.data[i].lbl1 as double);
+            if (this.parts.data[i].see > 0.0) { J.pushNum(p, this.parts.data[i].see as double); }
             ps.push(p);
         }
         root.set("parts", ps);
@@ -475,6 +499,10 @@ struct Board {
         }
         root.set("wires", ws);
         F.writeFace(&this.face, root);
+        if (this.art.shapes.len > 0 || this.art.spots.len > 0) {
+            this.art.on = true;
+            F.writeFaceAs(&this.art, root, "art");
+        }
         J.stringify(root, out, true);
         root.free();
         CMem.free(root as void*);
@@ -494,6 +522,8 @@ struct Board {
                 this.zoom = J.getNum(root, "zoom", 1.0) as float;
                 Pj.readCircuit(root, &this.parts, &this.wires);
                 F.readFace(&this.face, root);
+                F.readFaceFrom(&this.art, root, "art");
+                this.artSel = -1;
                 this.flatKey = 0;
             }
             root.free();
@@ -737,7 +767,7 @@ struct Board {
         p.kind = kind;
         p.val = M.defaultVal(kind);
         p.pos = 0.5;
-        p.cid = 0; p.lbl0 = 0; p.lbl1 = 0;
+        p.cid = 0; p.lbl0 = 0; p.lbl1 = 0; p.see = 0.0;
         p.x = ((win.width() as float) * 0.5 - this.panX) / this.zoom;
         p.y = ((win.height() as float) * 0.5 - this.panY) / this.zoom;
         this.parts.push(p);
@@ -750,8 +780,132 @@ struct Board {
         this.parts.data[this.sel].cid = cid;
     }
 
+    // ---- real sizes ----
+    // body size of part i in mm, unrotated; 0 = no real size
+    mmOf(k: int, cid: int, wantH: bool) => float {
+        let v: float = M.mmW(k);
+        if (wantH) { v = M.mmH(k); }
+        if (k == M.SUB) {
+            v = 0.0;
+            let d: Ch.ChipDef* = this.lib.find(cid);
+            if (d != nullptr) {
+                let half: float = F.dipHalfW(d.pins);
+                if (wantH) { half = F.dipHalfH(d.pins); }
+                if (d.face.on) {
+                    half = d.face.w;
+                    if (wantH) { half = d.face.h; }
+                }
+                v = half * 2.0 / M.UNITS_PER_MM;
+            }
+        }
+        return v;
+    }
+    realMm(i: int, wantH: bool) => float { return this.mmOf(this.parts.data[i].kind, this.parts.data[i].cid, wantH); }
+
+    // half size of part i on a board, in part units, after rotation
+    realHalf(i: int, wantY: bool) => float {
+        let turned: bool = this.parts.data[i].rot % 2 == 1;
+        return this.realMm(i, wantY != turned) * M.UNITS_PER_MM * 0.5;
+    }
+
+    // smallest half size of a board holding these parts where they are placed, with a 1 mm edge
+    boardMin(wantH: bool) => float {
+        let lo: float = 0.0;
+        let hi: float = 0.0;
+        let any: bool = false;
+        for (let i: int = 0; i < (this.parts.len as int); i = i + 1) {
+            let r: float = this.realHalf(i, wantH);
+            if (r > 0.0) {
+                let at: float = this.parts.data[i].x;
+                if (wantH) { at = this.parts.data[i].y; }
+                if (!any || at - r < lo) { lo = at - r; }
+                if (!any || at + r > hi) { hi = at + r; }
+                any = true;
+            }
+        }
+        let half: float = (hi - lo) * 0.5 + M.UNITS_PER_MM;
+        let steps: int = (half / 4.0) as int;
+        let out: float = (steps as float) * 4.0;
+        if (out < half) { out = out + 4.0; }
+        if (out < 16.0) { out = 16.0; }
+        return out;
+    }
+
+    // parts that cannot go on a real board (ground is a net, not a part)
+    noSizeCount() => int {
+        let n: int = 0;
+        for (let i: int = 0; i < (this.parts.len as int); i = i + 1) {
+            if (this.parts.data[i].kind != M.GND && this.realMm(i, false) == 0.0) { n = n + 1; }
+        }
+        return n;
+    }
+
+    // pairs of real bodies that sit on top of each other
+    overlapCount() => int {
+        let n: int = 0;
+        for (let i: int = 0; i < (this.parts.len as int); i = i + 1) {
+            for (let j: int = i + 1; j < (this.parts.len as int); j = j + 1) {
+                let dx: float = this.parts.data[i].x - this.parts.data[j].x;
+                let dy: float = this.parts.data[i].y - this.parts.data[j].y;
+                if (dx < 0.0) { dx = 0.0 - dx; }
+                if (dy < 0.0) { dy = 0.0 - dy; }
+                let ax: float = this.realHalf(i, false);
+                let bx: float = this.realHalf(j, false);
+                if (ax > 0.0 && bx > 0.0 && dx < ax + bx && dy < this.realHalf(i, true) + this.realHalf(j, true)) { n = n + 1; }
+            }
+        }
+        return n;
+    }
+
+    // give this project's face its size as a board or a chip, then save it
+    finishChip(asBoard: bool) => void {
+        this.askMake = false;
+        let pins: int = this.pinParts();
+        if (pins == 0 || pins > M.SLOTS) { let done: bool = this.makeChip(this.makeName); return; }   // it explains what is wrong
+        this.snapshot();
+        let box: float[4];
+        let outlined: bool = this.artBounds(&box as float*);
+        if (outlined) { this.faceFromArt(asBoard, pins, &box as float*); }
+        else {
+            if (this.face.placed) { F.reset(&this.face); }        // the outline was removed
+            let drawn: bool = this.face.shapes.len > 0;
+            if (asBoard) {
+                F.ensure(&this.face, pins);
+                let w: float = this.boardMin(false);
+                let h: float = this.boardMin(true);
+                if (drawn && this.face.w > w) { w = this.face.w; }
+                if (drawn && this.face.h > h) { h = this.face.h; }
+                F.resize(&this.face, w, h);
+            } else if (!this.face.on || (!drawn && (this.face.board || this.face.pins != pins))) {
+                F.makeDip(&this.face, pins);
+            } else {
+                F.ensure(&this.face, pins);
+            }
+            this.face.board = asBoard;
+        }
+        if (!this.makeChip(this.makeName)) { return; }
+        let loose: int = this.noSizeCount();
+        let over: int = this.overlapCount();
+        let kind: char* = "Chip";
+        if (asBoard) { kind = "Board"; }
+        if (!asBoard) { loose = 0; over = 0; }
+        let out: int = 0;
+        if (asBoard && outlined) { out = this.outsideCount(&box as float*); }
+        Io.snprintf(&this.makeNote as char*, 160, "%s saved, %.1f x %.1f mm. No real size: %d. Overlaps: %d. Outside the outline: %d",
+                    kind, ((this.face.w * 2.0) / M.UNITS_PER_MM) as double, ((this.face.h * 2.0) / M.UNITS_PER_MM) as double, loose, over, out);
+        this.note = &this.makeNote as char*;
+    }
+
+    // Make chip was pressed
+    askChip(name: char*) => void {
+        this.makeName = name;
+        this.askMake = true;
+        this.note = "";
+    }
+
     // save the open circuit as chips/<name>.chip; its "Chip pin" parts become the pins
-    makeChip(name: char*) => void {
+    makeChip(name: char*) => bool {
+        let saved: bool = false;
         let pins: int = 0;
         let self: bool = false;
         for (let i: u64 = 0; i < this.parts.len; i = i + 1) {
@@ -768,60 +922,460 @@ struct Board {
             if (this.writeFile(&path as char*)) {
                 this.lib.reload();
                 this.note = "Chip saved. Open another project and find it in the Chips tab";
+                saved = true;
             } else { this.note = "Could not write the chip file"; }
         }
+        return saved;
     }
 
-    // ---- the shape editor for this project's chip ----
+    // ---- drawing the outline on the workspace ----
     pinParts() => int {
         let n: int = 0;
         for (let i: u64 = 0; i < this.parts.len; i = i + 1) {
-            if (this.parts.data[i].kind == M.PIN && n < M.SLOTS) {
-                Ch.unpackLabel(this.parts.data[i].lbl0, this.parts.data[i].lbl1, n + 1, (&this.faceLabels as char*) + n * 12);
-                n = n + 1;
-            }
+            if (this.parts.data[i].kind == M.PIN && n < M.SLOTS) { n = n + 1; }
         }
         return n;
     }
 
-    openShape() => void {
-        let pins: int = this.pinParts();
-        if (pins == 0) { this.note = "Add at least one Chip pin (Gates tab) before shaping a chip"; return; }
-        this.reset();
-        if (!this.face.on) { this.snapshot(); }
-        F.ensure(&this.face, pins);
-        this.faceEd.open();
-        this.helpOpen = false;
-        this.faceOpen = true;
+    toggleDraw() => void {
+        this.drawMode = !this.drawMode;
+        this.artTool = 0; this.artSel = -1; this.artMoving = false; this.artDrawing = false; this.artHandle = -1;
+        this.wireFrom = -1; this.helpOpen = false;
         this.note = "";
     }
 
-    faceFrame(win: C.Win*, pen: C.Pen2D*) => void {
-        if (!this.faceEd.typing && win.ctrlDown() && win.keyPressed(90)) { this.undo(); }
-        if (!this.faceEd.typing && win.ctrlDown() && win.keyPressed(89)) { this.redo(); }
-        let pins: int = this.pinParts();
-        F.ensure(&this.face, pins);
-        // one undo step per click or key: remember the state before it, keep it only if something changes
-        if (win.mousePressed() || win.keyPressed(261) || win.backspace()) {
-            if (this.facePre != nullptr) { CMem.free(this.facePre as void*); }
-            this.facePre = this.capture();
-        }
-        this.faceEd.dispN = 0;
-        for (let i: int = 0; i < (this.parts.len as int) && this.faceEd.dispN < F.MAX_SPOTS; i = i + 1) {
-            if (F.showable(this.parts.data[i].kind)) {
-                this.faceEd.dispPart[this.faceEd.dispN] = i;
-                this.faceEd.dispKind[this.faceEd.dispN] = this.parts.data[i].kind;
-                this.faceEd.dispN = this.faceEd.dispN + 1;
+    // box around the outline (text does not count). out: x0, y0, x1, y1
+    artBounds(out: float*) => bool {
+        let any: bool = false;
+        for (let i: u64 = 0; i < this.art.shapes.len; i = i + 1) {
+            let t: int = this.art.shapes.data[i].t;
+            if (t != 3) {
+                let ax: float = this.art.shapes.data[i].x;
+                let ay: float = this.art.shapes.data[i].y;
+                let bx: float = ax + this.art.shapes.data[i].w;
+                let by: float = ay + this.art.shapes.data[i].h;
+                if (t == 2) {
+                    let r: float = this.art.shapes.data[i].w;
+                    bx = ax + r; by = ay + r;
+                    ax = ax - r; ay = ay - r;
+                }
+                let a: float = this.art.shapes.data[i].ang;
+                if (t == 0 && a != 0.0) {
+                    let mx: float = (ax + bx) * 0.5;
+                    let my: float = (ay + by) * 0.5;
+                    let hw: float = (bx - ax) * 0.5;
+                    let hh: float = (by - ay) * 0.5;
+                    let ex: float = F.absf(hw * F.cosDeg(a)) + F.absf(hh * F.sinDeg(a));
+                    let ey: float = F.absf(hw * F.sinDeg(a)) + F.absf(hh * F.cosDeg(a));
+                    ax = mx - ex; bx = mx + ex; ay = my - ey; by = my + ey;
+                }
+                if (bx < ax) { let k: float = ax; ax = bx; bx = k; }
+                if (by < ay) { let k: float = ay; ay = by; by = k; }
+                if (!any || ax < out[0]) { out[0] = ax; }
+                if (!any || ay < out[1]) { out[1] = ay; }
+                if (!any || bx > out[2]) { out[2] = bx; }
+                if (!any || by > out[3]) { out[3] = by; }
+                any = true;
             }
         }
-        let done: bool = this.faceEd.frame(win, pen, &this.face, pins, &this.faceLabels as char*);
-        if (this.faceEd.changed && this.facePre != nullptr) {
-            this.history.push(this.facePre);
-            this.facePre = nullptr;
-            this.dropList(&this.future);
+        return any;
+    }
+
+    // the finished look, from the outline and where the Chip pins sit on it.
+    // A board is 1:1. A chip is stretched to its DIP package and each pin takes the nearest free position
+    faceFromArt(asBoard: bool, pins: int, box: float*) => void {
+        F.reset(&this.face);
+        let cx: float = (box[0] + box[2]) * 0.5;
+        let cy: float = (box[1] + box[3]) * 0.5;
+        let hw: float = (box[2] - box[0]) * 0.5;
+        let hh: float = (box[3] - box[1]) * 0.5;
+        if (hw < 1.0) { hw = 1.0; }
+        if (hh < 1.0) { hh = 1.0; }
+        let sx: float = 1.0;
+        let sy: float = 1.0;
+        let w: float = hw;
+        let h: float = hh;
+        if (!asBoard) {
+            w = F.dipHalfW(pins); h = F.dipHalfH(pins);
+            sx = w / hw; sy = h / hh;
         }
-        if (this.faceEd.changed) { this.dirty = true; }
-        if (done) { this.faceOpen = false; }
+        if (w < 16.0) { w = 16.0; }
+        if (h < 16.0) { h = 16.0; }
+        this.face.on = true;
+        this.face.board = asBoard;
+        this.face.placed = true;
+        this.face.ox = cx;
+        this.face.oy = cy;
+        this.face.w = w;
+        this.face.h = h;
+        let least: float = sx;
+        if (sy < least) { least = sy; }
+        for (let i: u64 = 0; i < this.art.shapes.len; i = i + 1) {
+            let q: F.Shape = this.art.shapes.data[i];
+            q.x = (q.x - cx) * sx;
+            q.y = (q.y - cy) * sy;
+            if (q.t == 2) { q.w = q.w * least; }
+            else { q.w = q.w * sx; q.h = q.h * sy; }
+            this.face.shapes.push(q);
+        }
+        let used: int[32];
+        for (let k: int = 0; k < 32; k = k + 1) { used[k] = 0; }
+        let left: int = (pins + 1) / 2;
+        let n: int = 0;
+        for (let i: int = 0; i < (this.parts.len as int); i = i + 1) {
+            if (this.parts.data[i].kind == M.PIN && n < pins) {
+                let u: float = (this.parts.data[i].x - cx) * sx;
+                let v: float = (this.parts.data[i].y - cy) * sy;
+                if (!asBoard) {
+                    let best: int = -1;
+                    let bestD: float = 0.0;
+                    let bx: float = 0.0;
+                    let by: float = 0.0;
+                    for (let slot: int = 0; slot < pins; slot = slot + 1) {
+                        let px: float = 0.0 - F.dipHalfW(pins);
+                        let row: int = slot;
+                        if (slot >= left) { px = F.dipHalfW(pins); row = slot - left; }
+                        let py: float = 8.0 - F.dipHalfH(pins) + (row as float) * 16.0;
+                        let d: float = (u - px) * (u - px) + (v - py) * (v - py);
+                        if (used[slot] == 0 && (best < 0 || d < bestD)) { best = slot; bestD = d; bx = px; by = py; }
+                    }
+                    if (best >= 0) { used[best] = 1; u = bx; v = by; }
+                }
+                this.face.px[n] = u;
+                this.face.py[n] = v;
+                n = n + 1;
+            }
+        }
+        this.face.pins = n;
+        for (let i: u64 = 0; i < this.art.spots.len; i = i + 1) {
+            let q: F.Spot = this.art.spots.data[i];
+            if (q.part >= 0 && q.part < (this.parts.len as int)) {
+                q.x = (this.parts.data[q.part].x - cx) * sx;
+                q.y = (this.parts.data[q.part].y - cy) * sy;
+                this.face.spots.push(q);
+            }
+        }
+    }
+
+    // real parts whose middle is not inside the outline
+    outsideCount(box: float*) => int {
+        let n: int = 0;
+        for (let i: int = 0; i < (this.parts.len as int); i = i + 1) {
+            let x: float = this.parts.data[i].x;
+            let y: float = this.parts.data[i].y;
+            if (this.parts.data[i].kind != M.PIN && this.realMm(i, false) > 0.0 && (x < box[0] || x > box[2] || y < box[1] || y > box[3])) { n = n + 1; }
+        }
+        return n;
+    }
+
+    spotAt(part: int) => int {
+        let at: int = -1;
+        for (let i: u64 = 0; i < this.art.spots.len; i = i + 1) { if (this.art.spots.data[i].part == part) { at = i as int; } }
+        return at;
+    }
+
+    // O: show the selected lamp, LED or display on the finished part
+    toggleSpot() => void {
+        if (this.sel < 0 || this.sel >= (this.parts.len as int) || !F.showable(this.parts.data[this.sel].kind)) { return; }
+        let at: int = this.spotAt(this.sel);
+        if (at < 0 && (this.art.spots.len as int) >= F.MAX_SPOTS) { this.note = "No more parts can show on the face"; return; }
+        this.snapshot();
+        if (at >= 0) {
+            for (let j: u64 = at as u64; j + 1 < this.art.spots.len; j = j + 1) { this.art.spots.data[j] = this.art.spots.data[j + 1]; }
+            this.art.spots.len = this.art.spots.len - 1;
+        } else {
+            let q: F.Spot;
+            q.part = this.sel; q.x = 0.0; q.y = 0.0;
+            this.art.spots.push(q);
+        }
+    }
+
+    removeShape(at: int) => void {
+        if (at < 0 || at >= (this.art.shapes.len as int)) { return; }
+        for (let i: u64 = at as u64; i + 1 < this.art.shapes.len; i = i + 1) { this.art.shapes.data[i] = this.art.shapes.data[i + 1]; }
+        this.art.shapes.len = this.art.shapes.len - 1;
+        this.artSel = -1;
+        this.artMoving = false;
+        this.artDrawing = false;
+    }
+
+    // is (x, y) on the line of shape i, within reach r
+    onShape(i: u64, x: float, y: float, r: float) => bool {
+        let t: int = this.art.shapes.data[i].t;
+        let sx: float = this.art.shapes.data[i].x;
+        let sy: float = this.art.shapes.data[i].y;
+        let w: float = this.art.shapes.data[i].w;
+        let h: float = this.art.shapes.data[i].h;
+        if (t == 0) {
+            let a: float = this.art.shapes.data[i].ang;
+            let px: float = x;
+            let py: float = y;
+            if (a != 0.0) {
+                px = sx + w * 0.5 + F.spinX(x - sx - w * 0.5, y - sy - h * 0.5, 0.0 - a);
+                py = sy + h * 0.5 + F.spinY(x - sx - w * 0.5, y - sy - h * 0.5, 0.0 - a);
+            }
+            let by: bool = px >= sx - r && px <= sx + w + r && py >= sy - r && py <= sy + h + r;
+            let deep: bool = px > sx + r && px < sx + w - r && py > sy + r && py < sy + h - r;
+            return by && !deep;
+        }
+        if (t == 2) {
+            let d: float = (x - sx) * (x - sx) + (y - sy) * (y - sy);
+            let inner: float = w - r;
+            if (inner < 0.0) { inner = 0.0; }
+            return d <= (w + r) * (w + r) && d >= inner * inner;
+        }
+        return F.hits(&this.art, i, x, y);
+    }
+
+    // ---- handles on the selected shape ----
+    handleCount() => int {
+        if (!this.drawMode || this.artTool != 0 || this.artSel < 0 || this.artSel >= (this.art.shapes.len as int)) { return 0; }
+        let t: int = this.art.shapes.data[this.artSel].t;
+        let n: int = 0;
+        if (t == 0) { n = 5; }
+        if (t == 1) { n = 2; }
+        if (t == 2) { n = 1; }
+        return n;
+    }
+
+    // screen position of handle k of the selected shape
+    handlePos(k: int, wantY: bool) => float {
+        let q: F.Shape = this.art.shapes.data[this.artSel];
+        let x: float = q.x;
+        let y: float = q.y;
+        if (q.t == 1 && k == 1) { x = q.x + q.w; y = q.y + q.h; }
+        if (q.t == 2) { x = q.x + q.w; }
+        if (q.t == 0) {
+            let lx: float = q.w * 0.5;
+            let ly: float = q.h * 0.5;
+            if (k == 0 || k == 3) { lx = 0.0 - lx; }
+            if (k < 2) { ly = 0.0 - ly; }
+            if (k == 4) { lx = 0.0; ly = 0.0 - q.h * 0.5 - 28.0 / this.zoom; }
+            x = q.x + q.w * 0.5 + F.spinX(lx, ly, q.ang);
+            y = q.y + q.h * 0.5 + F.spinY(lx, ly, q.ang);
+        }
+        if (wantY) { return this.sy(y); }
+        return this.sx(x);
+    }
+
+    handleDrag(win: C.Win*) => void {
+        let x: float = (win.mx - this.panX) / this.zoom;
+        let y: float = (win.my - this.panY) / this.zoom;
+        let q: F.Shape = this.artStart;
+        let k: int = this.artHandle;
+        if (q.t == 0 && k == 4) {                                   // turn: steps of 15 degrees, Ctrl for 1
+            let a: float = F.angleOf(x - (q.x + q.w * 0.5), y - (q.y + q.h * 0.5)) + 90.0;
+            if (a > 180.0) { a = a - 360.0; }
+            let step: float = 15.0;
+            if (win.ctrlDown()) { step = 1.0; }
+            let turns: float = a / step;
+            let n: int = 0;
+            if (turns >= 0.0) { n = (turns + 0.5) as int; } else { n = -((0.5 - turns) as int); }
+            q.ang = (n as float) * step;
+        } else if (q.t == 0) {                                      // a corner; the opposite one stays
+            let lx: float = q.w * 0.5;
+            let ly: float = q.h * 0.5;
+            if (k == 0 || k == 3) { lx = 0.0 - lx; }
+            if (k < 2) { ly = 0.0 - ly; }
+            let fx: float = q.x + q.w * 0.5 + F.spinX(0.0 - lx, 0.0 - ly, q.ang);
+            let fy: float = q.y + q.h * 0.5 + F.spinY(0.0 - lx, 0.0 - ly, q.ang);
+            let px: float = x;
+            let py: float = y;
+            if (q.ang == 0.0) { px = F.snap(x); py = F.snap(y); }
+            let dx: float = F.spinX(px - fx, py - fy, 0.0 - q.ang);
+            let dy: float = F.spinY(px - fx, py - fy, 0.0 - q.ang);
+            if (win.ctrlDown() && q.w > 0.0 && q.h > 0.0) {         // Ctrl: scale, keeping proportions
+                let s: float = F.absf(dx) / q.w;
+                if (F.absf(dy) / q.h > s) { s = F.absf(dy) / q.h; }
+                let nx: float = q.w * s;
+                let ny: float = q.h * s;
+                if (dx < 0.0) { nx = 0.0 - nx; }
+                if (dy < 0.0) { ny = 0.0 - ny; }
+                dx = nx; dy = ny;
+            }
+            q.w = F.absf(dx);
+            q.h = F.absf(dy);
+            if (q.w < 4.0) { q.w = 4.0; }
+            if (q.h < 4.0) { q.h = 4.0; }
+            q.x = fx + F.spinX(dx * 0.5, dy * 0.5, q.ang) - q.w * 0.5;
+            q.y = fy + F.spinY(dx * 0.5, dy * 0.5, q.ang) - q.h * 0.5;
+        } else if (q.t == 1) {                                      // a line end; Ctrl: keep to 15 degree steps
+            let ox: float = q.x;
+            let oy: float = q.y;
+            if (k == 0) { ox = q.x + q.w; oy = q.y + q.h; }
+            let ex: float = F.snap(x);
+            let ey: float = F.snap(y);
+            if (win.ctrlDown()) {
+                let a: float = F.angleOf(x - ox, y - oy);
+                let turns: float = a / 15.0;
+                let n: int = 0;
+                if (turns >= 0.0) { n = (turns + 0.5) as int; } else { n = -((0.5 - turns) as int); }
+                a = (n as float) * 15.0;
+                let along: float = (x - ox) * F.cosDeg(a) + (y - oy) * F.sinDeg(a);
+                ex = ox + along * F.cosDeg(a);
+                ey = oy + along * F.sinDeg(a);
+            }
+            if (k == 0) { q.x = ex; q.y = ey; q.w = ox - ex; q.h = oy - ey; }
+            else { q.w = ex - ox; q.h = ey - oy; }
+        } else if (q.t == 2) {
+            let r: float = F.absf(F.snap(x) - q.x);
+            if (F.absf(F.snap(y) - q.y) > r) { r = F.absf(F.snap(y) - q.y); }
+            if (r < 4.0) { r = 4.0; }
+            q.w = r;
+        }
+        this.art.shapes.data[this.artSel] = q;
+    }
+
+    // a click in drawing mode. false = not for the drawing, so it works as usual
+    artPress(mx: float, my: float) => bool {
+        let x: float = (mx - this.panX) / this.zoom;
+        let y: float = (my - this.panY) / this.zoom;
+        for (let i: int = (this.art.shapes.len as int) - 1; i >= 0; i = i - 1) {     // text that was never typed
+            if (this.art.shapes.data[i].t == 3 && this.art.shapes.data[i].a == 0) { this.removeShape(i); }
+        }
+        if (this.artTool == 0) {
+            let grab: int = -1;                          // handles come before anything under them
+            for (let k: int = 0; k < this.handleCount(); k = k + 1) {
+                if (near(mx, my, this.handlePos(k, false), this.handlePos(k, true), 8.0)) { grab = k; }
+            }
+            if (grab >= 0) {
+                this.snapshot();
+                this.artHandle = grab;
+                this.artStart = this.art.shapes.data[this.artSel];
+                return true;
+            }
+            for (let i: int = 0; i < (this.parts.len as int); i = i + 1) {
+                let dx: float = mx - this.sx(this.parts.data[i].x);
+                let dy: float = my - this.sy(this.parts.data[i].y);
+                let w: float = this.halfW(i) * this.zoom + 8.0;
+                let h: float = this.halfH(i) * this.zoom + 8.0;
+                if (dx >= -w && dx <= w && dy >= -h && dy <= h) { this.artSel = -1; return false; }
+            }
+            let found: int = -1;
+            for (let i: u64 = 0; i < this.art.shapes.len; i = i + 1) { if (this.onShape(i, x, y, 6.0 / this.zoom)) { found = i as int; } }
+            this.artSel = found;
+            if (found < 0) { return false; }
+            this.snapshot();
+            this.sel = -1; this.selWire = -1;
+            this.artMoving = true;
+            this.artX = x - this.art.shapes.data[found].x;
+            this.artY = y - this.art.shapes.data[found].y;
+            return true;
+        }
+        if ((this.art.shapes.len as int) >= F.MAX_SHAPES) { this.note = "No room for more shapes"; return true; }
+        this.snapshot();
+        let q: F.Shape;
+        q.t = this.artTool - 1;
+        q.x = F.snap(x); q.y = F.snap(y);
+        q.w = 0.0; q.h = 0.0; q.a = 0; q.b = 0;
+        q.c = this.artColor; q.fill = this.artFill; q.ang = 0.0;
+        this.art.shapes.push(q);
+        this.art.on = true;
+        this.sel = -1; this.selWire = -1; this.wireFrom = -1;
+        this.artSel = (this.art.shapes.len as int) - 1;
+        if (this.artTool == 4) { this.startTyping(TYPE_SHAPE); }
+        else { this.artDrawing = true; this.artX = q.x; this.artY = q.y; }
+        return true;
+    }
+
+    // the mouse while a shape is being moved or drawn out
+    artDrag(win: C.Win*) => void {
+        if (this.artSel < 0 || this.artSel >= (this.art.shapes.len as int)) { this.artMoving = false; this.artDrawing = false; this.artHandle = -1; return; }
+        let x: float = (win.mx - this.panX) / this.zoom;
+        let y: float = (win.my - this.panY) / this.zoom;
+        if (!win.mouseDown()) {
+            // a click without a drag leaves no size: drop that shape
+            if (this.artDrawing && this.art.shapes.data[this.artSel].w == 0.0 && this.art.shapes.data[this.artSel].h == 0.0) { this.removeShape(this.artSel); }
+            this.artMoving = false; this.artDrawing = false; this.artHandle = -1;
+            return;
+        }
+        if (this.artHandle >= 0) { this.handleDrag(win); }
+        if (this.artMoving) {
+            this.art.shapes.data[this.artSel].x = F.snap(x - this.artX);
+            this.art.shapes.data[this.artSel].y = F.snap(y - this.artY);
+        }
+        if (this.artDrawing) {
+            let ex: float = F.snap(x);
+            let ey: float = F.snap(y);
+            let t: int = this.art.shapes.data[this.artSel].t;
+            if (t == 0) {
+                let left: float = this.artX;
+                if (ex < left) { left = ex; }
+                let top: float = this.artY;
+                if (ey < top) { top = ey; }
+                this.art.shapes.data[this.artSel].x = left; this.art.shapes.data[this.artSel].y = top;
+                this.art.shapes.data[this.artSel].w = F.absf(ex - this.artX); this.art.shapes.data[this.artSel].h = F.absf(ey - this.artY);
+            }
+            if (t == 1) { this.art.shapes.data[this.artSel].w = ex - this.artX; this.art.shapes.data[this.artSel].h = ey - this.artY; }
+            if (t == 2) {
+                let r: float = F.absf(ex - this.artX);
+                if (F.absf(ey - this.artY) > r) { r = F.absf(ey - this.artY); }
+                this.art.shapes.data[this.artSel].w = r;
+            }
+        }
+    }
+
+    // the outline under the parts, and marks on the parts that show on the face
+    artDraw(pen: C.Pen2D*) => void {
+        F.draw(pen, &this.art, this.panX, this.panY, this.zoom, 0);
+        if (this.drawMode && this.artSel >= 0 && this.artSel < (this.art.shapes.len as int)) {
+            F.drawShape(pen, &this.art, this.artSel as u64, this.panX, this.panY, this.zoom, 0, 0xFFD54F99);
+            let q: F.Shape = this.art.shapes.data[this.artSel];
+            for (let k: int = 0; k < this.handleCount(); k = k + 1) {
+                let hx: float = this.handlePos(k, false);
+                let hy: float = this.handlePos(k, true);
+                if (q.t == 0 && k == 4) { pen.circle(hx, hy, 6.0, 0x7CFC9AFF); }
+                else { pen.fillRect(hx - 4.0, hy - 4.0, 8.0, 8.0, 0xFFFFFFFF); }
+            }
+            let t: char[64];
+            t[0] = 0 as char;
+            let u: float = M.UNITS_PER_MM;
+            if (q.t == 0) { Io.snprintf(&t as char*, 64, "%.1f x %.1f mm   %.0f deg", (q.w / u) as double, (q.h / u) as double, q.ang as double); }
+            if (q.t == 1) {
+                let len2: float = q.w * q.w + q.h * q.h;
+                let len: float = len2 + 1.0;
+                for (let k: int = 0; k < 24; k = k + 1) { len = (len + len2 / len) * 0.5; }
+                Io.snprintf(&t as char*, 64, "%.1f mm   %.0f deg", (len / u) as double, F.angleOf(q.w, q.h) as double);
+            }
+            if (q.t == 2) { Io.snprintf(&t as char*, 64, "radius %.1f mm", (q.w / u) as double); }
+            pen.text(this.sx(q.x), this.sy(q.y) + 8.0, &t as char*, 0xFFD54FFF);
+        }
+    }
+
+    artPalette(win: C.Win*, pen: C.Pen2D*) => void {
+        for (let t: int = 0; t < 5; t = t + 1) {
+            let name: char* = "Move";
+            if (t == 1) { name = "Rectangle"; } if (t == 2) { name = "Line"; } if (t == 3) { name = "Circle"; } if (t == 4) { name = "Text"; }
+            let base: u32 = 0x1E2230FF;
+            if (this.artTool == t) { base = 0x3563D9FF; }
+            if (buttonC(win, pen, 10.0, 56.0 + (t as float) * 32.0, 110.0, name, base, 0x4B7BF2FF)) { this.artTool = t; this.artSel = -1; }
+        }
+        let fillName: char* = "Outline";
+        if (this.artFill == 1) { fillName = "Solid"; }
+        let chosen: bool = this.artSel >= 0 && this.artSel < (this.art.shapes.len as int);
+        if (button(win, pen, 10.0, 224.0, 110.0, fillName)) {
+            this.artFill = 1 - this.artFill;
+            if (chosen) { this.snapshot(); this.art.shapes.data[this.artSel].fill = this.artFill; }
+        }
+        for (let c: int = 0; c < 6; c = c + 1) {
+            let x: float = 10.0 + ((c % 3) as float) * 38.0;
+            let y: float = 260.0 + ((c / 3) as float) * 34.0;
+            if (this.artColor == c) { pen.fillRoundRect(x - 2.0, y - 2.0, 38.0, 32.0, 6.0, 0xFFFFFFFF); }
+            pen.fillRoundRect(x, y, 34.0, 28.0, 5.0, F.shapeColor(c));
+            if (win.mousePressed() && win.mx >= x && win.mx < x + 34.0 && win.my >= y && win.my < y + 28.0) {
+                this.artColor = c;
+                if (chosen) { this.snapshot(); this.art.shapes.data[this.artSel].c = c; }
+            }
+        }
+        if (button(win, pen, 10.0, 338.0, 110.0, "Delete shape") && chosen) { this.snapshot(); this.removeShape(this.artSel); }
+        if (this.sel >= 0 && this.sel < (this.parts.len as int) && F.showable(this.parts.data[this.sel].kind)) {
+            let label: char* = "Show on face";
+            if (this.spotAt(this.sel) >= 0) { label = "Hide on face"; }
+            if (button(win, pen, 10.0, 374.0, 110.0, label)) { this.toggleSpot(); }
+        }
+        if (button(win, pen, 10.0, 414.0, 110.0, "Done")) { this.toggleDraw(); }
+        pen.text(140.0, 108.0, "Move tool: drag squares to resize (Ctrl: keep proportions), green dot to turn (Ctrl: 1 degree). R: turn 15.", 0x9A9AB0FF);
+        pen.text(140.0, 92.0, "Draw the outline around your circuit. Chip pins go on the outline. O: show a lamp or display on the face.", 0x9A9AB0FF);
     }
 
     // rebuild the flattened circuit when parts, wires or the chip library change
@@ -1138,6 +1692,7 @@ struct Board {
             for (let i: u64 = this.sel as u64; i + 1 < this.parts.len; i = i + 1) { this.parts.data[i] = this.parts.data[i + 1]; }
             this.parts.len = this.parts.len - 1;
             F.dropPart(&this.face, this.sel);
+            F.dropPart(&this.art, this.sel);
             this.rig.setProbe(-1);
         }
         this.reset();
@@ -1170,6 +1725,7 @@ struct Board {
         }
         this.parts.len = n;
         F.remapParts(&this.face, &this.remap);
+        F.remapParts(&this.art, &this.remap);
         let kept: u64 = 0;
         for (let i: u64 = 0; i < this.wires.len; i = i + 1) {
             let w: M.Wire = this.wires.data[i];
@@ -1251,6 +1807,102 @@ struct Board {
                 this.parts.data[this.sel].pos = p;
             }
         }
+    }
+
+    // box around the circuit inside a chip, in part units: x0, y0, x1, y1
+    inBounds(d: Ch.ChipDef*, out: float*) => void {
+        out[0] = 0.0; out[1] = 0.0; out[2] = 1.0; out[3] = 1.0;
+        for (let j: int = 0; j < (d.parts.len as int); j = j + 1) {
+            let r: float = this.inHalfW(d, j);
+            if (this.inHalfH(d, j) > r) { r = this.inHalfH(d, j); }
+            r = r + 20.0;
+            let px: float = d.parts.data[j].x;
+            let py: float = d.parts.data[j].y;
+            if (j == 0 || px - r < out[0]) { out[0] = px - r; }
+            if (j == 0 || py - r < out[1]) { out[1] = py - r; }
+            if (j == 0 || px + r > out[2]) { out[2] = px + r; }
+            if (j == 0 || py + r > out[3]) { out[3] = py + r; }
+        }
+    }
+
+    // V: switch the selected chip between solid and see-through
+    toggleSee() => void {
+        if (this.sel < 0 || this.sel >= (this.parts.len as int) || this.parts.data[this.sel].kind != M.SUB) { return; }
+        this.snapshot();
+        if (this.parts.data[this.sel].see > 0.0) { this.parts.data[this.sel].see = 0.0; }
+        else { this.parts.data[this.sel].see = 1.0; }
+    }
+
+    // the middle of a board: of its real parts, as boardMin measures it. out: x, y
+    boardCentre(d: Ch.ChipDef*, out: float*) => void {
+        if (d.face.placed) { out[0] = d.face.ox; out[1] = d.face.oy; return; }
+        let x0: float = 0.0; let y0: float = 0.0; let x1: float = 0.0; let y1: float = 0.0;
+        let any: bool = false;
+        for (let j: int = 0; j < (d.parts.len as int); j = j + 1) {
+            if (this.mmOf(d.parts.data[j].kind, d.parts.data[j].cid, false) > 0.0) {
+                let w: float = this.inHalfW(d, j);
+                let h: float = this.inHalfH(d, j);
+                if (d.parts.data[j].rot % 2 == 1) { let t: float = w; w = h; h = t; }
+                let px: float = d.parts.data[j].x;
+                let py: float = d.parts.data[j].y;
+                if (!any || px - w < x0) { x0 = px - w; }
+                if (!any || px + w > x1) { x1 = px + w; }
+                if (!any || py - h < y0) { y0 = py - h; }
+                if (!any || py + h > y1) { y1 = py + h; }
+                any = true;
+            }
+        }
+        out[0] = (x0 + x1) * 0.5;
+        out[1] = (y0 + y1) * 0.5;
+    }
+
+    // the live circuit of see-through chip i. A board shows it at 1:1, a chip fitted inside its package
+    drawSeeThrough(win: C.Win*, pen: C.Pen2D*, d: Ch.ChipDef*, i: int) => void {
+        let rot: int = this.parts.data[i].rot;
+        let cx: float = 0.0;
+        let cy: float = 0.0;
+        this.inRot = rot;
+        this.inReal = d.face.on && d.face.board;
+        if (this.inReal) {
+            let mid: float[2];
+            this.boardCentre(d, &mid as float*);
+            cx = mid[0]; cy = mid[1];
+            this.inZoom = this.zoom;
+        } else {
+            let b: float[4];
+            this.inBounds(d, &b as float*);
+            cx = (b[0] + b[2]) * 0.5; cy = (b[1] + b[3]) * 0.5;
+            let bw: float = b[2] - b[0];
+            let bh: float = b[3] - b[1];
+            if (rot % 2 == 1) { let t: float = bw; bw = bh; bh = t; }
+            let margin: float = 0.86;
+            if (d.face.on && F.isRound(&d.face)) { margin = 0.68; }
+            let iz: float = this.halfW(i) * 2.0 * margin / bw;
+            let tz: float = this.halfH(i) * 2.0 * margin / bh;
+            if (tz < iz) { iz = tz; }
+            this.inZoom = iz * this.zoom;
+        }
+        this.inPanX = this.sx(this.parts.data[i].x) - F.turnX(cx, cy, rot) * this.inZoom;
+        this.inPanY = this.sy(this.parts.data[i].y) - F.turnY(cx, cy, rot) * this.inZoom;
+        this.drawInside(win, pen, d, i, true);
+        if (this.inHoverP >= 0) {
+            this.seeHoverInst = this.lg.childInst(i, this.inHoverJ);
+            this.seeHoverPin = this.inHoverP;
+            this.seeHoverAnalog = !M.isDigital(d.parts.data[this.inHoverJ].kind);
+            Io.snprintf(&this.seeHoverName as char*, 16, "%s", this.inPinName(d, this.inHoverJ, this.inHoverP));
+        }
+    }
+
+    // name and value of an inner pin next to the mouse
+    pinTip(win: C.Win*, pen: C.Pen2D*, child: int, pin: int, analog: bool, name: char*) => void {
+        let net: int = this.lg.netAt(child, pin);
+        let slot: int = this.inSlot(child, pin);
+        let v: char[32];
+        if (!this.rig.running()) { Io.snprintf(&v as char*, 32, "not running"); }
+        else if (slot >= 0 && analog) { Io.snprintf(&v as char*, 32, "%.2f V", this.rig.vAt(slot)); }
+        else if (net >= 0) { Io.snprintf(&v as char*, 32, "level %d", this.lg.read(net)); }
+        else { Io.snprintf(&v as char*, 32, "not connected"); }
+        this.tip(win, pen, name, &v as char*);
     }
 
     // turn pot i so the wiper follows the mouse along the part
@@ -1401,7 +2053,7 @@ struct Board {
             if (this.typing == TYPE_LABEL && this.sel >= 0 && Lg.isProgramMemory(this.parts.data[this.sel].kind)) {
                 fileSafe = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 45 || c == 95;
             }
-            if (fileSafe && c >= 32 && c < 127 && this.textLen < 63 && (this.typing != TYPE_LABEL || this.textLen < 8)) { this.text[this.textLen] = t[i]; this.textLen = this.textLen + 1; }
+            if (fileSafe && c >= 32 && c < 127 && this.textLen < 63 && ((this.typing != TYPE_LABEL && this.typing != TYPE_SHAPE) || this.textLen < 8)) { this.text[this.textLen] = t[i]; this.textLen = this.textLen + 1; }
             i = i + 1;
         }
         if (win.backspace() && this.textLen > 0) { this.textLen = this.textLen - 1; }
@@ -1416,6 +2068,14 @@ struct Board {
                     this.parts.data[this.sel].val = clampValue(k, v) as float;
                     this.note = "";
                 } else { this.note = "Not a value. Try 4.7k, 1M, 100u or 10n"; }
+            }
+            if (this.typing == TYPE_SHAPE && this.artSel >= 0 && this.artSel < (this.art.shapes.len as int)) {
+                if (this.textLen == 0) { this.removeShape(this.artSel); }
+                else {
+                    this.art.shapes.data[this.artSel].a = F.packText(&this.text as char*, 0);
+                    this.art.shapes.data[this.artSel].b = 0;
+                    if (this.textLen > 4) { this.art.shapes.data[this.artSel].b = F.packText(&this.text as char*, 4); }
+                }
             }
             if (this.typing == TYPE_LABEL && this.sel >= 0) {
                 this.snapshot();
@@ -1480,6 +2140,10 @@ struct Board {
     input(win: C.Win*) => void {
         let mx: float = win.mx;
         let my: float = win.my;
+        if (this.askMake) {                          // the question takes the input
+            if (win.keyPressed(256)) { this.askMake = false; }
+            return;
+        }
         if (this.helpOpen) {                         // the help window takes the input
             if (win.keyPressed(256) || win.keyPressed(72)) { this.helpOpen = false; }
             return;
@@ -1495,6 +2159,11 @@ struct Board {
                 let iy: float = this.askY();
                 if (win.keyPressed(257) || (win.mousePressed() && mx >= ix && mx < ix + 96.0 && my >= iy && my < iy + 24.0)) {
                     this.openInside();
+                    return;
+                }
+                let vx: float = ix + 104.0;
+                if ((!win.ctrlDown() && win.keyPressed(86)) || (win.mousePressed() && mx >= vx && mx < vx + 96.0 && my >= iy && my < iy + 24.0)) {   // V
+                    this.toggleSee();
                     return;
                 }
             }
@@ -1520,7 +2189,7 @@ struct Board {
             let f: float = 1.1;
             if (turn < 0.0) { f = 1.0 / 1.1; }
             let z: float = this.zoom * f;
-            if (z >= 0.25 && z <= 4.0) {
+            if (z >= 0.25 && z <= 40.0) {
                 this.panX = mx - (mx - this.panX) * f;
                 this.panY = my - (my - this.panY) * f;
                 this.zoom = z;
@@ -1530,7 +2199,13 @@ struct Board {
             if (!win.mousePressed()) { this.typeInput(win); return; }
             this.typing = TYPE_NONE;                                 // a click cancels, then acts as usual
         }
-        if (win.mousePressed() && mx > 130.0 && my > 48.0 && !this.overInspect(mx, my, win.width() as float)) { this.busClick = win.ctrlDown(); this.press(mx, my); }
+        if (win.mousePressed() && mx > 130.0 && my > 48.0 && !this.overInspect(mx, my, win.width() as float)) {
+            this.busClick = win.ctrlDown();
+            let taken: bool = false;
+            if (this.drawMode && !this.probeMode) { taken = this.artPress(mx, my); }
+            if (!taken) { this.press(mx, my); }
+        }
+        if (this.artMoving || this.artDrawing || this.artHandle >= 0) { this.artDrag(win); }
         if (this.drag && win.mouseDown() && this.sel >= 0) {
             let nx: float = (mx - this.panX) / this.zoom - this.grabX;
             let ny: float = (my - this.panY) / this.zoom - this.grabY;
@@ -1593,7 +2268,18 @@ struct Board {
         if (win.keyPressed(87)) { this.straight = !this.straight; }    // W: wire style
         if (win.keyPressed(70)) { this.fit(win); }                   // F: show the whole circuit
         if (win.keyPressed(80)) { this.probeMode = !this.probeMode; }   // P
-        if (win.keyPressed(261) || win.backspace()) { this.erase(); }
+        if (win.keyPressed(261) || win.backspace()) {
+            if (this.drawMode && this.artSel >= 0) { this.snapshot(); this.removeShape(this.artSel); }
+            else { this.erase(); }
+        }
+        if (this.drawMode && win.keyPressed(79)) { this.toggleSpot(); }          // O
+        if (this.drawMode && win.keyPressed(82) && this.artSel >= 0 && this.artSel < (this.art.shapes.len as int)
+            && this.art.shapes.data[this.artSel].t == 0) {                       // R: turn a rectangle 15 degrees
+            this.snapshot();
+            let a: float = this.art.shapes.data[this.artSel].ang + 15.0;
+            if (a > 180.0) { a = a - 360.0; }
+            this.art.shapes.data[this.artSel].ang = a;
+        }
         if (win.ctrlDown() && win.keyPressed(65)) {                   // Ctrl+A
             this.sel = -1; this.selWire = -1;
             for (let i: int = 0; i < (this.parts.len as int); i = i + 1) { this.setMark(i, 1); }
@@ -1602,7 +2288,10 @@ struct Board {
         if (win.ctrlDown() && win.keyPressed(86)) { this.paste(mx, my); }    // Ctrl+V
         if (win.ctrlDown() && win.keyPressed(90)) { this.undo(); }
         if (win.ctrlDown() && win.keyPressed(89)) { this.redo(); }    // Ctrl+Y
-        if (win.keyPressed(256)) { this.reset(); this.probeMode = false; }
+        if (win.keyPressed(256)) {
+            if (this.drawMode) { this.toggleDraw(); }
+            this.reset(); this.probeMode = false;
+        }
         if (win.keyPressed(32)) { this.toggle(); }
         if (win.keyPressed(75)) { this.togglePause(); }                  // K: pause
         if (win.keyPressed(78)) { this.step(false); }                    // N: next instruction
@@ -1948,6 +2637,10 @@ struct Board {
 
     inHalfW(d: Ch.ChipDef*, j: int) => float {
         let k: int = d.parts.data[j].kind;
+        if (this.inReal) {
+            let mm: float = this.mmOf(k, d.parts.data[j].cid, false);
+            if (mm > 0.0) { return mm * M.UNITS_PER_MM * 0.5; }
+        }
         let w: float = baseHalfW(k);
         if (k == M.SUB) {
             let c: Ch.ChipDef* = this.lib.find(d.parts.data[j].cid);
@@ -1957,6 +2650,10 @@ struct Board {
     }
     inHalfH(d: Ch.ChipDef*, j: int) => float {
         let k: int = d.parts.data[j].kind;
+        if (this.inReal) {
+            let mm: float = this.mmOf(k, d.parts.data[j].cid, true);
+            if (mm > 0.0) { return mm * M.UNITS_PER_MM * 0.5; }
+        }
         let h: float = baseHalfH(k);
         if (k == M.SUB) {
             let c: Ch.ChipDef* = this.lib.find(d.parts.data[j].cid);
@@ -1982,15 +2679,26 @@ struct Board {
         let rot: int = d.parts.data[j].rot;
         let dx: float = pinDx(k, p);
         let dy: float = pinDy(k, p);
-        if (k == M.SUB) {
-            let c: Ch.ChipDef* = this.lib.find(d.parts.data[j].cid);
-            if (c != nullptr) {
-                dx = F.pinX(&c.face, p, c.pins);
-                dy = F.pinY(&c.face, p, c.pins);
+        let c: Ch.ChipDef* = nullptr;
+        if (k == M.SUB) { c = this.lib.find(d.parts.data[j].cid); }
+        if (c != nullptr) {
+            dx = F.pinX(&c.face, p, c.pins);
+            dy = F.pinY(&c.face, p, c.pins);
+            if (this.inReal && !c.face.on) {                  // no body of its own: a DIP package
+                let left: int = (c.pins + 1) / 2;
+                let row: int = p;
+                dx = 0.0 - F.dipHalfW(c.pins);
+                if (p >= left) { row = p - left; dx = F.dipHalfW(c.pins); }
+                dy = 8.0 - F.dipHalfH(c.pins) + (row as float) * 16.0;
             }
+        } else if (this.inReal && M.mmW(k) > 0.0) {           // bring the pins in to the real body
+            dx = dx * this.inHalfW(d, j) / baseHalfW(k);
+            dy = dy * this.inHalfH(d, j) / baseHalfH(k);
         }
-        let out: float = this.inPanX + (d.parts.data[j].x + F.turnX(dx, dy, rot)) * this.inZoom;
-        if (wantY) { out = this.inPanY + (d.parts.data[j].y + F.turnY(dx, dy, rot)) * this.inZoom; }
+        let ux: float = d.parts.data[j].x + F.turnX(dx, dy, rot);
+        let uy: float = d.parts.data[j].y + F.turnY(dx, dy, rot);
+        let out: float = this.inPanX + F.turnX(ux, uy, this.inRot) * this.inZoom;
+        if (wantY) { out = this.inPanY + F.turnY(ux, uy, this.inRot) * this.inZoom; }
         return out;
     }
 
@@ -2054,6 +2762,100 @@ struct Board {
         this.inPanY = 110.0 + areaH * 0.5 - (y0 + y1) * 0.5 * z;
     }
 
+    // parts and wires of a chip's circuit, placed by inPanX / inPanY / inZoom. inPlace = inside a see-through chip
+    drawInside(win: C.Win*, pen: C.Pen2D*, d: Ch.ChipDef*, inst: int, inPlace: bool) => void {
+        let mx: float = win.mx;
+        let my: float = win.my;
+        let z: float = this.inZoom;
+        let on: bool = this.rig.running();
+        let hoverJ: int = -1;
+        let hoverP: int = -1;
+        let under: int = -1;
+        for (let j: int = 0; j < (d.parts.len as int); j = j + 1) {
+            let k: int = d.parts.data[j].kind;
+            let child: int = this.lg.childInst(inst, j);
+            let w: float = this.inHalfW(d, j);
+            let h: float = this.inHalfH(d, j);
+            let turned: int = (d.parts.data[j].rot + this.inRot) % 4;
+            if (turned % 2 == 1) { let t: float = w; w = h; h = t; }
+            w = w * z; h = h * z;
+            let x: float = this.inPanX + F.turnX(d.parts.data[j].x, d.parts.data[j].y, this.inRot) * z;
+            let y: float = this.inPanY + F.turnY(d.parts.data[j].x, d.parts.data[j].y, this.inRot) * z;
+            if (mx >= x - w && mx <= x + w && my >= y - h && my <= y + h) { under = j; }
+            let col: u32 = 0x3A3F50FF;
+            if (M.isDigital(k)) { col = 0x26304AFF; }
+            if (k == M.SUB) { col = 0x202226FF; }
+            if (k == M.LAMP && this.inHigh(child, k, 0)) { col = 0xFFC107FF; }
+            if (k == M.LED) {
+                let red: u32 = (80.0 + 175.0 * this.brightness(this.lg.flatOfInst(child))) as u32;
+                col = (red << 24) | 0x002020FF;
+            }
+            let c: Ch.ChipDef* = nullptr;
+            if (k == M.SUB) { c = this.lib.find(d.parts.data[j].cid); }
+            if (c != nullptr && c.face.on && c.face.shapes.len > 0) { F.draw(pen, &c.face, x, y, z, turned); }
+            else if (this.inReal && this.mmOf(k, d.parts.data[j].cid, false) == 0.0) { pen.strokeRoundRect(x - w, y - h, w * 2.0, h * 2.0, 5.0, 1.0, 0x8A8FA5FF); }   // nothing to solder
+            else { pen.fillRoundRect(x - w, y - h, w * 2.0, h * 2.0, 5.0, col); }
+
+            let name: char* = Help.partName(k);
+            if (c != nullptr) { name = &c.name as char*; }
+            let own: char[12];
+            if (k == M.PIN) {
+                Ch.unpackLabel(d.parts.data[j].lbl0, d.parts.data[j].lbl1, 0, &own as char*);
+                if (d.parts.data[j].lbl0 != 0) { name = &own as char*; }
+            }
+            if (k != M.SCREEN && k != M.LCD && k != M.HEXD && (!inPlace || pen.textWidth(name, 1.0) <= w * 2.0)) { pen.text(x - pen.textWidth(name, 1.0) / 2.0, y - 6.0, name, 0xE8ECF8FF); }
+            if (k == M.HEXD || k == M.SCREEN || k == M.LCD || (M.isBlock(k) && on)) {
+                let m: Lg.Block* = this.lg.blockAt(child);
+                if (k == M.LCD) {
+                    let mem: u8* = nullptr;
+                    if (on && m != nullptr) { mem = m.mem; }
+                    F.drawLcd(pen, mem, x - 80.0 * z, y - 72.0 * z, z);
+                } else if (k == M.SCREEN) {
+                    let mem: u8* = nullptr;
+                    if (on && m != nullptr) { mem = m.mem; }
+                    F.drawPixels(pen, mem, x - 64.0 * z, y - 64.0 * z, 2.0 * z);
+                } else if (k == M.HEXD) {
+                    let v: int = -1;
+                    if (on && m != nullptr) { v = this.lg.bus(m, 0, 8); }
+                    F.drawHex(pen, x, y, z * 1.4, v);
+                } else if (m != nullptr && (!inPlace || z >= 0.6)) {
+                    let t: char[16];
+                    Io.snprintf(&t as char*, 16, "0x%02X", this.lg.value(m));
+                    pen.text(x - 14.0, y + 10.0, &t as char*, 0x7CFC9AFF);
+                }
+            }
+            for (let p: int = 0; p < this.inPins(d, j); p = p + 1) {
+                let px: float = this.inPin(d, j, p, false);
+                let py: float = this.inPin(d, j, p, true);
+                let pc: u32 = 0xD4AF37FF;
+                if (this.inHigh(child, k, p)) { pc = 0x7CFC9AFF; }
+                let dot: float = 4.0;
+                if (inPlace && z < 1.0) { dot = 4.0 * z; }
+                if (dot < 0.6) { dot = 0.6; }
+                pen.circle(px, py, dot, pc);
+                if (z >= 1.0) { pen.text(px + 6.0, py - 14.0, this.inPinName(d, j, p), 0x8A8FA5FF); }
+                if (near(mx, my, px, py, 7.0)) { hoverJ = j; hoverP = p; }
+            }
+        }
+        let thick: float = 2.0;
+        if (inPlace && z < 1.0) { thick = 2.0 * z; }
+        if (thick < 0.4) { thick = 0.4; }
+        for (let n: int = 0; n < (d.wires.len as int); n = n + 1) {
+            let a: int = d.wires.data[n].a;
+            let ap: int = d.wires.data[n].ap;
+            let b: int = d.wires.data[n].b;
+            let bp: int = d.wires.data[n].bp;
+            if (a >= 0 && a < (d.parts.len as int) && b >= 0 && b < (d.parts.len as int)) {
+                let col: u32 = 0x5B7CFAFF;
+                if (this.inHigh(this.lg.childInst(inst, a), d.parts.data[a].kind, ap)) { col = 0x7CFC9AFF; }
+                this.wireLine(pen, this.inPin(d, a, ap, false), this.inPin(d, a, ap, true), a * M.SLOTS + ap, this.inPin(d, b, bp, false), this.inPin(d, b, bp, true), b * M.SLOTS + bp, z, false, thick, col);
+            }
+        }
+        this.inHoverJ = hoverJ;
+        this.inHoverP = hoverP;
+        this.inUnder = under;
+    }
+
     insideFrame(win: C.Win*, pen: C.Pen2D*) => void {
         // follow the path again every frame, so a rebuild or a chip reload cannot leave stale instance numbers
         let top: int = this.insidePath[0];
@@ -2069,6 +2871,8 @@ struct Board {
             }
         }
         if (d == nullptr) { this.insideOpen = false; return; }
+        this.inRot = 0;
+        this.inReal = false;
         if (this.inFit) { this.inFitView(win, d); this.inFit = false; }
 
         let mx: float = win.mx;
@@ -2092,83 +2896,13 @@ struct Board {
             }
         }
 
-        let z: float = this.inZoom;
+        this.inRot = 0;
+        this.inReal = false;
+        this.drawInside(win, pen, d, inst, false);
         let on: bool = this.rig.running();
-        let hoverJ: int = -1;
-        let hoverP: int = -1;
-        let under: int = -1;
-        for (let j: int = 0; j < (d.parts.len as int); j = j + 1) {
-            let k: int = d.parts.data[j].kind;
-            let child: int = this.lg.childInst(inst, j);
-            let w: float = this.inHalfW(d, j);
-            let h: float = this.inHalfH(d, j);
-            if (d.parts.data[j].rot % 2 == 1) { let t: float = w; w = h; h = t; }
-            w = w * z; h = h * z;
-            let x: float = this.inPanX + d.parts.data[j].x * z;
-            let y: float = this.inPanY + d.parts.data[j].y * z;
-            if (mx >= x - w && mx <= x + w && my >= y - h && my <= y + h) { under = j; }
-            let col: u32 = 0x3A3F50FF;
-            if (M.isDigital(k)) { col = 0x26304AFF; }
-            if (k == M.SUB) { col = 0x202226FF; }
-            if (k == M.LAMP && this.inHigh(child, k, 0)) { col = 0xFFC107FF; }
-            if (k == M.LED) {
-                let red: u32 = (80.0 + 175.0 * this.brightness(this.lg.flatOfInst(child))) as u32;
-                col = (red << 24) | 0x002020FF;
-            }
-            let c: Ch.ChipDef* = nullptr;
-            if (k == M.SUB) { c = this.lib.find(d.parts.data[j].cid); }
-            if (c != nullptr && c.face.on && c.face.shapes.len > 0) { F.draw(pen, &c.face, x, y, z, d.parts.data[j].rot); }
-            else { pen.fillRoundRect(x - w, y - h, w * 2.0, h * 2.0, 5.0, col); }
-
-            let name: char* = Help.partName(k);
-            if (c != nullptr) { name = &c.name as char*; }
-            let own: char[12];
-            if (k == M.PIN) {
-                Ch.unpackLabel(d.parts.data[j].lbl0, d.parts.data[j].lbl1, 0, &own as char*);
-                if (d.parts.data[j].lbl0 != 0) { name = &own as char*; }
-            }
-            if (k != M.SCREEN && k != M.LCD && k != M.HEXD) { pen.text(x - pen.textWidth(name, 1.0) / 2.0, y - 6.0, name, 0xE8ECF8FF); }
-            if (k == M.HEXD || k == M.SCREEN || k == M.LCD || (M.isBlock(k) && on)) {
-                let m: Lg.Block* = this.lg.blockAt(child);
-                if (k == M.LCD) {
-                    let mem: u8* = nullptr;
-                    if (on && m != nullptr) { mem = m.mem; }
-                    F.drawLcd(pen, mem, x - 80.0 * z, y - 72.0 * z, z);
-                } else if (k == M.SCREEN) {
-                    let mem: u8* = nullptr;
-                    if (on && m != nullptr) { mem = m.mem; }
-                    F.drawPixels(pen, mem, x - 64.0 * z, y - 64.0 * z, 2.0 * z);
-                } else if (k == M.HEXD) {
-                    let v: int = -1;
-                    if (on && m != nullptr) { v = this.lg.bus(m, 0, 8); }
-                    F.drawHex(pen, x, y, z * 1.4, v);
-                } else if (m != nullptr) {
-                    let t: char[16];
-                    Io.snprintf(&t as char*, 16, "0x%02X", this.lg.value(m));
-                    pen.text(x - 14.0, y + 10.0, &t as char*, 0x7CFC9AFF);
-                }
-            }
-            for (let p: int = 0; p < this.inPins(d, j); p = p + 1) {
-                let px: float = this.inPin(d, j, p, false);
-                let py: float = this.inPin(d, j, p, true);
-                let pc: u32 = 0xD4AF37FF;
-                if (this.inHigh(child, k, p)) { pc = 0x7CFC9AFF; }
-                pen.circle(px, py, 4.0, pc);
-                if (z >= 1.0) { pen.text(px + 6.0, py - 14.0, this.inPinName(d, j, p), 0x8A8FA5FF); }
-                if (near(mx, my, px, py, 7.0)) { hoverJ = j; hoverP = p; }
-            }
-        }
-        for (let n: int = 0; n < (d.wires.len as int); n = n + 1) {
-            let a: int = d.wires.data[n].a;
-            let ap: int = d.wires.data[n].ap;
-            let b: int = d.wires.data[n].b;
-            let bp: int = d.wires.data[n].bp;
-            if (a >= 0 && a < (d.parts.len as int) && b >= 0 && b < (d.parts.len as int)) {
-                let col: u32 = 0x5B7CFAFF;
-                if (this.inHigh(this.lg.childInst(inst, a), d.parts.data[a].kind, ap)) { col = 0x7CFC9AFF; }
-                this.wireLine(pen, this.inPin(d, a, ap, false), this.inPin(d, a, ap, true), a * M.SLOTS + ap, this.inPin(d, b, bp, false), this.inPin(d, b, bp, true), b * M.SLOTS + bp, z, false, 2.0, col);
-            }
-        }
+        let hoverJ: int = this.inHoverJ;
+        let hoverP: int = this.inHoverP;
+        let under: int = this.inUnder;
 
         // toolbar
         pen.fillRect(0.0, 0.0, win.width() as float, 48.0, 0x161923FF);
@@ -2189,17 +2923,7 @@ struct Board {
         pen.text(20.0, 78.0, "Click a chip to go deeper   Hover a pin to read it   Esc: back   Space: run   K / N / M: pause, step, clock", 0x666A7AFF);
         if (this.note[0] != 0 as char) { pen.text(20.0, (win.height() as float) - 22.0, this.note, 0xFF8A80FF); }
 
-        if (hoverP >= 0) {
-            let child: int = this.lg.childInst(inst, hoverJ);
-            let net: int = this.lg.netAt(child, hoverP);
-            let slot: int = this.inSlot(child, hoverP);
-            let v: char[32];
-            if (!on) { Io.snprintf(&v as char*, 32, "not running"); }
-            else if (slot >= 0 && !M.isDigital(d.parts.data[hoverJ].kind)) { Io.snprintf(&v as char*, 32, "%.2f V", this.rig.vAt(slot)); }
-            else if (net >= 0) { Io.snprintf(&v as char*, 32, "level %d", this.lg.read(net)); }
-            else { Io.snprintf(&v as char*, 32, "not connected"); }
-            this.tip(win, pen, this.inPinName(d, hoverJ, hoverP), &v as char*);
-        }
+        if (hoverP >= 0) { this.pinTip(win, pen, this.lg.childInst(inst, hoverJ), hoverP, !M.isDigital(d.parts.data[hoverJ].kind), this.inPinName(d, hoverJ, hoverP)); }
 
         // input that leaves or changes the view goes last, after d has been used
         if (win.keyPressed(32)) { this.toggle(); }
@@ -2267,7 +2991,6 @@ struct Board {
 
     // ---- one frame: input, simulate, draw ----
     frame(win: C.Win*, pen: C.Pen2D*) => void {
-        if (this.faceOpen) { this.faceFrame(win, pen); return; }
         if (!this.insideOpen) { this.input(win); }
         let now: i64 = Time.monotonicNs() as i64;
         let dt: i64 = now - this.last;
@@ -2294,13 +3017,18 @@ struct Board {
                 for (let yy: float = gy; yy < gh; yy = yy + g) { pen.fillRect(xx, yy, 2.0, 2.0, 0x23283AFF); }
             }
         }
+        this.artDraw(pen);
+        this.seeHoverPin = -1;
         for (let i: int = 0; i < (this.parts.len as int); i = i + 1) {
             let k: int = this.parts.data[i].kind;
             let w: float = this.halfW(i) * z;
             let h: float = this.halfH(i) * z;
             let x: float = this.sx(this.parts.data[i].x);
             let y: float = this.sy(this.parts.data[i].y);
-            if (i == this.sel) { pen.fillRoundRect(x - w - 3.0, y - h - 3.0, w * 2.0 + 6.0, h * 2.0 + 6.0, 6.0, 0xFFD54FFF); }
+            if (i == this.sel) {
+                if (k == M.SUB && this.parts.data[i].see > 0.0) { pen.strokeRoundRect(x - w - 3.0, y - h - 3.0, w * 2.0 + 6.0, h * 2.0 + 6.0, 6.0, 2.0, 0xFFD54FFF); }
+                else { pen.fillRoundRect(x - w - 3.0, y - h - 3.0, w * 2.0 + 6.0, h * 2.0 + 6.0, 6.0, 0xFFD54FFF); }
+            }
             let col: u32 = 0x3A3F50FF;
             let label: char* = "GND";
             if (k == M.UNO) { col = 0x0B6E4FFF; label = "UNO"; }
@@ -2334,15 +3062,28 @@ struct Board {
                 let d: Ch.ChipDef* = this.lib.find(this.parts.data[i].cid);
                 if (d != nullptr && d.face.on && d.face.shapes.len > 0) { shaped = d; }
             }
-            if (shaped == nullptr) { pen.fillRoundRect(x - w, y - h, w * 2.0, h * 2.0, 5.0, col); }
+            let seen: Ch.ChipDef* = nullptr;         // a see-through chip shows its circuit instead of a solid body
+            if (k == M.SUB && this.parts.data[i].see > 0.0) { seen = this.lib.find(this.parts.data[i].cid); }
+            if (seen != nullptr) {
+                if (shaped == nullptr) {
+                    let back: u32 = 0x20222690;
+                    if (seen.face.on && seen.face.board) { back = 0x0F4D3A90; }
+                    pen.fillRoundRect(x - w, y - h, w * 2.0, h * 2.0, 5.0, back);
+                    pen.strokeRoundRect(x - w, y - h, w * 2.0, h * 2.0, 5.0, 2.0, 0x8A8FA5FF);
+                }
+                this.drawSeeThrough(win, pen, seen, i);
+                if (shaped != nullptr) { F.drawOutline(pen, &shaped.face, x, y, z, this.parts.data[i].rot); }
+            }
+            else if (shaped == nullptr) { pen.fillRoundRect(x - w, y - h, w * 2.0, h * 2.0, 5.0, col); }
             else {
                 if (i == this.sel) { pen.fillRoundRect(x - w, y - h, w * 2.0, h * 2.0, 5.0, 0x12141CFF); }
                 F.draw(pen, &shaped.face, x, y, z, this.parts.data[i].rot);
             }
             if (k == M.SUB) {
                 let d: Ch.ChipDef* = this.lib.find(this.parts.data[i].cid);
-                if (d != nullptr && d.face.on) { this.drawSpots(pen, d, i, x, y, z); }
+                if (d != nullptr && d.face.on && seen == nullptr) { this.drawSpots(pen, d, i, x, y, z); }
             }
+            if (this.drawMode && this.spotAt(i) >= 0) { pen.text(x - w, y - h - 16.0, "on face", 0xFFD54FFF); }
             if (this.marked(i)) { pen.strokeRoundRect(x - w - 3.0, y - h - 3.0, w * 2.0 + 6.0, h * 2.0 + 6.0, 6.0, 2.0, 0xFFD54FFF); }
             if (M.isDigital(k)) {
                 let name: char* = "PIN";
@@ -2563,6 +3304,8 @@ struct Board {
         pen.fillRect(129.0, 48.0, 1.0, H - 48.0, 0x262B3CFF);
         // palette tabs, two by two so the names fit
         this.hoverKind = -1;
+        if (this.drawMode) { this.artPalette(win, pen); }
+        else {
         for (let t: int = 0; t < 4; t = t + 1) {
             let name: char* = "Parts";
             if (t == 1) { name = "Gates"; } if (t == 2) { name = "Chips"; } if (t == 3) { name = "Blocks"; }
@@ -2628,6 +3371,7 @@ struct Board {
                 }
             }
             if (pick >= 0) { this.addChip(this.lib.chips[pick].hash, win); }
+        }
         }
         let run: char* = "Run";
         if (this.rig.running()) { run = "Stop"; }
@@ -2698,6 +3442,7 @@ struct Board {
             if (this.typing == TYPE_LABEL && this.sel >= 0 && Lg.isProgramMemory(this.parts.data[this.sel].kind)) {
                 prompt = "Program name, up to 8 characters. Empty = the project's main program";
             }
+            if (this.typing == TYPE_SHAPE) { prompt = "Text, up to 8 characters (Enter to set)"; }
             if (this.typing == TYPE_SERIAL) { prompt = "Send to serial (Enter to send, Esc to cancel)"; }
             pen.fillRoundRect(140.0, 100.0, 420.0, 52.0, 6.0, 0x1B1D26FF);
             pen.text(150.0, 108.0, prompt, 0x9A9AB0FF);
@@ -2724,11 +3469,32 @@ struct Board {
             if (this.parts.data[this.sel].kind == M.SUB) {
                 pen.fillRoundRect(this.askX() + 30.0, this.askY(), 96.0, 24.0, 12.0, 0x3563D9FF);
                 pen.text(this.askX() + 40.0, this.askY() + 4.0, "Look inside", 0xFFFFFFFF);
+                let seeText: char* = "See through";
+                if (this.parts.data[this.sel].see > 0.0) { seeText = "Make solid"; }
+                pen.fillRoundRect(this.askX() + 134.0, this.askY(), 96.0, 24.0, 12.0, 0x3563D9FF);
+                pen.text(this.askX() + 144.0, this.askY() + 4.0, seeText, 0xFFFFFFFF);
             }
             pen.fillRoundRect(this.askX(), this.askY(), 24.0, 24.0, 12.0, 0x3563D9FF);
             pen.text(this.askX() + 8.0, this.askY() + 4.0, "?", 0xFFFFFFFF);
         }
+        if (this.sel >= 0 && this.sel < (this.parts.len as int)) {
+            let t: char[64];
+            let w: float = this.realMm(this.sel, false);
+            if (w > 0.0) { Io.snprintf(&t as char*, 64, "Real size: %.1f x %.1f mm", w as double, this.realMm(this.sel, true) as double); }
+            else { Io.snprintf(&t as char*, 64, "Real size: none"); }
+            pen.text(140.0, 74.0, &t as char*, 0x9A9AB0FF);
+        }
+        if (this.askMake) {
+            pen.fillRoundRect(150.0, 140.0, 440.0, 120.0, 8.0, 0x161923FF);
+            pen.strokeRoundRect(150.0, 140.0, 440.0, 120.0, 8.0, 1.0, 0x343A52FF);
+            pen.text(166.0, 154.0, "Make this a board or a chip?", 0xFFD54FFF);
+            pen.text(166.0, 176.0, "Board: sized by the parts on it.  Chip: a DIP package.", 0xB0B4C8FF);
+            if (button(win, pen, 166.0, 212.0, 100.0, "Board")) { this.finishChip(true); }
+            if (button(win, pen, 276.0, 212.0, 100.0, "Chip")) { this.finishChip(false); }
+            if (button(win, pen, 386.0, 212.0, 100.0, "Cancel")) { this.askMake = false; }
+        }
         if (this.helpOpen) { this.helpWindow(win, pen); }
+        else if (this.seeHoverPin >= 0) { this.pinTip(win, pen, this.seeHoverInst, this.seeHoverPin, this.seeHoverAnalog, &this.seeHoverName as char*); }
         else { this.hover(win, pen); }
     }
 }

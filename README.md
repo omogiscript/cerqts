@@ -24,9 +24,10 @@ Build and run `src/main.oms` with the OmniScript engine, from the repository roo
 | Analog parts | LED, resistor, capacitor, pot, button, scope probe | Works |
 | Devices | Servo, buzzer, 7-segment, OLED, LED strip, 74HC595 | Works, with wiring limits (see [GAPS.md](GAPS.md)) |
 | Logic | Gates, flip-flop, clock, registers, adder, counter, mux, RAM, ROM, screen | Works |
-| Your own chips | Make chip, custom shape and displays | Works |
+| Your own chips | Make chip, outline drawn on the workspace, displays on the face | Works |
 | Debugging | Pause, instruction and clock stepping, CPU inspector | Works |
 | Look inside a chip | Live read-only view of its circuit | Works |
+| See through a chip | Its circuit drawn live inside its own shape, among the other parts | New |
 | SRAM viewer | SRAM tab in the inspector | Works |
 
 ## Screen and gamepad
@@ -45,6 +46,7 @@ Place a second Uno or ATmega328P and wire it up. The first chip placed uses the 
 | K / N / M | Pause, one instruction, next clock edge |
 | I | Inspector (CPU and SRAM tabs) |
 | R | Rotate the selected part |
+| V | See through the selected chip, or make it solid again |
 | Up / Down, Enter | Change or type a value |
 | F | Fit the circuit to the window |
 | Arrows | Scroll the view (Up / Down only with nothing selected) |
@@ -54,6 +56,16 @@ Place a second Uno or ATmega328P and wire it up. The first chip placed uses the 
 | H | Help |
 
 In the SRAM tab, the mouse wheel scrolls, **Stack** jumps to the stack pointer, yellow bytes were changed by the last step and blue bytes are on the stack.
+
+## Real sizes, boards and chips
+
+Lengths are in mm: chip pins are 2.54 mm apart. Selecting a part shows its real size. **Make chip** asks which you are making. A **Board** is sized to hold its parts where you placed them; with a shape drawn it can be bigger, never smaller. A **Chip** gets a DIP package for its pin count, or keeps the body you drew. Gates and blocks have no real size. The canvas itself still shows schematic symbols, not true-size footprints.
+
+## Drawing a chip's outline
+
+Press **Draw**, draw around your circuit on the workspace and put the **Chip pin** parts on the outline: that is where the finished part's pins are. Select a lamp, LED or display and press **O** to show it on the face. A board comes out 1:1; a chip is fitted to its DIP package and its pins take the nearest package positions.
+
+With **Move**, a selected shape has handles. Drag a square to resize it (**Ctrl** keeps a rectangle’s proportions, or a line to 15° steps). Drag the green dot to turn a rectangle in 15° steps (**Ctrl**: 1°), or press **R**. Sizes are shown in mm.
 
 ## Limits
 

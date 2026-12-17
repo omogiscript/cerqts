@@ -9,7 +9,7 @@ function readCircuit(root: J.JsonValue*, parts: L.List<M.Part>*, wires: L.List<M
     if (ps != nullptr) {
         for (let i: u64 = 0; i < ps.length(); i = i + 1) {
             let v: J.JsonValue* = ps.at(i);
-            if (v.length() == 4 || v.length() == 6 || v.length() == 9) {
+            if (v.length() == 4 || v.length() == 6 || v.length() == 9 || v.length() == 10) {
                 let p: M.Part;
                 p.kind = v.at(0).asNum(0.0) as int;
                 p.x = v.at(1).asNum(0.0) as float;
@@ -18,16 +18,17 @@ function readCircuit(root: J.JsonValue*, parts: L.List<M.Part>*, wires: L.List<M
                 p.val = M.defaultVal(p.kind);
                 p.pos = 0.5;
                 p.down = false;
-                p.cid = 0; p.lbl0 = 0; p.lbl1 = 0;
+                p.cid = 0; p.lbl0 = 0; p.lbl1 = 0; p.see = 0.0;
                 if (v.length() >= 6) {
                     p.val = v.at(4).asNum(0.0) as float;
                     p.pos = v.at(5).asNum(0.5) as float;
                 }
-                if (v.length() == 9) {
+                if (v.length() >= 9) {
                     p.cid = v.at(6).asNum(0.0) as int;
                     p.lbl0 = v.at(7).asNum(0.0) as int;
                     p.lbl1 = v.at(8).asNum(0.0) as int;
                 }
+                if (v.length() == 10) { p.see = v.at(9).asNum(0.0) as float; }
                 parts.push(p);
             }
         }

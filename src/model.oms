@@ -72,11 +72,60 @@ function outCount(k: int) => int {
 
 function isDigital(k: int) => bool { return k >= PIN; }
 
+// ---- real sizes ----
+// Part units per millimetre: chip pins are 16 units apart, which is 2.54 mm (0.1 inch).
+const UNITS_PER_MM: float = 6.2992126;
+
+// body size of a part you can buy, in mm, unrotated. Typical through-hole parts and modules.
+// 0 = no real part (gates, blocks, clock, ground). A chip's size comes from its face, not from here.
+function mmW(k: int) => float {
+    let v: float = 0.0;
+    if (k == UNO) { v = 68.6; }
+    if (k == LED || k == LAMP) { v = 5.0; }
+    if (k == RES) { v = 6.3; }
+    if (k == CAP) { v = 5.0; }
+    if (k == BTN) { v = 6.0; }
+    if (k == POT) { v = 9.5; }
+    if (k == SERVO) { v = 22.8; }
+    if (k == BUZZ) { v = 12.0; }
+    if (k == SEG7) { v = 12.7; }
+    if (k == OLED) { v = 27.0; }
+    if (k == STRIP) { v = 51.0; }
+    if (k == HC595) { v = 7.62; }
+    if (k == ATMEGA) { v = 7.62; }
+    if (k == XTAL) { v = 11.0; }
+    if (k == REG) { v = 10.0; }
+    if (k == SW) { v = 8.5; }
+    if (k == PIN) { v = 2.54; }
+    return v;
+}
+function mmH(k: int) => float {
+    let v: float = 0.0;
+    if (k == UNO) { v = 53.4; }
+    if (k == LED || k == LAMP) { v = 5.0; }
+    if (k == RES) { v = 2.4; }
+    if (k == CAP) { v = 3.0; }
+    if (k == BTN) { v = 6.0; }
+    if (k == POT) { v = 9.5; }
+    if (k == SERVO) { v = 12.2; }
+    if (k == BUZZ) { v = 12.0; }
+    if (k == SEG7) { v = 19.0; }
+    if (k == OLED) { v = 27.0; }
+    if (k == STRIP) { v = 10.0; }
+    if (k == HC595) { v = 19.3; }
+    if (k == ATMEGA) { v = 34.8; }
+    if (k == XTAL) { v = 4.7; }
+    if (k == REG) { v = 4.5; }
+    if (k == SW) { v = 3.6; }
+    if (k == PIN) { v = 2.54; }
+    return v;
+}
+
 const SLOTS: int = 32;          // pin slots per part: node id = part * SLOTS + pin
 const MAX_PARTS: int = 128;
 
 // val: ohms (RES, POT end to end) or farads (CAP).  pos: pot wiper, 0..1.  down: button held (not saved).
-struct Part { kind: int = 0; x: float = 0.0; y: float = 0.0; rot: int = 0; val: float = 0.0; pos: float = 0.5; down: bool = false; cid: int = 0; lbl0: int = 0; lbl1: int = 0; }   // cid: chip name hash. lbl: up to 8 packed characters
+struct Part { kind: int = 0; x: float = 0.0; y: float = 0.0; rot: int = 0; val: float = 0.0; pos: float = 0.5; down: bool = false; cid: int = 0; lbl0: int = 0; lbl1: int = 0; see: float = 0.0; }   // see: above 0 = see-through. cid: chip name hash. lbl: up to 8 packed characters
 struct Wire { a: int = 0; ap: int = 0; b: int = 0; bp: int = 0; }
 
 function pins(kind: int) => int {
