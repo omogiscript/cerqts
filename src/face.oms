@@ -9,7 +9,7 @@ module M = import "model.oms";
 module Io = import "standard/1/c/console.oms";
 
 const MAX_SHAPES: int = 48;
-const MAX_PINS: int = 32;
+const MAX_PINS: int = 4096;     // the same as M.SLOTS
 const MAX_SPOTS: int = 16;
 const GRID: float = 4.0;
 const SCALE: float = 3.0;            // largest editor zoom
@@ -42,8 +42,8 @@ struct Face {
     pins: int = 0;                   // how many entries of px / py are set
     shapes: L.List<Shape>;
     spots: L.List<Spot>;
-    px: float[32];
-    py: float[32];
+    px: L.List<float>;
+    py: L.List<float>;
 }
 
 function shapeColor(c: int) => u32 {
@@ -121,14 +121,14 @@ function defaultY(n: int, pins: int) => float {
 
 function pinX(f: Face*, n: int, pins: int) => float {
     let x: float = defaultX(n, pins);
-    if (f.on && n < f.pins) { x = f.px[n]; }
+    if (f.on && n < f.pins) { x = f.px.data[n]; }
     else if (f.on && x > 0.0) { x = f.w; }
     else if (f.on) { x = 0.0 - f.w; }
     return x;
 }
 function pinY(f: Face*, n: int, pins: int) => float {
     let y: float = defaultY(n, pins);
-    if (f.on && n < f.pins) { y = f.py[n]; }
+    if (f.on && n < f.pins) { y = f.py.data[n]; }
     return y;
 }
 
@@ -233,6 +233,11 @@ function remapParts(f: Face*, remap: L.List<int>*) => void {
     f.spots.len = kept;
 }
 
+// room for n pin positions
+function cover(f: Face*, n: int) => void {
+    while ((f.px.len as int) < n) { f.px.push(0.0); f.py.push(0.0); }
+}
+
 // turn the face on (starting from the plain box) and give every pin a position
 function ensure(f: Face*, pins: int) => void {
     let n: int = pins;
@@ -247,8 +252,9 @@ function ensure(f: Face*, pins: int) => void {
     while (f.pins < n) {
         let x: float = f.w;
         if (defaultX(f.pins, n) < 0.0) { x = 0.0 - f.w; }
-        f.px[f.pins] = x;
-        f.py[f.pins] = defaultY(f.pins, n);
+        cover(f, f.pins + 1);
+        f.px.data[f.pins] = x;
+        f.py.data[f.pins] = defaultY(f.pins, n);
         f.pins = f.pins + 1;
     }
 }
@@ -256,8 +262,8 @@ function ensure(f: Face*, pins: int) => void {
 // change the body size; pins that sat on a side edge stay on it
 function resize(f: Face*, w: float, h: float) => void {
     for (let i: int = 0; i < f.pins; i = i + 1) {
-        if (absf(f.px[i] - f.w) < 1.0) { f.px[i] = w; }
-        else if (absf(f.px[i] + f.w) < 1.0) { f.px[i] = 0.0 - w; }
+        if (absf(f.px.data[i] - f.w) < 1.0) { f.px.data[i] = w; }
+        else if (absf(f.px.data[i] + f.w) < 1.0) { f.px.data[i] = 0.0 - w; }
     }
     f.w = w;
     f.h = h;
@@ -283,8 +289,9 @@ function makeDip(f: Face*, pins: int) => void {
         let x: float = 0.0 - f.w;
         let row: int = i;
         if (i >= left) { x = f.w; row = i - left; }
-        f.px[i] = x;
-        f.py[i] = 8.0 - f.h + (row as float) * 16.0;
+        cover(f, i + 1);
+        f.px.data[i] = x;
+        f.py.data[i] = 8.0 - f.h + (row as float) * 16.0;
     }
     f.pins = pins;
 }
@@ -309,8 +316,8 @@ function writeFaceAs(f: Face*, root: J.JsonValue*, key: char*) => void {
     let ps: J.JsonValue* = J.newArray();
     for (let i: int = 0; i < f.pins; i = i + 1) {
         let p: J.JsonValue* = J.newArray();
-        J.pushNum(p, f.px[i] as double);
-        J.pushNum(p, f.py[i] as double);
+        J.pushNum(p, f.px.data[i] as double);
+        J.pushNum(p, f.py.data[i] as double);
         ps.push(p);
     }
     o.set("pins", ps);
@@ -358,8 +365,9 @@ function readFaceFrom(f: Face*, root: J.JsonValue*, key: char*) => void {
     if (ps != nullptr) {
         for (let i: u64 = 0; i < ps.length() && f.pins < MAX_PINS; i = i + 1) {
             let p: J.JsonValue* = ps.at(i);
-            f.px[f.pins] = p.at(0).asNum(0.0) as float;
-            f.py[f.pins] = p.at(1).asNum(0.0) as float;
+            cover(f, f.pins + 1);
+            f.px.data[f.pins] = p.at(0).asNum(0.0) as float;
+            f.py.data[f.pins] = p.at(1).asNum(0.0) as float;
             f.pins = f.pins + 1;
         }
     }

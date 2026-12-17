@@ -10,7 +10,6 @@ module M = import "model.oms";
 module Pj = import "project.oms";
 module F = import "face.oms";
 
-const MAX_CHIPS: int = 16;
 const NAME_LEN: int = 48;
 const LABEL_LEN: int = 12;
 
@@ -20,7 +19,7 @@ struct ChipDef {
     parts: L.List<M.Part>;
     wires: L.List<M.Wire>;
     pins: int = 0;
-    labels: char[384];       // 32 * LABEL_LEN
+    labels: L.List<char>;    // LABEL_LEN per pin
     face: F.Face;            // custom shape and pin positions; face.on false = plain box
 }
 
@@ -45,14 +44,14 @@ function unpackLabel(lbl0: int, lbl1: int, number: int, out: char*) => void {
 }
 
 struct Library {
-    chips: ChipDef*[16];
+    chips: L.List<ChipDef*>;
     count: int = 0;
     loaded: bool = false;
     gen: int = 0;            // bumped on every reload so the board re-flattens
 
     find(hash: int) => ChipDef* {
         let found: ChipDef* = nullptr;
-        for (let i: int = 0; i < this.count; i = i + 1) { if (this.chips[i].hash == hash) { found = this.chips[i]; } }
+        for (let i: int = 0; i < this.count; i = i + 1) { if (this.chips.data[i].hash == hash) { found = this.chips.data[i]; } }
         return found;
     }
 
@@ -66,8 +65,12 @@ struct Library {
             CIO.fclose(f);
             let root: J.JsonValue* = J.parse(buf);
             if (root != nullptr) {
-                let d: ChipDef* = this.chips[this.count];
-                if (d == nullptr) { d = CMem.calloc(1, sizeof(ChipDef) as u64) as ChipDef*; this.chips[this.count] = d; }
+                if ((this.chips.len as int) <= this.count) {
+                    let fresh: ChipDef* = nullptr;
+                    this.chips.push(fresh);
+                }
+                let d: ChipDef* = this.chips.data[this.count];
+                if (d == nullptr) { d = CMem.calloc(1, sizeof(ChipDef) as u64) as ChipDef*; this.chips.data[this.count] = d; }
                 let name: char* = &d.name as char*;
                 for (let i: int = 0; i < len; i = i + 1) { name[i] = file[i]; }
                 name[len] = 0 as char;
@@ -75,9 +78,11 @@ struct Library {
                 Pj.readCircuit(root, &d.parts, &d.wires);
                 F.readFace(&d.face, root);
                 d.pins = 0;
+                d.labels.clear();
                 for (let i: u64 = 0; i < d.parts.len; i = i + 1) {
                     if (d.parts.data[i].kind == M.PIN && d.pins < M.SLOTS) {
-                        unpackLabel(d.parts.data[i].lbl0, d.parts.data[i].lbl1, d.pins + 1, (&d.labels as char*) + d.pins * LABEL_LEN);
+                        for (let c: int = 0; c < LABEL_LEN; c = c + 1) { d.labels.push(0 as char); }
+                        unpackLabel(d.parts.data[i].lbl0, d.parts.data[i].lbl1, d.pins + 1, d.labels.data + d.pins * LABEL_LEN);
                         d.pins = d.pins + 1;
                     }
                 }
@@ -100,7 +105,7 @@ struct Library {
                 let n: int = 0;
                 while (s[n] != 0 as char) { n = n + 1; }
                 let isChip: bool = n > 5 && n - 5 < NAME_LEN && s[n-5] == 46 as char && s[n-4] == 99 as char && s[n-3] == 104 as char && s[n-2] == 105 as char && s[n-1] == 112 as char;
-                if (!es.data[i].isDir && isChip && this.count < MAX_CHIPS) { this.loadOne(s, n - 5); }
+                if (!es.data[i].isDir && isChip) { this.loadOne(s, n - 5); }
             }
             Fs.freeEntries(&es);
         }

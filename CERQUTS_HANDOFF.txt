@@ -107,8 +107,8 @@ Memory contents: raw bytes in projects/<name>.bin (RAM 256 and ROM 32K).
 
 6. LIMITS
 
-- 16 chips, 32 pins per chip, nesting 8 deep, 128 analog parts after expanding,
-  32 memory/block parts, 64 gate/analog connections, 4 AVR chips per circuit.
+- No fixed limit on chips, parts, depth, blocks, nets or solver elements.
+  Still counted: 4 AVR chips, 16 servos/buzzers, 4 74HC595, 4 strips, 2 OLEDs.
 - Chip 1 is the first Uno or ATmega placed. Only it has
   servo, buzzer, OLED, LED strip and 74HC595.
 - Chips 2-4 load projects/<name>.chip2.hex (chip3, chip4), else chip 1's HEX.
@@ -185,3 +185,8 @@ Memory contents: raw bytes in projects/<name>.bin (RAM 256 and ROM 32K).
   cerqts-grid.patch (after snap): parts snap on the workspace too: to a wired
   pin's line, else first pin on an 8-unit grid. Dots are 16 units (2.54 mm). G
   toggles everywhere. Sent, waiting for a run.
+
+  cerqts-nolimits.patch (after grid): arrays in solver, netlist, logic, rig,
+  chips and face are growable lists. Pins named part * 4096 + pin. Only a chip
+  inside itself is refused. Sent, waiting for a run.
+  NEXT: the 4 AVR and device counts, faster solver (sparse) and logic core, wide buses.

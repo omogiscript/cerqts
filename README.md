@@ -69,4 +69,4 @@ With **Move**, a selected shape has handles. Drag a square to resize it (**Ctrl*
 
 ## Limits
 
-16 chips, 32 pins per chip, nesting 8 deep, and four AVR chips per circuit. Logic advances in 1 ms slices and PWM is averaged over each slice. The full list is in [GAPS.md](GAPS.md).
+Chips, parts, nesting depth and analog circuit size have no fixed limit; memory and speed set the ceiling (a pin name allows 4096 pins per chip). Four AVR chips per circuit, and some devices are still counted: see GAPS. Logic advances in 1 ms slices and PWM is averaged over each slice. The full list is in [GAPS.md](GAPS.md).

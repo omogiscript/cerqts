@@ -84,7 +84,7 @@ function run(argc: int, argv: char**) => int {
         }
         if (restart) {
             servo.init(0, 1); buzz.init(2, 3); d.init();
-            ckt.mem[2] = 0.0;
+            ckt.mem.data[2] = 0.0;
             for (let i: int = 0; i < 300; i = i + 1) { volts[i] = 0.0; }                                           // R resets the board
             cpu.reset();
             lastHi = 0; frameC = 0; seen = 0; col = 0; pressed = false;
@@ -100,7 +100,7 @@ function run(argc: int, argv: char**) => int {
         if (mode == 2) {
             if (win.keyPressed(72) && ohms > 250.0) { ohms = ohms * 0.5; }     // H lower R
             if (win.keyPressed(74) && ohms < 8000.0) { ohms = ohms * 2.0; }    // J higher R
-            ckt.val[res] = ohms;
+            ckt.val.data[res] = ohms;
         }
 
         if (!paused && cpu.fault == 0) {
@@ -112,7 +112,7 @@ function run(argc: int, argv: char**) => int {
                     let t0: i64 = cpu.cycles;
                     cpu.run(t0 + 16000);
                     let h: i64 = cpu.highTime(0, 5);
-                    ckt.val[src] = 5.0 * ((h - slice) as double) / ((cpu.cycles - t0) as double);
+                    ckt.val.data[src] = 5.0 * ((h - slice) as double) / ((cpu.cycles - t0) as double);
                     slice = h;
                     ckt.step(0.001);
                     cpu.setAnalog(0, (ckt.volt(2) * 1023.0 / 5.0) as int);

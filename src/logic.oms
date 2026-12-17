@@ -11,11 +11,7 @@ module Ch = import "chips.oms";
 
 const Z: int = 2;               // not driving
 const OUTBIT: int = 100;        // one output bit of a block (register, adder, memory, ...)
-const MAX_BRIDGES: int = 64;
-const MAX_BLOCKS: int = 32;
 const MEM_SIZE: int = 32768;
-const MAX_DEPTH: int = 8;
-const MAX_INSTANCES: int = 8192;
 
 struct Gate {
     kind: int = 0;
@@ -73,7 +69,10 @@ struct Logic {
     val: L.List<int>;           // level of each net
     ext: L.List<int>;           // level read from the analog side
     head: L.List<int>;          // first driving gate of each net, -1 = none
-    uf: L.List<int>;            // union-find over instance * SLOTS + pin, offset by 1; 0 = ground
+    uf: L.List<int>;            // union-find over every pin of every instance, offset by 1; 0 = ground
+    base: L.List<int>;          // per instance: its first pin (before the offset)
+    cnt: L.List<int>;           // per instance: how many pins it has
+    chain: L.List<int>;         // chips being expanded right now, to catch one inside itself
     netOf: L.List<int>;         // uf root -> net
     topNet: L.List<int>;        // top-level part * SLOTS + pin -> net
     inst: L.List<M.Part>;       // every part after expanding chips
@@ -83,10 +82,10 @@ struct Logic {
     useHead: L.List<int>;       // first reader entry of each net, -1 = none
     useGate: L.List<int>;       // reader entry: the gate
     useNext: L.List<int>;       // reader entry: next one for the same net
-    blocks: Block*[32];
+    blocks: L.List<Block*>;
     blockN: int = 0;
-    brSlot: int[64];            // analog slot of a bridge
-    brNet: int[64];
+    brSlot: L.List<int>;            // analog slot of a bridge
+    brNet: L.List<int>;
     brN: int = 0;
     tooBig: bool = false;
     nLamp: int = 0;
@@ -99,21 +98,41 @@ struct Logic {
         return r;
     }
     join(a: int, b: int) => void {
+        if (a < 0 || b < 0) { return; }
         let ra: int = this.root(a);
         let rb: int = this.root(b);
         if (ra != rb) { this.uf.data[ra] = rb; }
     }
 
-    addInst(p: M.Part, top: int) => int {
+    addInst(lib: Ch.Library*, p: M.Part, top: int) => int {
         let n: int = this.inst.len as int;
         this.inst.push(p);
         this.topOf.push(top);
         this.childBase.push(-1);
-        for (let k: int = 0; k < M.SLOTS; k = k + 1) { this.uf.push(this.uf.len as int); }
+        let pins: int = M.pins(p.kind);
+        if (p.kind == M.SUB) {
+            let d: Ch.ChipDef* = lib.find(p.cid);
+            if (d != nullptr) { pins = d.pins; }
+        }
+        this.base.push((this.uf.len as int) - 1);
+        this.cnt.push(pins);
+        for (let k: int = 0; k < pins; k = k + 1) { this.uf.push(this.uf.len as int); }
         return n;
     }
 
-    id(inst: int, pin: int) => int { return 1 + inst * M.SLOTS + pin; }
+    // union-find entry of a pin, -1 = the instance has no such pin
+    id(inst: int, pin: int) => int {
+        if (inst < 0 || inst >= (this.cnt.len as int) || pin < 0 || pin >= this.cnt.data[inst]) { return -1; }
+        return 1 + this.base.data[inst] + pin;
+    }
+
+    // net of a top-level pin named part * SLOTS + pin, -1 = none
+    netOfTop(slot: int) => int {
+        if (slot < 0) { return -1; }
+        let e: int = this.id(slot / M.SLOTS, slot % M.SLOTS) - 1;
+        if (e < 0 || e >= (this.topNet.len as int)) { return -1; }
+        return this.topNet.data[e];
+    }
 
     // join the pins of one circuit; its parts are instances stack[from..]
     connect(wires: L.List<M.Wire>*, from: int) => void {
@@ -125,30 +144,32 @@ struct Logic {
         }
     }
 
-    // expand the chip behind instance `owner`
-    expand(lib: Ch.Library*, owner: int, depth: int) => void {
-        let d: Ch.ChipDef* = lib.find(this.inst.data[owner].cid);
-        if (d != nullptr && depth < MAX_DEPTH) {
-            let from: int = this.stack.len as int;
-            let pin: int = 0;
-            if (owner < (this.childBase.len as int)) { this.childBase.data[owner] = this.inst.len as int; }
-            for (let i: u64 = 0; i < d.parts.len; i = i + 1) {
-                let n: int = -1;
-                if ((this.inst.len as int) < MAX_INSTANCES) { n = this.addInst(d.parts.data[i], -1); }
-                else { this.tooBig = true; }
-                this.stack.push(n);
-                if (n >= 0 && d.parts.data[i].kind == M.PIN && pin < M.SLOTS) {
-                    this.join(this.id(owner, pin), this.id(n, 0));
-                    pin = pin + 1;
-                }
-            }
-            this.connect(&d.wires, from);
-            for (let i: u64 = 0; i < d.parts.len; i = i + 1) {
-                let n: int = this.stack.data[from + (i as int)];
-                if (n >= 0 && d.parts.data[i].kind == M.SUB) { this.expand(lib, n, depth + 1); }
-            }
-            this.stack.len = from as u64;
+    // expand the chip behind instance `owner`, to any depth; only a chip inside itself is refused
+    expand(lib: Ch.Library*, owner: int) => void {
+        let cid: int = this.inst.data[owner].cid;
+        let d: Ch.ChipDef* = lib.find(cid);
+        if (d == nullptr) { return; }
+        for (let i: u64 = 0; i < this.chain.len; i = i + 1) {
+            if (this.chain.data[i] == cid) { this.tooBig = true; return; }
         }
+        this.chain.push(cid);
+        let from: int = this.stack.len as int;
+        let pin: int = 0;
+        if (owner < (this.childBase.len as int)) { this.childBase.data[owner] = this.inst.len as int; }
+        for (let i: u64 = 0; i < d.parts.len; i = i + 1) {
+            let n: int = this.addInst(lib, d.parts.data[i], -1);
+            this.stack.push(n);
+            if (d.parts.data[i].kind == M.PIN) {
+                this.join(this.id(owner, pin), this.id(n, 0));
+                pin = pin + 1;
+            }
+        }
+        this.connect(&d.wires, from);
+        for (let i: u64 = 0; i < d.parts.len; i = i + 1) {
+            if (d.parts.data[i].kind == M.SUB) { this.expand(lib, this.stack.data[from + (i as int)]); }
+        }
+        this.stack.len = from as u64;
+        this.chain.len = this.chain.len - 1;
     }
 
     netFor(inst: int, pin: int) => int {
@@ -188,7 +209,7 @@ struct Logic {
             this.reads(g.a, i);
             this.reads(g.b, i);
             if (g.kind == OUTBIT) {
-                let m: Block* = this.blocks[g.block];
+                let m: Block* = this.blocks.data[g.block];
                 let n: int = 0;
                 if (m.kind == M.ADD8 || m.kind == M.MUX8) { n = 17; }
                 if (m.kind == M.RAM) { n = 8; }
@@ -214,12 +235,15 @@ struct Logic {
     }
 
     addBlock(kind: int, n: int, top: int) => void {
-        if (this.blockN < MAX_BLOCKS) {
-            let m: Block* = this.blocks[this.blockN];
+            if ((this.blocks.len as int) <= this.blockN) {
+                let fresh: Block* = nullptr;
+                this.blocks.push(fresh);
+            }
+            let m: Block* = this.blocks.data[this.blockN];
             if (m == nullptr) {
                 m = CMem.calloc(1, sizeof(Block) as u64) as Block*;
                 m.mem = CMem.calloc(MEM_SIZE as u64, 1) as u8*;
-                this.blocks[this.blockN] = m;
+                this.blocks.data[this.blockN] = m;
             }
             m.lbl0 = this.inst.data[n].lbl0; m.lbl1 = this.inst.data[n].lbl1;
             m.kind = kind; m.top = top; m.inst = n; m.state = 0; m.next = 0; m.last = 0;
@@ -236,19 +260,18 @@ struct Logic {
                 g.block = this.blockN; g.bit = k;
             }
             this.blockN = this.blockN + 1;
-        } else { this.tooBig = true; }
     }
 
     build(parts: L.List<M.Part>*, wires: L.List<M.Wire>*, lib: Ch.Library*, flat: L.List<M.Part>*, flatW: L.List<M.Wire>*) => void {
         this.gates.clear(); this.val.clear(); this.ext.clear(); this.head.clear(); this.uf.clear(); this.netOf.clear();
         this.useHead.clear(); this.useGate.clear(); this.useNext.clear();
-        this.childBase.clear(); this.topNet.clear(); this.inst.clear(); this.topOf.clear(); this.stack.clear(); flat.clear(); flatW.clear();
+        this.childBase.clear(); this.base.clear(); this.cnt.clear(); this.chain.clear(); this.brSlot.clear(); this.brNet.clear(); this.topNet.clear(); this.inst.clear(); this.topOf.clear(); this.stack.clear(); flat.clear(); flatW.clear();
         this.blockN = 0; this.brN = 0; this.tooBig = false; this.nLamp = 0;
         this.uf.push(0);
         let nTop: int = parts.len as int;
-        for (let i: int = 0; i < nTop; i = i + 1) { this.stack.push(this.addInst(parts.data[i], i)); }
+        for (let i: int = 0; i < nTop; i = i + 1) { this.stack.push(this.addInst(lib, parts.data[i], i)); }
         this.connect(wires, 0);
-        for (let i: int = 0; i < nTop; i = i + 1) { if (parts.data[i].kind == M.SUB) { this.expand(lib, i, 0); } }
+        for (let i: int = 0; i < nTop; i = i + 1) { if (parts.data[i].kind == M.SUB) { this.expand(lib, i); } }
         let total: int = this.inst.len as int;
         for (let i: int = 0; i < total; i = i + 1) {
             let k: int = this.inst.data[i].kind;
@@ -305,9 +328,9 @@ struct Logic {
                         w.a = prev.data[r] / M.SLOTS; w.ap = prev.data[r] % M.SLOTS;
                         w.b = slot / M.SLOTS; w.bp = p;
                         flatW.push(w);
-                    } else if (this.netOf.data[r] >= 0 && this.brN < MAX_BRIDGES && slot < M.MAX_PARTS * M.SLOTS) {
-                        this.brSlot[this.brN] = slot;
-                        this.brNet[this.brN] = this.netOf.data[r];
+                    } else if (this.netOf.data[r] >= 0 && (this.brSlot.len as int) == this.brN) {
+                        this.brSlot.push(slot);
+                        this.brNet.push(this.netOf.data[r]);
                         this.brN = this.brN + 1;
                     }
                     prev.data[r] = slot;
@@ -317,7 +340,7 @@ struct Logic {
         // net of every top-level pin, for colouring wires and lamps
         this.topNet.clear();
         for (let i: int = 0; i < nTop; i = i + 1) {
-            for (let p: int = 0; p < M.SLOTS; p = p + 1) { this.topNet.push(this.netOf.data[this.root(this.id(i, p))]); }
+            for (let p: int = 0; p < this.cnt.data[i]; p = p + 1) { this.topNet.push(this.netOf.data[this.root(this.id(i, p))]); }
         }
     }
 
@@ -375,7 +398,7 @@ struct Logic {
     // the block belonging to a top-level part, nullptr if there is none
     blockFor(top: int) => Block* {
         let found: Block* = nullptr;
-        for (let i: int = 0; i < this.blockN; i = i + 1) { if (this.blocks[i].top == top) { found = this.blocks[i]; } }
+        for (let i: int = 0; i < this.blockN; i = i + 1) { if (this.blocks.data[i].top == top) { found = this.blocks.data[i]; } }
         return found;
     }
 
@@ -388,11 +411,14 @@ struct Logic {
     }
     levelOf(inst: int) => int {
         if (inst < 0) { return 0; }
-        return this.read(this.netOf.data[this.root(this.id(inst, 0))]);
+        let e: int = this.id(inst, 0);
+        if (e < 0) { return 0; }
+        return this.read(this.netOf.data[this.root(e)]);
     }
     netAt(inst: int, pin: int) => int {
-        if (inst < 0 || inst >= (this.inst.len as int)) { return -1; }
-        return this.netOf.data[this.root(this.id(inst, pin))];
+        let e: int = this.id(inst, pin);
+        if (e < 0) { return -1; }
+        return this.netOf.data[this.root(e)];
     }
     flatOfInst(inst: int) => int {
         let at: int = -1;
@@ -401,7 +427,7 @@ struct Logic {
     }
     blockAt(inst: int) => Block* {
         let found: Block* = nullptr;
-        for (let i: int = 0; i < this.blockN; i = i + 1) { if (inst >= 0 && this.blocks[i].inst == inst) { found = this.blocks[i]; } }
+        for (let i: int = 0; i < this.blockN; i = i + 1) { if (inst >= 0 && this.blocks.data[i].inst == inst) { found = this.blocks.data[i]; } }
         return found;
     }
 
@@ -434,7 +460,7 @@ struct Logic {
         else if (k == M.DFF) { if (y == Z) { y = 0; } }
         else if (k == M.CLK) { if (y == Z) { y = 0; } }
         else if (k == M.SW) { y = 0; if (g.top >= 0 && g.top < (parts.len as int)) { if (parts.data[g.top].down) { y = 1; } } }
-        else if (k == OUTBIT) { y = (this.value(this.blocks[g.block]) >> g.bit) & 1; }
+        else if (k == OUTBIT) { y = (this.value(this.blocks.data[g.block]) >> g.bit) & 1; }
         return y;
     }
 
@@ -479,7 +505,7 @@ struct Logic {
         }
         // blocks sample their inputs before anything changes
         for (let r: int = 0; r < this.blockN; r = r + 1) {
-            let m: Block* = this.blocks[r];
+            let m: Block* = this.blocks.data[r];
             let k: int = m.kind;
             let clockPin: int = -1;
             if (k == M.REG8 || k == M.CNT8) { clockPin = 8; }
@@ -510,7 +536,7 @@ struct Logic {
             }
         }
         for (let r: int = 0; r < this.blockN; r = r + 1) {
-            let m: Block* = this.blocks[r];
+            let m: Block* = this.blocks.data[r];
             if (m.next != m.state) { m.state = m.next; any = true; this.touch(r); }
         }
         for (let i: u64 = 0; i < this.gates.len; i = i + 1) {
@@ -551,7 +577,7 @@ struct Logic {
     // the buttons held down, one bit each, go to every gamepad
     press(bits: int) => void {
         for (let r: int = 0; r < this.blockN; r = r + 1) {
-            let m: Block* = this.blocks[r];
+            let m: Block* = this.blocks.data[r];
             if (m.kind == M.PAD && m.state != bits) { m.state = bits; this.touch(r); this.stale = true; }
         }
     }
@@ -562,7 +588,7 @@ struct Logic {
         for (let i: u64 = 0; i < this.gates.len; i = i + 1) { let g: Gate* = &this.gates.data[i]; g.out = Z; g.last = 0; g.acc = 0; g.dirty = true; }
         for (let n: u64 = 0; n < this.val.len; n = n + 1) { this.val.data[n] = 0; this.ext.data[n] = 0; }
         for (let r: int = 0; r < this.blockN; r = r + 1) {
-            let m: Block* = this.blocks[r];
+            let m: Block* = this.blocks.data[r];
             m.last = 0; m.state = 0; m.next = 0;
             for (let a: int = 0; a < MEM_SIZE; a = a + 1) { m.mem[a] = 0 as u8; }
             if (m.kind == M.RAM) { this.loadRom(m.mem, 256, m.lbl0, m.lbl1); }

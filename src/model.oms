@@ -121,8 +121,7 @@ function mmH(k: int) => float {
     return v;
 }
 
-const SLOTS: int = 32;          // pin slots per part: node id = part * SLOTS + pin
-const MAX_PARTS: int = 128;
+const SLOTS: int = 4096;        // a pin is named part * SLOTS + pin. Only a naming scheme: nothing reserves this much
 
 // val: ohms (RES, POT end to end) or farads (CAP).  pos: pot wiper, 0..1.  down: button held (not saved).
 struct Part { kind: int = 0; x: float = 0.0; y: float = 0.0; rot: int = 0; val: float = 0.0; pos: float = 0.5; down: bool = false; cid: int = 0; lbl0: int = 0; lbl1: int = 0; see: float = 0.0; }   // see: above 0 = see-through. cid: chip name hash. lbl: up to 8 packed characters

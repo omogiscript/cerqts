@@ -4,83 +4,113 @@
 module M = import "model.oms";
 module L = import "standard/1/List.oms";
 
-const GROUND: int = 4096;        // MAX_PARTS * SLOTS
-const MAX_NODES: int = 40;       // spice.oms allows 48 unknowns in total; the rest are branch currents
-
 const W_NOGROUND: int = 1;       // parts but no Ground part and no Uno
 const W_SHORT: int = 2;          // an Uno 5V or 3V3 pin is on the ground net
-const W_TOOBIG: int = 4;         // more nets than MAX_NODES
-const W_FULL: int = 8;           // more parts than MAX_PARTS, or the solver ran out of elements
+const W_TOOBIG: int = 4;         // not raised: the solver grows with the circuit
+const W_FULL: int = 8;           // not raised either
 
+// A pin is named by part * M.SLOTS + pin. Inside, each part only takes as many entries as it has pins.
 struct Netlist {
-    uf: int[4097];
-    cnt: int[4097];              // pins in each net, counted at its root
-    num: int[4097];              // solver node number of a net, -1 = not given one yet
+    base: L.List<int>;           // first entry of each part
+    count: L.List<int>;          // pins of each part
+    uf: L.List<int>;
+    cnt: L.List<int>;            // pins in each net, counted at its root
+    num: L.List<int>;            // solver node number of a net, -1 = not given one yet
+    ground: int = 0;             // entry of the virtual ground pin
     nodes: int = 0;              // non-ground nodes handed out
     parts: int = 0;
     warn: int = 0;
 
-    root(n: int) => int {
+    // entry of a pin, -1 = no such pin (or nothing built yet)
+    at(slot: int) => int {
+        if (slot < 0) { return -1; }
+        let i: int = slot / M.SLOTS;
+        let p: int = slot % M.SLOTS;
+        if (i >= (this.count.len as int) || p >= this.count.data[i]) { return -1; }
+        return this.base.data[i] + p;
+    }
+
+    find(n: int) => int {
         let r: int = n;
-        while (this.uf[r] != r) { r = this.uf[r]; }
+        while (this.uf.data[r] != r) { this.uf.data[r] = this.uf.data[this.uf.data[r]]; r = this.uf.data[r]; }
         return r;
     }
 
+    // net of a pin, -1 = no such pin
+    root(slot: int) => int {
+        let n: int = this.at(slot);
+        if (n < 0) { return -1; }
+        return this.find(n);
+    }
+
+    groundRoot() => int {
+        if (this.uf.len == 0) { return -2; }
+        return this.find(this.ground);
+    }
+
     join(a: int, b: int) => void {
-        let ra: int = this.root(a);
-        let rb: int = this.root(b);
-        if (ra != rb) { this.uf[ra] = rb; }
+        if (a < 0 || b < 0) { return; }
+        let ra: int = this.find(a);
+        let rb: int = this.find(b);
+        if (ra != rb) { this.uf.data[ra] = rb; }
     }
 
     build(parts: L.List<M.Part>*, wires: L.List<M.Wire>*) => void {
         this.warn = 0;
         this.nodes = 0;
         let np: int = parts.len as int;
-        if (np > M.MAX_PARTS) { np = M.MAX_PARTS; this.warn = this.warn | W_FULL; }
         this.parts = np;
-        for (let i: int = 0; i <= GROUND; i = i + 1) { this.uf[i] = i; this.cnt[i] = 0; this.num[i] = -1; }
+        this.base.clear(); this.count.clear(); this.uf.clear(); this.cnt.clear(); this.num.clear();
+        let total: int = 0;
+        for (let i: int = 0; i < np; i = i + 1) {
+            let pins: int = M.pins(parts.data[i].kind);
+            this.base.push(total); this.count.push(pins);
+            total = total + pins;
+        }
+        this.ground = total;
+        for (let i: int = 0; i <= total; i = i + 1) { this.uf.push(i); this.cnt.push(0); this.num.push(-1); }
 
         for (let i: u64 = 0; i < wires.len; i = i + 1) {
             let w: M.Wire = wires.data[i];
-            let okA: bool = w.a >= 0 && w.a < np && w.ap >= 0 && w.ap < M.SLOTS;
-            let okB: bool = w.b >= 0 && w.b < np && w.bp >= 0 && w.bp < M.SLOTS;
-            if (okA && okB) { this.join(w.a * M.SLOTS + w.ap, w.b * M.SLOTS + w.bp); }
+            if (w.a >= 0 && w.a < np && w.b >= 0 && w.b < np) { this.join(this.at(w.a * M.SLOTS + w.ap), this.at(w.b * M.SLOTS + w.bp)); }
         }
 
         let hasGround: bool = false;
         for (let i: int = 0; i < np; i = i + 1) {
             let k: int = parts.data[i].kind;
-            if (k == M.GND) { this.join(i * M.SLOTS, GROUND); hasGround = true; }
-            if (k == M.UNO) { this.join(i * M.SLOTS + 4, GROUND); hasGround = true; }
+            if (k == M.GND) { this.join(this.at(i * M.SLOTS), this.ground); hasGround = true; }
+            if (k == M.UNO) { this.join(this.at(i * M.SLOTS + 4), this.ground); hasGround = true; }
         }
-        for (let i: int = 0; i < np; i = i + 1) {
-            let k: int = parts.data[i].kind;
-            for (let p: int = 0; p < M.pins(k); p = p + 1) {
-                let r: int = this.root(i * M.SLOTS + p);
-                this.cnt[r] = this.cnt[r] + 1;
-            }
+        for (let i: int = 0; i < total; i = i + 1) {
+            let r: int = this.find(i);
+            this.cnt.data[r] = this.cnt.data[r] + 1;
         }
-        let analog: bool = false;          // a purely digital circuit needs no ground
-        for (let i: int = 0; i < np; i = i + 1) { if (M.pins(parts.data[i].kind) > 0) { analog = true; } }
-        if (analog && !hasGround) { this.warn = this.warn | W_NOGROUND; }
+        // a purely digital circuit needs no ground
+        if (total > 0 && !hasGround) { this.warn = this.warn | W_NOGROUND; }
         for (let i: int = 0; i < np; i = i + 1) {
-            if (parts.data[i].kind == M.UNO && (this.root(i * M.SLOTS + 5) == this.root(GROUND) || this.root(i * M.SLOTS + 22) == this.root(GROUND))) { this.warn = this.warn | W_SHORT; }
+            if (parts.data[i].kind == M.UNO && (this.root(i * M.SLOTS + 5) == this.groundRoot() || this.root(i * M.SLOTS + 22) == this.groundRoot())) { this.warn = this.warn | W_SHORT; }
         }
     }
 
+    // one more thing on this pin's net
+    mark(slot: int) => void {
+        let r: int = this.root(slot);
+        if (r >= 0) { this.cnt.data[r] = this.cnt.data[r] + 1; }
+    }
+
     // true when a wire (or another pin) shares this pin's net
-    isWired(slot: int) => bool { return this.cnt[this.root(slot)] > 1; }
+    isWired(slot: int) => bool {
+        let r: int = this.root(slot);
+        return r >= 0 && this.cnt.data[r] > 1;
+    }
 
     // solver node of a pin's net, giving it the next free number the first time it is asked; ground is 0
     nodeOf(slot: int) => int {
         let r: int = this.root(slot);
         let n: int = 0;
-        if (r != this.root(GROUND)) {
-            n = this.num[r];
-            if (n < 0) {
-                if (this.nodes >= MAX_NODES) { this.warn = this.warn | W_TOOBIG; n = 0; }
-                else { this.nodes = this.nodes + 1; n = this.nodes; this.num[r] = n; }
-            }
+        if (r >= 0 && r != this.groundRoot()) {
+            n = this.num.data[r];
+            if (n < 0) { this.nodes = this.nodes + 1; n = this.nodes; this.num.data[r] = n; }
         }
         return n;
     }
@@ -89,7 +119,7 @@ struct Netlist {
     peek(slot: int) => int {
         let r: int = this.root(slot);
         let n: int = 0;
-        if (r != this.root(GROUND)) { n = this.num[r]; }
+        if (r >= 0 && r != this.groundRoot()) { n = this.num.data[r]; }
         return n;
     }
 }
