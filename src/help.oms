@@ -28,7 +28,7 @@ function brief(k: int) => char* {
     if (k == M.LED) { s = "Lights up with current. Use a resistor in series."; }
     if (k == M.RES) { s = "Limits current. Up/Down or Enter sets the value."; }
     if (k == M.GND) { s = "0 volts. Analog circuits need one."; }
-    if (k == M.BTN) { s = "Connects its pins while you hold it (in Run)."; }
+    if (k == M.BTN) { s = "Connected while held (in Run). Enter binds a key."; }
     if (k == M.POT) { s = "Variable resistor. Drag it in Run to turn it."; }
     if (k == M.CAP) { s = "Stores charge."; }
     if (k == M.SERVO) { s = "Motor that turns to the angle the signal asks for."; }
@@ -51,7 +51,7 @@ function brief(k: int) => char* {
     if (k == M.TRI) { s = "Passes A when EN is 1, else lets go of the wire."; }
     if (k == M.DFF) { s = "Stores D on the rising edge of CLK."; }
     if (k == M.CLK) { s = "Square wave. Up/Down changes the speed."; }
-    if (k == M.SW) { s = "Click in Run to flip between 0 and 1."; }
+    if (k == M.SW) { s = "Click in Run to flip 0 / 1. Enter binds a key."; }
     if (k == M.LAMP) { s = "Lights when its input is 1."; }
     if (k == M.RAM) { s = "256 bytes. WE rising writes D to address A."; }
     if (k == M.REG8) { s = "Stores D on CLK unless HOLD is 1. Up/Down: 8, 16, 32 bits."; }

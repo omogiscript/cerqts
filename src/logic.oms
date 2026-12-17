@@ -323,7 +323,8 @@ struct Logic {
                 g.halfNs = (500000000.0 / hz) as i64;
             } else if (k == M.SW) {
                 let g: Gate* = this.addGate(k, -1, -1, this.netFor(i, 0));
-                g.top = top;
+                if (i < nTop) { g.top = top; }                      // inside a chip its own bit holds the state
+                g.block = this.inst.data[i].lbl0;                   // bound key
             } else if (k == M.KEY) {
                 let g: Gate* = this.addGate(k, -1, -1, this.netFor(i, 0));
                 g.top = top;                                        // on the board it can also be clicked
@@ -503,7 +504,7 @@ struct Logic {
         else if (k == M.TRI) { y = Z; if (b == 1) { y = a; } }
         else if (k == M.DFF) { if (y == Z) { y = 0; } }
         else if (k == M.CLK) { if (y == Z) { y = 0; } }
-        else if (k == M.SW) { y = 0; if (g.top >= 0 && g.top < (parts.len as int)) { if (parts.data[g.top].down) { y = 1; } } }
+        else if (k == M.SW) { y = g.bit; if (g.top >= 0 && g.top < (parts.len as int)) { y = 0; if (parts.data[g.top].down) { y = 1; } } }
         else if (k == M.KEY) { y = g.bit; if (g.top >= 0 && g.top < (parts.len as int)) { if (parts.data[g.top].down) { y = 1; } } }
         else if (k == OUTBIT) {
             let m: Block* = this.blocks.data[g.block];
@@ -635,7 +636,7 @@ struct Logic {
     reset() => void {
         this.stale = true;
         this.work.clear();
-        for (let i: int = 0; i < (this.gates.len as int); i = i + 1) { let g: Gate* = &this.gates.data[i]; g.out = Z; g.last = 0; g.acc = 0; g.dirty = true; this.work.push(i); }
+        for (let i: int = 0; i < (this.gates.len as int); i = i + 1) { let g: Gate* = &this.gates.data[i]; g.out = Z; g.last = 0; g.acc = 0; g.dirty = true; if (g.kind == M.SW) { g.bit = 0; } this.work.push(i); }
         for (let n: u64 = 0; n < this.val.len; n = n + 1) { this.val.data[n] = 0; this.ext.data[n] = 0; }
         for (let r: int = 0; r < this.blockN; r = r + 1) {
             let m: Block* = this.blocks.data[r];

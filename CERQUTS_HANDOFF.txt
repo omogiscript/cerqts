@@ -210,4 +210,8 @@ Memory contents: raw bytes in projects/<name>.bin (RAM 256 and ROM 32K).
   cerqts-key.patch (after widths): Key part (M.KEY, Gates tab), Enter binds a
   keyboard key (Part.lbl0), works inside chips; bound keys are not shortcuts
   while running. Gamepad is still a built-in. Sent, waiting for a run.
+  cerqts-keybinds.patch (after key, on 8e36cb1): Button and Switch take a key or
+  Ctrl / Shift / Alt + key (select, Enter; Backspace clears), works inside chips.
+  Stored in Part.lbl0. "Key" is off the palette; old Key parts still load and run.
+  Sent, waiting for a run.
   NEXT: user to choose. RAM / ROM stay 8 bits wide.
