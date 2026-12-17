@@ -247,3 +247,9 @@ Memory contents: raw bytes in projects/<name>.bin (RAM 256 and ROM 32K).
   User: gamepads will be REMOVED, wire nothing to them. Later, ready-made things
   (gamepad etc.) must be ordinary projects built from basic parts and wires that
   can be opened and edited.
+
+  cerqts-facelimits.patch (17 Dec): face parts work without an outline (laid out in
+  a grid, body grows); face controls work while See through; "Show on face" on a
+  chip shows what is on its face, at any depth. Not compiled. Sent, waiting for a run.
+  NEXT: (1) Uno face wrong: it should fit like cpu8 (chips/uno_board.chip);
+  (2) remove the old built-in Arduino, keep only the composite (aggregate) Uno.

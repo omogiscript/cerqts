@@ -46,37 +46,45 @@
         this.parts.data[i].pos = p;
     }
 
-    // a button, switch or pot on the face of a running chip; true when the click was used
+    // a button, switch or pot on the face of a running chip, solid or see-through; true when the click was used
     pressFace(mx: float, my: float) => bool {
         for (let i: int = (this.parts.len as int) - 1; i >= 0; i = i - 1) {
-            if (this.parts.data[i].kind == M.SUB && this.parts.data[i].see <= 0.0) {
+            if (this.parts.data[i].kind == M.SUB) {
                 let d: Ch.ChipDef* = this.lib.find(this.parts.data[i].cid);
-                if (d != nullptr && d.face.on) {
-                    let rot: int = this.parts.data[i].rot;
-                    for (let s: u64 = 0; s < d.face.spots.len; s = s + 1) {
-                        let j: int = d.face.spots.data[s].part;
-                        if (j >= 0 && j < (d.parts.len as int) && F.clickable(d.parts.data[j].kind)) {
-                            let k: int = d.parts.data[j].kind;
-                            let px: float = this.sx(this.parts.data[i].x) + F.turnX(d.face.spots.data[s].x, d.face.spots.data[s].y, rot) * this.zoom;
-                            let py: float = this.sy(this.parts.data[i].y) + F.turnY(d.face.spots.data[s].x, d.face.spots.data[s].y, rot) * this.zoom;
-                            if (near(mx, my, px, py, F.spotHW(k) * this.zoom)) {
-                                let inst: int = this.lg.childInst(i, j);
-                                let f: int = this.lg.flatOfInst(inst);
-                                if (k == M.SW) {
-                                    let g: Lg.Gate* = this.lg.switchAt(inst);
-                                    if (g != nullptr) { g.bit = 1 - g.bit; this.lg.stale = true; }
-                                } else if (f >= 0 && f < (this.flat.len as int)) {
-                                    if (k == M.BTN) { this.heldFlat = f; this.flat.data[f].down = true; }
-                                    else { this.facePot = f; this.facePotX = px; this.turnFacePot(mx); }
-                                }
-                                this.sel = -1;
-                                this.selWire = -1;
-                                this.wireFrom = -1;
-                                this.mark.clear();
-                                return true;
-                            }
-                        }
+                if (d != nullptr && d.face.on && this.pressSpots(d, i, this.sx(this.parts.data[i].x), this.sy(this.parts.data[i].y), this.parts.data[i].rot, mx, my)) {
+                    this.sel = -1;
+                    this.selWire = -1;
+                    this.wireFrom = -1;
+                    this.mark.clear();
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    // the controls of chip d (instance owner), centred at cx,cy on screen; chips within are searched too
+    pressSpots(d: Ch.ChipDef*, owner: int, cx: float, cy: float, rot: int, mx: float, my: float) => bool {
+        for (let s: u64 = 0; s < d.face.spots.len; s = s + 1) {
+            let j: int = d.face.spots.data[s].part;
+            if (j >= 0 && j < (d.parts.len as int)) {
+                let k: int = d.parts.data[j].kind;
+                let px: float = cx + F.turnX(d.face.spots.data[s].x, d.face.spots.data[s].y, rot) * this.zoom;
+                let py: float = cy + F.turnY(d.face.spots.data[s].x, d.face.spots.data[s].y, rot) * this.zoom;
+                let inst: int = this.lg.childInst(owner, j);
+                if (k == M.SUB) {
+                    let c: Ch.ChipDef* = this.lib.find(d.parts.data[j].cid);
+                    if (c != nullptr && inst >= 0 && this.pressSpots(c, inst, px, py, (rot + d.parts.data[j].rot) % 4, mx, my)) { return true; }
+                } else if (F.clickable(k) && near(mx, my, px, py, F.spotHW(k) * this.zoom)) {
+                    let f: int = this.lg.flatOfInst(inst);
+                    if (k == M.SW) {
+                        let g: Lg.Gate* = this.lg.switchAt(inst);
+                        if (g != nullptr) { g.bit = 1 - g.bit; this.lg.stale = true; }
+                    } else if (f >= 0 && f < (this.flat.len as int)) {
+                        if (k == M.BTN) { this.heldFlat = f; this.flat.data[f].down = true; }
+                        else { this.facePot = f; this.facePotX = px; this.turnFacePot(mx); }
                     }
+                    return true;
                 }
             }
         }

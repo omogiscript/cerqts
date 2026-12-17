@@ -13,8 +13,8 @@
 - See-through chips. Chips nested inside show as solid. A board shows real body sizes, but pin positions are the schematic ones squeezed onto the body, not real footprints. Projects saved with a see-through chip do not load that part in older builds.
 - Looking inside a chip. The view is read-only, draws wires without bus grouping, and shows 7-segment and other animated analog parts as plain boxes.
 - The inspector panel. It shows top-level parts only.
-- Chip face displays, and pause / step. Only parts placed directly in a chip can show on its face, not those of chips nested inside it.
-- Chip shape editor (`face.oms`, hooks in board/chips/app). Text in a chip drawing does not scale or rotate with the view. LEDs and screens inside a chip are still not shown on its face.
+- Chip face displays, and pause / step.
+- Chip shape editor (`face.oms`, hooks in board/chips/app). Text in a chip drawing does not scale or rotate with the view.
 - No fixed limit on chips, parts, depth, blocks, nets or solver elements (4096 pins per chip, about 500,000 parts from the pin naming). The solver matrix is dense, so large analog circuits are slow. Memory/block parts: (RAM 256 and ROM 32K load `projects/<name>.bin`); blocks and screens inside a chip simulate but are not drawn, 64 gate/analog crossings, four AVR chips per circuit (devices and serial work with the first only). Logic advances with Run in 1 ms slices; at most 64 clock edges per slice. LEDs, scope and probe do not work on parts or wires inside a chip.
 - A chip is found by its file name, so renaming `chips/x.chip` breaks projects that use it. Editing a chip means editing the project it was made from and pressing Make chip again.
 

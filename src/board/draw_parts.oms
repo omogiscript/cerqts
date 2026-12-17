@@ -26,8 +26,7 @@
     }
 
     // the lamps, LEDs, displays and screens a chip shows on its face; top = its part index
-    drawSpots(pen: C.Pen2D*, d: Ch.ChipDef*, top: int, x: float, y: float, z: float) => void {
-        let rot: int = this.parts.data[top].rot;
+    drawSpots(pen: C.Pen2D*, d: Ch.ChipDef*, owner: int, x: float, y: float, z: float, rot: int) => void {
         let on: bool = this.rig.running();
         for (let s: u64 = 0; s < d.face.spots.len; s = s + 1) {
             let j: int = d.face.spots.data[s].part;
@@ -35,8 +34,12 @@
                 let k: int = d.parts.data[j].kind;
                 let px: float = x + F.turnX(d.face.spots.data[s].x, d.face.spots.data[s].y, rot) * z;
                 let py: float = y + F.turnY(d.face.spots.data[s].x, d.face.spots.data[s].y, rot) * z;
-                let inst: int = this.lg.childInst(top, j);
+                let inst: int = this.lg.childInst(owner, j);
                 let flat: int = this.lg.flatOfInst(inst);
+                if (k == M.SUB) {          // a chip within: what is on its own face, laid out as on that chip
+                    let c: Ch.ChipDef* = this.lib.find(d.parts.data[j].cid);
+                    if (c != nullptr && inst >= 0) { this.drawSpots(pen, c, inst, px, py, z, (rot + d.parts.data[j].rot) % 4); }
+                }
                 if (k == M.BTN) {
                     let down: bool = on && flat >= 0 && flat < (this.flat.len as int) && this.flat.data[flat].down;
                     let cap: float = 7.0;

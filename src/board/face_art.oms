@@ -129,6 +129,10 @@
     toggleSpot() => void {
         if (this.sel < 0 || this.sel >= (this.parts.len as int) || !F.showable(this.parts.data[this.sel].kind)) { return; }
         let at: int = this.spotAt(this.sel);
+        if (at < 0 && this.parts.data[this.sel].kind == M.SUB) {
+            let c: Ch.ChipDef* = this.lib.find(this.parts.data[this.sel].cid);
+            if (c == nullptr || c.face.spots.len == 0) { this.note = "That chip has nothing on its own face yet"; return; }
+        }
         this.snapshot();
         if (at >= 0) {
             for (let j: u64 = at as u64; j + 1 < this.art.spots.len; j = j + 1) { this.art.spots.data[j] = this.art.spots.data[j + 1]; }
@@ -137,6 +141,67 @@
             let q: F.Spot;
             q.part = this.sel; q.x = 0.0; q.y = 0.0;
             this.art.spots.push(q);
+        }
+    }
+
+    // half size of what part j of a circuit puts on a face; a chip covers everything on its own face
+    spotReach(kind: int, cid: int, rot: int, wantH: bool, depth: int) => float {
+        if (kind != M.SUB) {
+            if (wantH) { return F.spotHH(kind); }
+            return F.spotHW(kind);
+        }
+        let out: float = 0.0;
+        let c: Ch.ChipDef* = this.lib.find(cid);
+        if (c != nullptr && depth < 16) {
+            for (let s: u64 = 0; s < c.face.spots.len; s = s + 1) {
+                let j: int = c.face.spots.data[s].part;
+                if (j >= 0 && j < (c.parts.len as int)) {
+                    let at: float = F.turnX(c.face.spots.data[s].x, c.face.spots.data[s].y, rot);
+                    if (wantH) { at = F.turnY(c.face.spots.data[s].x, c.face.spots.data[s].y, rot); }
+                    let r: float = F.absf(at) + this.spotReach(c.parts.data[j].kind, c.parts.data[j].cid, (rot + c.parts.data[j].rot) % 4, wantH, depth + 1);
+                    if (r > out) { out = r; }
+                }
+            }
+        }
+        return out;
+    }
+
+    // no outline: set the face parts out in a grid on the plain body, growing the body to hold them
+    gridSpots() => void {
+        this.face.spots.clear();
+        let n: int = 0;
+        let hw: float = 0.0;
+        let hh: float = 0.0;
+        for (let i: u64 = 0; i < this.art.spots.len; i = i + 1) {
+            let j: int = this.art.spots.data[i].part;
+            if (j >= 0 && j < (this.parts.len as int)) {
+                let w: float = this.spotReach(this.parts.data[j].kind, this.parts.data[j].cid, this.parts.data[j].rot, false, 0);
+                let h: float = this.spotReach(this.parts.data[j].kind, this.parts.data[j].cid, this.parts.data[j].rot, true, 0);
+                if (w > hw) { hw = w; }
+                if (h > hh) { hh = h; }
+                n = n + 1;
+            }
+        }
+        if (n == 0) { return; }
+        let cols: int = 1;
+        while (cols * cols < n) { cols = cols + 1; }
+        let rows: int = (n + cols - 1) / cols;
+        let cw: float = hw * 2.0 + 4.0;
+        let ch: float = hh * 2.0 + 4.0;
+        let needW: float = (cols as float) * cw * 0.5 + 4.0;
+        let needH: float = (rows as float) * ch * 0.5 + 4.0;
+        if (needW < this.face.w) { needW = this.face.w; }
+        if (needH < this.face.h) { needH = this.face.h; }
+        F.resize(&this.face, needW, needH);
+        let at: int = 0;
+        for (let i: u64 = 0; i < this.art.spots.len; i = i + 1) {
+            let q: F.Spot = this.art.spots.data[i];
+            if (q.part >= 0 && q.part < (this.parts.len as int)) {
+                q.x = ((at % cols) as float - ((cols - 1) as float) * 0.5) * cw;
+                q.y = ((at / cols) as float - ((rows - 1) as float) * 0.5) * ch;
+                this.face.spots.push(q);
+                at = at + 1;
+            }
         }
     }
 

@@ -95,12 +95,13 @@
                 if (drawn && this.face.w > w) { w = this.face.w; }
                 if (drawn && this.face.h > h) { h = this.face.h; }
                 F.resize(&this.face, w, h);
-            } else if (!this.face.on || (!drawn && (this.face.board || this.face.pins != pins))) {
+            } else if (!this.face.on || (!drawn && (this.face.board || this.face.pins != pins || this.face.spots.len > 0))) {
                 F.makeDip(&this.face, pins);
             } else {
                 F.ensure(&this.face, pins);
             }
             this.face.board = asBoard;
+            this.gridSpots();
         }
         if (!this.makeChip(this.makeName)) { return; }
         let loose: int = this.noSizeCount();

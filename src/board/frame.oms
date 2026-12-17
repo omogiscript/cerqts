@@ -95,7 +95,7 @@
             }
             if (k == M.SUB) {
                 let d: Ch.ChipDef* = this.lib.find(this.parts.data[i].cid);
-                if (d != nullptr && d.face.on && seen == nullptr) { this.drawSpots(pen, d, i, x, y, z); }
+                if (d != nullptr && d.face.on) { this.drawSpots(pen, d, i, x, y, z, this.parts.data[i].rot); }
             }
             if (this.drawMode && this.spotAt(i) >= 0) { pen.text(x - w, y - h - 16.0, "on face", 0xFFD54FFF); }
             if (this.marked(i)) { pen.strokeRoundRect(x - w - 3.0, y - h - 3.0, w * 2.0 + 6.0, h * 2.0 + 6.0, 6.0, 2.0, 0xFFD54FFF); }
