@@ -122,7 +122,7 @@
         // buttons: down while the key is held (or the mouse, for one on the board)
         for (let i: int = 0; i < (this.flat.len as int); i = i + 1) {
             if ((this.flat.data[i].kind == M.BTN || this.flat.data[i].kind == M.JOY) && this.flat.data[i].lbl0 != 0) {
-                let down: bool = this.comboDown(win, this.flat.data[i].lbl0) || (i < nTop && this.held == i);
+                let down: bool = this.comboDown(win, this.flat.data[i].lbl0) || (i < nTop && this.held == i) || this.heldFlat == i;
                 this.flat.data[i].down = down;
                 if (i < nTop) { this.parts.data[i].down = down; }
             }

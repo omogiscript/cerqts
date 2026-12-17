@@ -240,3 +240,10 @@ Memory contents: raw bytes in projects/<name>.bin (RAM 256 and ROM 32K).
   longer changes it); sub-project tabs (src/app/tabs.oms, chips/<project>.<tab>.chip).
   Not compiled. Sent, waiting for a run.
   NEXT: clickable buttons on a chip face, then the keyboard.
+
+  cerqts-faceclick.patch (on c408082): Button, Switch and Pot can be put on a
+  face (Draw, select, "Show on face" / O) and worked with the mouse while running;
+  parts not shown are inside only. Not compiled. Sent, waiting for a run.
+  User: gamepads will be REMOVED, wire nothing to them. Later, ready-made things
+  (gamepad etc.) must be ordinary projects built from basic parts and wires that
+  can be opened and edited.

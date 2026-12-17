@@ -335,6 +335,6 @@
         if (button(win, pen, 10.0, 414.0, 110.0, snapName)) { this.freeDraw = !this.freeDraw; }
         if (button(win, pen, 10.0, 454.0, 110.0, "Done")) { this.toggleDraw(); }
         pen.text(140.0, 108.0, "Drag squares to resize (Ctrl on a corner: keep proportions), blue dot to move, green dot to turn. R: turn 15. G: snap on/off.", 0x9A9AB0FF);
-        pen.text(140.0, 92.0, "Draw the outline around your circuit. Drag Chip pins onto the outline (wire them outside Draw). O: show a lamp or display on the face.", 0x9A9AB0FF);
+        pen.text(140.0, 92.0, "Draw the outline around your circuit. Drag Chip pins onto the outline (wire them outside Draw). O: put a button, switch, pot, LED or display on the face.", 0x9A9AB0FF);
     }
 

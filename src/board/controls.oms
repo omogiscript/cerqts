@@ -108,7 +108,9 @@
             }
         }
         if (this.potDrag >= 0 && win.mouseDown()) { this.turnPot(this.potDrag, mx, my); }
+        if (this.facePot >= 0 && win.mouseDown()) { this.turnFacePot(mx); }
         if (!win.mouseDown()) {
+            this.releaseFace();
             if (this.boxing) {                                   // take every part whose centre is inside
                 let x0: float = this.boxX; let x1: float = mx;
                 let y0: float = this.boxY; let y1: float = my;

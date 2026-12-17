@@ -37,6 +37,30 @@
                 let py: float = y + F.turnY(d.face.spots.data[s].x, d.face.spots.data[s].y, rot) * z;
                 let inst: int = this.lg.childInst(top, j);
                 let flat: int = this.lg.flatOfInst(inst);
+                if (k == M.BTN) {
+                    let down: bool = on && flat >= 0 && flat < (this.flat.len as int) && this.flat.data[flat].down;
+                    let cap: float = 7.0;
+                    let col: u32 = 0xD64545FF;
+                    if (down) { cap = 6.0; col = 0x8E2A2AFF; }
+                    pen.circle(px, py, 10.0 * z, 0x15161CFF);
+                    pen.circle(px, py, cap * z, col);
+                }
+                if (k == M.SW) {
+                    let g: Lg.Gate* = this.lg.switchAt(inst);
+                    let up: bool = on && g != nullptr && g.bit == 1;
+                    let col: u32 = 0x3A3D4AFF;
+                    let knob: float = -4.0;
+                    if (up) { col = 0x2E7D4FFF; knob = 4.0; }
+                    pen.fillRoundRect(px - 10.0 * z, py - 6.0 * z, 20.0 * z, 12.0 * z, 6.0 * z, col);
+                    pen.circle(px + knob * z, py, 5.0 * z, 0xE8ECF8FF);
+                }
+                if (k == M.POT) {
+                    let pos: float = d.parts.data[j].pos;
+                    if (on && flat >= 0 && flat < (this.flat.len as int)) { pos = this.flat.data[flat].pos; }
+                    let a: float = pos * 270.0 - 225.0;            // degrees: 7 o'clock round to 5 o'clock
+                    pen.circle(px, py, 10.0 * z, 0x6A3D8FFF);
+                    pen.circle(px + F.cosDeg(a) * 6.0 * z, py + F.sinDeg(a) * 6.0 * z, 2.5 * z, 0xFFFFFFFF);
+                }
                 if (k == M.LAMP) {
                     let col: u32 = 0x4A4030FF;
                     if (on && this.lg.levelOf(inst) == 1) { col = 0xFFC107FF; }

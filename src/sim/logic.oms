@@ -24,6 +24,7 @@ struct Gate {
     top: int = -1;              // top-level part index (switch state), -1 = inside a chip
     bit: int = 0;               // OUTBIT
     block: int = 0;
+    inst: int = -1;             // SW: the instance it came from, so a face can find it
     halfNs: i64 = 0;            // CLK: half period in ns ("half" is a type name)
     acc: i64 = 0;
     link: int = -1;             // next driver of the same net
@@ -197,7 +198,7 @@ struct Logic {
     addGate(kind: int, a: int, b: int, y: int) => Gate* {
         let g: Gate;
         g.kind = kind; g.a = a; g.b = b; g.y = y;
-        g.out = Z; g.last = 0; g.next = 0; g.top = -1; g.bit = 0; g.block = 0; g.halfNs = 0; g.acc = 0; g.link = -1; g.dirty = true;
+        g.out = Z; g.last = 0; g.next = 0; g.top = -1; g.bit = 0; g.block = 0; g.inst = -1; g.halfNs = 0; g.acc = 0; g.link = -1; g.dirty = true;
         let at: int = this.gates.len as int;
         if (y >= 0) { g.link = this.head.data[y]; this.head.data[y] = at; }
         this.work.push(at);
@@ -328,6 +329,7 @@ struct Logic {
                 let g: Gate* = this.addGate(k, -1, -1, this.netFor(i, 0));
                 if (i < nTop) { g.top = top; }                      // inside a chip its own bit holds the state
                 g.block = this.inst.data[i].lbl0;                   // bound key
+                g.inst = i;
             } else if (k == M.KEY) {
                 let g: Gate* = this.addGate(k, -1, -1, this.netFor(i, 0));
                 g.top = top;                                        // on the board it can also be clicked
@@ -456,6 +458,14 @@ struct Logic {
         if (top >= 0 && top < (this.childBase.len as int) && this.childBase.data[top] >= 0) { n = this.childBase.data[top] + part; }
         if (n >= (this.inst.len as int)) { n = -1; }
         return n;
+    }
+    switchAt(inst: int) => Gate* {
+        let found: Gate* = nullptr;
+        for (let q: int = 0; q < (this.sws.len as int); q = q + 1) {
+            let g: Gate* = &this.gates.data[this.sws.data[q]];
+            if (inst >= 0 && g.inst == inst) { found = g; }
+        }
+        return found;
     }
     levelOf(inst: int) => int {
         if (inst < 0) { return 0; }

@@ -46,6 +46,56 @@
         this.parts.data[i].pos = p;
     }
 
+    // a button, switch or pot on the face of a running chip; true when the click was used
+    pressFace(mx: float, my: float) => bool {
+        for (let i: int = (this.parts.len as int) - 1; i >= 0; i = i - 1) {
+            if (this.parts.data[i].kind == M.SUB && this.parts.data[i].see <= 0.0) {
+                let d: Ch.ChipDef* = this.lib.find(this.parts.data[i].cid);
+                if (d != nullptr && d.face.on) {
+                    let rot: int = this.parts.data[i].rot;
+                    for (let s: u64 = 0; s < d.face.spots.len; s = s + 1) {
+                        let j: int = d.face.spots.data[s].part;
+                        if (j >= 0 && j < (d.parts.len as int) && F.clickable(d.parts.data[j].kind)) {
+                            let k: int = d.parts.data[j].kind;
+                            let px: float = this.sx(this.parts.data[i].x) + F.turnX(d.face.spots.data[s].x, d.face.spots.data[s].y, rot) * this.zoom;
+                            let py: float = this.sy(this.parts.data[i].y) + F.turnY(d.face.spots.data[s].x, d.face.spots.data[s].y, rot) * this.zoom;
+                            if (near(mx, my, px, py, F.spotHW(k) * this.zoom)) {
+                                let inst: int = this.lg.childInst(i, j);
+                                let f: int = this.lg.flatOfInst(inst);
+                                if (k == M.SW) {
+                                    let g: Lg.Gate* = this.lg.switchAt(inst);
+                                    if (g != nullptr) { g.bit = 1 - g.bit; this.lg.stale = true; }
+                                } else if (f >= 0 && f < (this.flat.len as int)) {
+                                    if (k == M.BTN) { this.heldFlat = f; this.flat.data[f].down = true; }
+                                    else { this.facePot = f; this.facePotX = px; this.turnFacePot(mx); }
+                                }
+                                this.sel = -1;
+                                this.selWire = -1;
+                                this.wireFrom = -1;
+                                this.mark.clear();
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return false;
+    }
+    // drag left or right across the knob
+    turnFacePot(mx: float) => void {
+        if (this.facePot < 0 || this.facePot >= (this.flat.len as int)) { return; }
+        let p: float = (mx - this.facePotX) / (40.0 * this.zoom) + 0.5;
+        if (p < 0.0) { p = 0.0; }
+        if (p > 1.0) { p = 1.0; }
+        this.flat.data[this.facePot].pos = p;
+    }
+    releaseFace() => void {
+        if (this.heldFlat >= 0 && this.heldFlat < (this.flat.len as int)) { this.flat.data[this.heldFlat].down = false; }
+        this.heldFlat = -1;
+        this.facePot = -1;
+    }
+
     addWire(a: int, b: int) => void {
         let w: M.Wire;
         w.a = a / M.SLOTS; w.ap = a % M.SLOTS;
@@ -85,6 +135,7 @@
         }
         // drawing: a chip pin is dragged by its pad, to place it on the outline
         if (this.drawMode && pin >= 0 && this.parts.data[pin / M.SLOTS].kind == M.PIN) { part = pin / M.SLOTS; pin = -1; }
+        if (pin < 0 && !this.drawMode && !this.probeMode && this.rig.running() && this.pressFace(mx, my)) { return; }
         let live: bool = false;
         if (part >= 0 && this.rig.running()) {
             let k: int = this.parts.data[part].kind;
