@@ -4,9 +4,12 @@
 module C = import "standard/1/Canvas.oms";
 module J = import "standard/1/Json.oms";
 module L = import "standard/1/List.oms";
+module M = import "model.oms";
+module Io = import "standard/1/c/console.oms";
 
 const MAX_SHAPES: int = 48;
 const MAX_PINS: int = 32;
+const MAX_SPOTS: int = 16;
 const GRID: float = 4.0;
 const SCALE: float = 3.0;            // editor zoom
 
@@ -22,12 +25,16 @@ const T_TEXT: int = 4;
 // text: x,y centre, a/b = up to 8 packed characters.  c: colour 0..5.  fill: 1 = solid.
 struct Shape { t: int = 0; x: float = 0.0; y: float = 0.0; w: float = 0.0; h: float = 0.0; a: int = 0; b: int = 0; c: int = 0; fill: int = 0; }
 
+// a part inside the chip that shows on its face: index into the chip's parts, and where its centre is
+struct Spot { part: int = 0; x: float = 0.0; y: float = 0.0; }
+
 struct Face {
     on: bool = false;
     w: float = 44.0;                 // half width of the body
     h: float = 40.0;                 // half height
     pins: int = 0;                   // how many entries of px / py are set
     shapes: L.List<Shape>;
+    spots: L.List<Spot>;
     px: float[32];
     py: float[32];
 }
@@ -121,6 +128,81 @@ function pinY(f: Face*, n: int, pins: int) => float {
 function reset(f: Face*) => void {
     f.on = false; f.w = 44.0; f.h = 40.0; f.pins = 0;
     f.shapes.clear();
+    f.spots.clear();
+}
+
+function showable(kind: int) => bool { return kind == M.LAMP || kind == M.LED || kind == M.SEG7 || kind == M.HEXD || kind == M.SCREEN; }
+function spotHW(kind: int) => float {
+    let w: float = 6.0;
+    if (kind == M.SEG7) { w = 20.0; }
+    if (kind == M.HEXD) { w = 18.0; }
+    if (kind == M.SCREEN) { w = 32.0; }
+    return w;
+}
+function spotHH(kind: int) => float {
+    let h: float = 6.0;
+    if (kind == M.SEG7) { h = 26.0; }
+    if (kind == M.HEXD) { h = 8.0; }
+    if (kind == M.SCREEN) { h = 32.0; }
+    return h;
+}
+
+// 64 x 64 pixels in 4 shades, top left at ox,oy, s screen pixels each. mem may be nullptr (blank)
+function drawPixels(pen: C.Pen2D*, mem: u8*, ox: float, oy: float, s: float) => void {
+    pen.fillRect(ox, oy, 64.0 * s, 64.0 * s, 0x9BBC0FFF);
+    if (mem == nullptr) { return; }
+    for (let row: int = 0; row < 64; row = row + 1) {
+        let start: int = 0;
+        for (let cx: int = 1; cx <= 64; cx = cx + 1) {
+            let c: int = mem[row * 64 + start] as int;
+            let same: bool = false;
+            if (cx < 64) { same = (mem[row * 64 + cx] as int) == c; }
+            if (!same) {
+                let col: u32 = 0x8BAC0FFF;
+                if (c == 2) { col = 0x306230FF; }
+                if (c == 3) { col = 0x0F380FFF; }
+                if (c != 0) { pen.fillRect(ox + (start as float) * s, oy + (row as float) * s, ((cx - start) as float) * s, s, col); }
+                start = cx;
+            }
+        }
+    }
+}
+
+// a hex readout centred at x,y; value -1 = not running
+function drawHex(pen: C.Pen2D*, x: float, y: float, z: float, value: int) => void {
+    pen.fillRoundRect(x - 18.0 * z, y - 8.0 * z, 36.0 * z, 16.0 * z, 3.0, 0x0E1016FF);
+    let t: char[8];
+    if (value < 0) { Io.snprintf(&t as char*, 8, "--"); }
+    else { Io.snprintf(&t as char*, 8, "%02X", value); }
+    pen.text(x - pen.textWidth(&t as char*, 1.0) / 2.0, y - pen.textHeight(1.0) / 2.0, &t as char*, 0x7CFC9AFF);
+}
+
+// the part at this index was deleted from the project: forget its spot and shift the later ones
+function dropPart(f: Face*, at: int) => void {
+    let kept: u64 = 0;
+    for (let i: u64 = 0; i < f.spots.len; i = i + 1) {
+        let s: Spot = f.spots.data[i];
+        if (s.part != at) {
+            if (s.part > at) { s.part = s.part - 1; }
+            f.spots.data[kept] = s;
+            kept = kept + 1;
+        }
+    }
+    f.spots.len = kept;
+}
+
+// several parts deleted: remap[old index] = new index, or -1
+function remapParts(f: Face*, remap: L.List<int>*) => void {
+    let kept: u64 = 0;
+    for (let i: u64 = 0; i < f.spots.len; i = i + 1) {
+        let s: Spot = f.spots.data[i];
+        if (s.part >= 0 && s.part < (remap.len as int) && remap.data[s.part] >= 0) {
+            s.part = remap.data[s.part];
+            f.spots.data[kept] = s;
+            kept = kept + 1;
+        }
+    }
+    f.spots.len = kept;
 }
 
 // turn the face on (starting from the plain box) and give every pin a position
@@ -172,6 +254,15 @@ function writeFace(f: Face*, root: J.JsonValue*) => void {
         ss.push(s);
     }
     o.set("shapes", ss);
+    let ds: J.JsonValue* = J.newArray();
+    for (let i: u64 = 0; i < f.spots.len; i = i + 1) {
+        let d: J.JsonValue* = J.newArray();
+        J.pushNum(d, f.spots.data[i].part as double);
+        J.pushNum(d, f.spots.data[i].x as double);
+        J.pushNum(d, f.spots.data[i].y as double);
+        ds.push(d);
+    }
+    o.set("spots", ds);
     root.set("face", o);
 }
 
@@ -189,6 +280,19 @@ function readFace(f: Face*, root: J.JsonValue*) => void {
             f.px[f.pins] = p.at(0).asNum(0.0) as float;
             f.py[f.pins] = p.at(1).asNum(0.0) as float;
             f.pins = f.pins + 1;
+        }
+    }
+    let ds: J.JsonValue* = o.get("spots");
+    if (ds != nullptr) {
+        for (let i: u64 = 0; i < ds.length() && (f.spots.len as int) < MAX_SPOTS; i = i + 1) {
+            let v: J.JsonValue* = ds.at(i);
+            if (v.length() == 3) {
+                let d: Spot;
+                d.part = v.at(0).asNum(0.0) as int;
+                d.x = v.at(1).asNum(0.0) as float;
+                d.y = v.at(2).asNum(0.0) as float;
+                f.spots.push(d);
+            }
         }
     }
     let ss: J.JsonValue* = o.get("shapes");
@@ -325,10 +429,25 @@ struct Editor {
     grabY: float = 0.0;
     text: char[12];
     len: int = 0;
+    dispPart: int[16];           // parts of this project that can show on the face (set by the board)
+    dispKind: int[16];
+    dispN: int = 0;
+    spot: int = -1;              // spot being dragged
+
+    kindOf(part: int) => int {
+        let k: int = -1;
+        for (let i: int = 0; i < this.dispN; i = i + 1) { if (this.dispPart[i] == part) { k = this.dispKind[i]; } }
+        return k;
+    }
+    spotOf(f: Face*, part: int) => int {
+        let at: int = -1;
+        for (let i: u64 = 0; i < f.spots.len; i = i + 1) { if (f.spots.data[i].part == part) { at = i as int; } }
+        return at;
+    }
 
     open() => void {
         this.tool = T_MOVE; this.sel = -1; this.pin = -1; this.dragging = false; this.drawing = false;
-        this.typing = false; this.len = 0; this.text[0] = 0 as char;
+        this.typing = false; this.len = 0; this.text[0] = 0 as char; this.spot = -1;
     }
 
     remove(f: Face*, at: int) => void {
@@ -376,7 +495,7 @@ struct Editor {
         let cy: float = 48.0 + (H - 48.0) * 0.5;
         let mx: float = (win.mx - cx) / SCALE;              // mouse in part units
         let my: float = (win.my - cy) / SCALE;
-        let inArea: bool = win.mx > 130.0 && win.my > 96.0;
+        let inArea: bool = win.mx > 130.0 && win.my > 96.0 && (this.dispN == 0 || win.mx < W - 150.0);
 
         if (this.sel >= (f.shapes.len as int)) { this.sel = -1; this.typing = false; }
 
@@ -386,11 +505,21 @@ struct Editor {
             if (win.keyPressed(261) || win.backspace()) { this.remove(f, this.sel); }
             if (win.mousePressed() && inArea) {
                 if (this.tool == T_MOVE) {
-                    this.pin = -1; this.sel = -1;
+                    this.pin = -1; this.sel = -1; this.spot = -1;
                     for (let n: int = 0; n < pins && n < f.pins; n = n + 1) {
                         if (absf(mx - f.px[n]) <= 4.0 && absf(my - f.py[n]) <= 4.0) { this.pin = n; }
                     }
                     if (this.pin < 0) {
+                        for (let i: u64 = 0; i < f.spots.len; i = i + 1) {
+                            let k: int = this.kindOf(f.spots.data[i].part);
+                            if (k >= 0 && absf(mx - f.spots.data[i].x) <= spotHW(k) && absf(my - f.spots.data[i].y) <= spotHH(k)) {
+                                this.spot = i as int;
+                                this.grabX = mx - f.spots.data[i].x;
+                                this.grabY = my - f.spots.data[i].y;
+                            }
+                        }
+                    }
+                    if (this.pin < 0 && this.spot < 0) {
                         for (let i: u64 = 0; i < f.shapes.len; i = i + 1) { if (hits(f, i, mx, my)) { this.sel = i as int; } }
                         if (this.sel >= 0) {
                             this.dragging = true;
@@ -418,6 +547,13 @@ struct Editor {
                 let nx: float = clampf(snap(mx), 0.0 - f.w - 8.0, f.w + 8.0);
                 let ny: float = clampf(snap(my), 0.0 - f.h - 8.0, f.h + 8.0);
                 if (nx != f.px[this.pin] || ny != f.py[this.pin]) { f.px[this.pin] = nx; f.py[this.pin] = ny; this.changed = true; }
+            }
+            if (this.spot >= 0 && this.spot < (f.spots.len as int)) {
+                let nx: float = snap(mx - this.grabX);
+                let ny: float = snap(my - this.grabY);
+                if (nx != f.spots.data[this.spot].x || ny != f.spots.data[this.spot].y) {
+                    f.spots.data[this.spot].x = nx; f.spots.data[this.spot].y = ny; this.changed = true;
+                }
             }
             if (this.dragging && this.sel >= 0) {
                 let nx: float = snap(mx - this.grabX);
@@ -449,7 +585,7 @@ struct Editor {
         } else {
             // a click without a drag leaves no size: drop that shape
             if (this.drawing && this.sel >= 0 && f.shapes.data[this.sel].w == 0.0 && f.shapes.data[this.sel].h == 0.0) { this.remove(f, this.sel); }
-            this.drawing = false; this.dragging = false; this.pin = -1;
+            this.drawing = false; this.dragging = false; this.pin = -1; this.spot = -1;
         }
 
         // ---- draw ----
@@ -465,6 +601,19 @@ struct Editor {
         pen.strokeRoundRect(cx - f.w * SCALE, cy - f.h * SCALE, f.w * 2.0 * SCALE, f.h * 2.0 * SCALE, 8.0, 1.0, 0x4B7BF266);
         draw(pen, f, cx, cy, SCALE, 0);
         if (this.sel >= 0 && this.sel < (f.shapes.len as int)) { drawShape(pen, f, this.sel as u64, cx, cy, SCALE, 0, 0xFFD54F99); }
+        for (let i: u64 = 0; i < f.spots.len; i = i + 1) {
+            let k: int = this.kindOf(f.spots.data[i].part);
+            let px: float = cx + f.spots.data[i].x * SCALE;
+            let py: float = cy + f.spots.data[i].y * SCALE;
+            if (k == M.LAMP) { pen.circle(px, py, 6.0 * SCALE, 0xFFC107FF); }
+            if (k == M.LED) { pen.circle(px, py, 6.0 * SCALE, 0xFF5252FF); }
+            if (k == M.HEXD) { drawHex(pen, px, py, SCALE, -1); }
+            if (k == M.SCREEN) { drawPixels(pen, nullptr, px - 32.0 * SCALE, py - 32.0 * SCALE, SCALE); }
+            if (k == M.SEG7) {
+                pen.fillRect(px - 20.0 * SCALE, py - 26.0 * SCALE, 40.0 * SCALE, 52.0 * SCALE, 0x15161CFF);
+                pen.text(px - 16.0, py - 7.0, "7-seg", 0xB0B4C8FF);
+            }
+        }
         for (let n: int = 0; n < pins && n < f.pins; n = n + 1) {
             let px: float = cx + f.px[n] * SCALE;
             let py: float = cy + f.py[n] * SCALE;
@@ -506,6 +655,37 @@ struct Editor {
             this.sel = -1; this.typing = false; this.changed = true;
         }
         if (button(win, pen, 10.0, 502.0, 110.0, "Done", false)) { done = true; }
+
+        // parts that can show on the face: click to add or remove, then drag with Move
+        if (this.dispN > 0) {
+            pen.text(W - 140.0, 100.0, "Show on face", 0x9A9AB0FF);
+            let seen: int[64];
+            for (let i: int = 0; i < 64; i = i + 1) { seen[i] = 0; }
+            for (let i: int = 0; i < this.dispN; i = i + 1) {
+                let k: int = this.dispKind[i];
+                seen[k] = seen[k] + 1;
+                let kn: char* = "Lamp";
+                if (k == M.LED) { kn = "LED"; }
+                if (k == M.SEG7) { kn = "7-seg"; }
+                if (k == M.HEXD) { kn = "Hex"; }
+                if (k == M.SCREEN) { kn = "Screen"; }
+                let label: char[24];
+                Io.snprintf(&label as char*, 24, "%s %d", kn, seen[k]);
+                let at: int = this.spotOf(f, this.dispPart[i]);
+                if (button(win, pen, W - 140.0, 120.0 + (i as float) * 32.0, 120.0, &label as char*, at >= 0)) {
+                    if (at >= 0) {
+                        for (let j: u64 = at as u64; j + 1 < f.spots.len; j = j + 1) { f.spots.data[j] = f.spots.data[j + 1]; }
+                        f.spots.len = f.spots.len - 1;
+                    } else {
+                        let s: Spot;
+                        s.part = this.dispPart[i]; s.x = 0.0; s.y = 0.0;
+                        f.spots.push(s);
+                        this.tool = T_MOVE;
+                    }
+                    this.changed = true;
+                }
+            }
+        }
 
         let hint: char* = "Drag pins and shapes. Del removes the selected shape. Esc: done. Then press Make chip.";
         if (this.tool != T_MOVE) { hint = "Drag to draw"; }

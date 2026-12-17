@@ -68,6 +68,8 @@ struct Rig {
     clockHz: i64 = 16000000;     // chip clock; one slice is 1 ms of it
     chip: int = -1;              // part index of the chip the rig runs (first Uno or bare ATmega), -1 = none
     chipKind: int = -1;
+    paused: bool = false;        // running, but time only moves through stepInsn / stepClock
+    simNs: i64 = 0;              // simulated time since Run
     live: bool = true;           // bare chip: VCC and GND on separate nets with 4 V or more across them, and RESET not held low
     regI: int[128];              // regulator output source element of a part, -1 = none
     regR: int[128];
@@ -141,6 +143,8 @@ struct Rig {
         let ok: bool = this.sess.start(path);
         this.topo = -1;
         this.carry = 0;
+        this.paused = false;
+        this.simNs = 0;
         this.solveFail = 0;
         this.hot = false;
         for (let i: int = 0; i < 128; i = i + 1) { this.angle[i] = 90; this.hz[i] = 0; this.powered[i] = false; }
@@ -149,6 +153,7 @@ struct Rig {
 
     stop() => void {
         this.sess.stop();
+        this.paused = false;
         this.snd.silence();
         for (let i: int = 0; i < 128; i = i + 1) { this.ledLvl[i] = 0.0; this.ledAcc[i] = 0.0; this.angle[i] = 90; this.hz[i] = 0; this.powered[i] = false; }
         for (let i: int = 0; i < 1024; i = i + 1) { this.segLvl[i] = 0.0; this.segAcc[i] = 0.0; }
@@ -473,12 +478,18 @@ struct Rig {
         }
     }
 
-    // one millisecond of chip time, then one solve
-    slice(parts: L.List<M.Part>*) => void {
+    // ns of simulated time (one instruction when `one`, else up to `cycles` of chip time), then one solve
+    slice(parts: L.List<M.Part>*, one: bool, cycles: i64, ns: i64) => void {
         let c: Cpu.Avr* = &this.sess.cpu;
         let before: i64 = c.cycles;
-        if (this.live && this.chip >= 0) { c.run(before + this.sliceCycles()); }     // a logic-only circuit has no chip to run
+        if (this.live && this.chip >= 0) {             // a logic-only circuit has no chip to run
+            if (one) { c.runSteps(1); } else { c.run(before + cycles); }
+        }
         let span: i64 = c.cycles - before;
+        let took: i64 = ns;
+        if (one) { took = span * 1000000000 / this.hz(); }
+        if (took < 1) { took = 1; }
+        this.simNs = this.simNs + took;
 
         // chip outputs and pull-ups become sources
         for (let p: int = 0; p < 32; p = p + 1) {
@@ -530,7 +541,7 @@ struct Rig {
 
         // gate outputs drive the circuit
         if (this.lg != nullptr) {
-            this.lg.advance(1000000, parts);
+            this.lg.advance(took, parts);
             for (let j: int = 0; j < this.lg.brN; j = j + 1) {
                 if (this.brI[j] >= 0) {
                     let net: int = this.lg.brNet[j];
@@ -544,7 +555,7 @@ struct Rig {
             }
         }
 
-        if (!this.ckt.step(0.001)) { this.solveFail = this.solveFail + 1; }
+        if (!this.ckt.step((took as double) / 1000000000.0)) { this.solveFail = this.solveFail + 1; }
 
         for (let i: int = 0; i < this.nparts; i = i + 1) {
             if (this.kind[i] == M.LED && this.elem[i] >= 0) {
@@ -626,29 +637,64 @@ struct Rig {
         if (this.probeSlot >= 0 && this.probeSlot / M.SLOTS < this.nparts) { this.probeNode = this.nl.peek(this.probeSlot); }
         else { this.probeNode = -1; }
 
-        if (this.sess.running && this.sess.cpu.fault == 0) {
+        if (this.sess.running && this.paused) {
+            if (this.lg != nullptr) { this.lg.advance(0, parts); }   // switches still take effect
+        } else if (this.sess.running && this.sess.cpu.fault == 0) {
             this.carry = this.carry + dt;
             let n: int = (this.carry / 1000000) as int;
             this.carry = this.carry - (n as i64) * 1000000;
             if (n > 50) { n = 50; }
             this.hot = false;
-            for (let s: int = 0; s < n; s = s + 1) { this.slice(parts); }
-            if (n > 0) {
-                for (let i: int = 0; i < 128; i = i + 1) {
-                    let lvl: double = this.ledAcc[i] / (n as double) / 0.015;     // full brightness at 15 mA
-                    if (lvl > 1.0) { lvl = 1.0; }
-                    this.ledLvl[i] = lvl;
-                    this.ledAcc[i] = 0.0;
-                }
-                for (let i: int = 0; i < 1024; i = i + 1) {
-                    let lvl: double = this.segAcc[i] / (n as double) / 0.015;
-                    if (lvl > 1.0) { lvl = 1.0; }
-                    this.segLvl[i] = lvl;
-                    this.segAcc[i] = 0.0;
-                }
-                this.updateParts();
-            }
-            this.sess.pumpSerial();
+            for (let s: int = 0; s < n; s = s + 1) { this.slice(parts, false, this.sliceCycles(), 1000000); }
+            if (n > 0) { this.settleLevels(n); }
         }
+    }
+
+    // LED brightness, servos, buzzers and serial after n slices
+    settleLevels(n: int) => void {
+        for (let i: int = 0; i < 128; i = i + 1) {
+            let lvl: double = this.ledAcc[i] / (n as double) / 0.015;     // full brightness at 15 mA
+            if (lvl > 1.0) { lvl = 1.0; }
+            this.ledLvl[i] = lvl;
+            this.ledAcc[i] = 0.0;
+        }
+        for (let i: int = 0; i < 1024; i = i + 1) {
+            let lvl: double = this.segAcc[i] / (n as double) / 0.015;
+            if (lvl > 1.0) { lvl = 1.0; }
+            this.segLvl[i] = lvl;
+            this.segAcc[i] = 0.0;
+        }
+        this.updateParts();
+        this.sess.pumpSerial();
+    }
+
+    setPaused(on: bool) => void {
+        this.paused = on;
+        this.carry = 0;
+        if (on) { this.snd.silence(); }
+    }
+
+    // one instruction, while paused
+    stepInsn(parts: L.List<M.Part>*) => void {
+        if (!this.sess.running || this.sess.cpu.fault != 0 || this.chip < 0) { return; }
+        this.slice(parts, true, 0, 0);
+        this.settleLevels(1);
+    }
+
+    // run up to the next edge of a Clock part, while paused. false = there is no clock
+    stepClock(parts: L.List<M.Part>*) => bool {
+        if (!this.sess.running || this.lg == nullptr) { return false; }
+        let left: i64 = this.lg.nextEdge();
+        if (left < 0) { return false; }
+        let n: int = 0;
+        while (left > 0 && n < 10000) {
+            let ns: i64 = left;
+            if (ns > 1000000) { ns = 1000000; }
+            this.slice(parts, false, ns * this.hz() / 1000000000, ns);
+            left = left - ns;
+            n = n + 1;
+        }
+        this.settleLevels(n);
+        return true;
     }
 }

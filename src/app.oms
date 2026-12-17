@@ -429,6 +429,7 @@ struct App {
     workspace(win: C.Win*, pen: C.Pen2D*) => void {
         this.dragH = 48.0;
         this.dragL = 700.0;
+        if (this.board.rig.running()) { this.dragL = 932.0; }     // Pause and Step buttons sit on the title bar
         this.setup.poll();
         if (this.setup.finished) {
             this.toolsOk = Hs.cliFound();
@@ -449,6 +450,7 @@ struct App {
                 if (this.button(win, pen, (win.width() as float) - 104.0, 56.0, 96.0, "Code")) { this.openCode(); }
                 if (this.button(win, pen, (win.width() as float) - 216.0, 56.0, 104.0, "Make chip")) { this.board.makeChip(&this.current as char*); }
                 if (this.button(win, pen, (win.width() as float) - 312.0, 56.0, 88.0, "Shape")) { this.board.openShape(); }
+                if (this.button(win, pen, (win.width() as float) - 416.0, 56.0, 96.0, "Inspect")) { this.board.inspecting = !this.board.inspecting; }
             }
         }
         let nameW: float = pen.textWidth(&this.current as char*, 1.0);

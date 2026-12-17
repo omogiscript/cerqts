@@ -10,6 +10,8 @@
 - (none logged yet)
 
 ## Unverified code (nothing below has been compiled or run)
+- The inspector panel was written without an engine. It shows top-level parts only, and SRAM is not browsable yet.
+- Chip face displays, and pause / step, were written without an engine. Only parts placed directly in a chip can show on its face, not those of chips nested inside it.
 - Chip shape editor (`face.oms`, hooks in board/chips/app) was written without an engine. Text in a chip drawing does not scale or rotate with the view. LEDs and screens inside a chip are still not shown on its face.
 - Custom chips and digital logic (`logic.oms`, `chips.oms`, `project.oms`, edits to model/rig/board/app/netlist) were written without an engine or tests.
 - Limits: 16 chips in `chips/`, 32 pins per chip, nesting 8 deep, 128 analog parts after expanding chips, 32 memory/block parts (RAM 256 and ROM 32K load `projects/<name>.bin`); blocks and screens inside a chip simulate but are not drawn, 64 gate/analog crossings, one AVR core per circuit. Logic advances with Run in 1 ms slices; at most 64 clock edges per slice. LEDs, scope and probe do not work on parts or wires inside a chip.

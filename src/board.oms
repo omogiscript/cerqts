@@ -18,6 +18,7 @@ module Lg = import "logic.oms";
 module Pj = import "project.oms";
 module Help = import "help.oms";
 module F = import "face.oms";
+module Cpu = import "avr/cpu.oms";
 
 function near(ax: float, ay: float, bx: float, by: float, r: float) => bool {
     return (ax - bx) * (ax - bx) + (ay - by) * (ay - by) <= r * r;
@@ -394,6 +395,8 @@ struct Board {
     faceOpen: bool = false;      // the shape editor is showing
     facePre: char* = nullptr;    // project text from before the current click, for undo
     faceLabels: char[384];       // pin names shown in the shape editor
+    inspecting: bool = false;    // the inspector panel is showing
+    prevRegs: int[32];           // registers before the last step, to highlight what changed
     typing: int = 0;             // TYPE_*; while not 0 the keyboard goes to the text box, not to shortcuts
     text: char[64];
     textLen: int = 0;
@@ -776,6 +779,14 @@ struct Board {
             if (this.facePre != nullptr) { CMem.free(this.facePre as void*); }
             this.facePre = this.capture();
         }
+        this.faceEd.dispN = 0;
+        for (let i: int = 0; i < (this.parts.len as int) && this.faceEd.dispN < F.MAX_SPOTS; i = i + 1) {
+            if (F.showable(this.parts.data[i].kind)) {
+                this.faceEd.dispPart[this.faceEd.dispN] = i;
+                this.faceEd.dispKind[this.faceEd.dispN] = this.parts.data[i].kind;
+                this.faceEd.dispN = this.faceEd.dispN + 1;
+            }
+        }
         let done: bool = this.faceEd.frame(win, pen, &this.face, pins, &this.faceLabels as char*);
         if (this.faceEd.changed && this.facePre != nullptr) {
             this.history.push(this.facePre);
@@ -959,6 +970,7 @@ struct Board {
             this.wires.len = kept;
             for (let i: u64 = this.sel as u64; i + 1 < this.parts.len; i = i + 1) { this.parts.data[i] = this.parts.data[i + 1]; }
             this.parts.len = this.parts.len - 1;
+            F.dropPart(&this.face, this.sel);
             this.rig.setProbe(-1);
         }
         this.reset();
@@ -990,6 +1002,7 @@ struct Board {
             else { this.remap.push(n as int); this.parts.data[n] = this.parts.data[i]; n = n + 1; }
         }
         this.parts.len = n;
+        F.remapParts(&this.face, &this.remap);
         let kept: u64 = 0;
         for (let i: u64 = 0; i < this.wires.len; i = i + 1) {
             let w: M.Wire = this.wires.data[i];
@@ -1336,7 +1349,7 @@ struct Board {
             if (!win.mousePressed()) { this.typeInput(win); return; }
             this.typing = TYPE_NONE;                                 // a click cancels, then acts as usual
         }
-        if (win.mousePressed() && mx > 130.0 && my > 48.0) { this.busClick = win.ctrlDown(); this.press(mx, my); }
+        if (win.mousePressed() && mx > 130.0 && my > 48.0 && !this.overInspect(mx, my, win.width() as float)) { this.busClick = win.ctrlDown(); this.press(mx, my); }
         if (this.drag && win.mouseDown() && this.sel >= 0) {
             let nx: float = (mx - this.panX) / this.zoom - this.grabX;
             let ny: float = (my - this.panY) / this.zoom - this.grabY;
@@ -1400,6 +1413,10 @@ struct Board {
         if (win.ctrlDown() && win.keyPressed(89)) { this.redo(); }    // Ctrl+Y
         if (win.keyPressed(256)) { this.reset(); this.probeMode = false; }
         if (win.keyPressed(32)) { this.toggle(); }
+        if (win.keyPressed(75)) { this.togglePause(); }                  // K: pause
+        if (win.keyPressed(78)) { this.step(false); }                    // N: next instruction
+        if (win.keyPressed(77)) { this.step(true); }                     // M: next clock edge
+        if (win.keyPressed(73)) { this.inspecting = !this.inspecting; }  // I: inspector
         if (win.keyPressed(257) && this.sel >= 0) {                  // Enter: type a value
             let k: int = this.parts.data[this.sel].kind;
             if (k == M.RES || k == M.CAP || k == M.XTAL || k == M.REG || k == M.CLK) { this.startTyping(TYPE_VALUE); }
@@ -1431,25 +1448,7 @@ struct Board {
         let m: Lg.Block* = this.lg.blockFor(i);
         if (m != nullptr) {
             if (m.kind == M.SCREEN) {
-                let s: float = 2.0 * z;
-                let ox: float = x - 32.0 * s;
-                let oy: float = y - 32.0 * s;
-                pen.fillRect(ox, oy, 64.0 * s, 64.0 * s, 0x9BBC0FFF);
-                for (let row: int = 0; row < 64; row = row + 1) {
-                    let start: int = 0;
-                    for (let cx: int = 1; cx <= 64; cx = cx + 1) {
-                        let c: int = m.mem[row * 64 + start] as int;
-                        let same: bool = false;
-                        if (cx < 64) { same = (m.mem[row * 64 + cx] as int) == c; }
-                        if (!same) {
-                            let col: u32 = 0x8BAC0FFF;
-                            if (c == 2) { col = 0x306230FF; }
-                            if (c == 3) { col = 0x0F380FFF; }
-                            if (c != 0) { pen.fillRect(ox + (start as float) * s, oy + (row as float) * s, ((cx - start) as float) * s, s, col); }
-                            start = cx;
-                        }
-                    }
-                }
+                F.drawPixels(pen, m.mem, x - 64.0 * z, y - 64.0 * z, 2.0 * z);
             } else {
                 let v: int = this.lg.value(m);
                 if (m.kind == M.HEXD) { v = this.lg.bus(m, 0, 8); }
@@ -1458,6 +1457,169 @@ struct Board {
                 pen.text(x - 14.0, y + 10.0, &t as char*, 0x7CFC9AFF);
             }
         }
+    }
+
+    // the lamps, LEDs, displays and screens a chip shows on its face; top = its part index
+    drawSpots(pen: C.Pen2D*, d: Ch.ChipDef*, top: int, x: float, y: float, z: float) => void {
+        let rot: int = this.parts.data[top].rot;
+        let on: bool = this.rig.running();
+        for (let s: u64 = 0; s < d.face.spots.len; s = s + 1) {
+            let j: int = d.face.spots.data[s].part;
+            if (j >= 0 && j < (d.parts.len as int)) {
+                let k: int = d.parts.data[j].kind;
+                let px: float = x + F.turnX(d.face.spots.data[s].x, d.face.spots.data[s].y, rot) * z;
+                let py: float = y + F.turnY(d.face.spots.data[s].x, d.face.spots.data[s].y, rot) * z;
+                let inst: int = this.lg.childInst(top, j);
+                let flat: int = this.lg.flatOfInst(inst);
+                if (k == M.LAMP) {
+                    let col: u32 = 0x4A4030FF;
+                    if (on && this.lg.levelOf(inst) == 1) { col = 0xFFC107FF; }
+                    pen.circle(px, py, 6.0 * z, col);
+                }
+                if (k == M.LED) {
+                    let red: u32 = (80.0 + 175.0 * this.brightness(flat)) as u32;
+                    pen.circle(px, py, 6.0 * z, (red << 24) | 0x002020FF);
+                }
+                if (k == M.HEXD) {
+                    let m: Lg.Block* = this.lg.blockAt(inst);
+                    let v: int = -1;
+                    if (on && m != nullptr) { v = this.lg.bus(m, 0, 8); }
+                    F.drawHex(pen, px, py, z, v);
+                }
+                if (k == M.SCREEN) {
+                    let m: Lg.Block* = this.lg.blockAt(inst);
+                    let mem: u8* = nullptr;
+                    if (on && m != nullptr) { mem = m.mem; }
+                    F.drawPixels(pen, mem, px - 32.0 * z, py - 32.0 * z, z);
+                }
+                if (k == M.SEG7) {
+                    pen.fillRect(px - 20.0 * z, py - 26.0 * z, 40.0 * z, 52.0 * z, 0x15161CFF);
+                    for (let g: int = 0; g < 8; g = g + 1) {
+                        let lvl: double = 0.0;
+                        if (on && flat >= 0 && flat < 128) { lvl = this.rig.segLvl[flat * 8 + g]; }
+                        drawSegment(pen, px, py, z * 0.5, g, lvl);
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- inspector: what the AVR and the selected part are doing right now ----
+    overInspect(mx: float, my: float, W: float) => bool { return this.inspecting && mx >= W - 328.0 && my >= 96.0 && my < 620.0; }
+
+    // voltage or logic level of a pin, as text
+    pinState(i: int, p: int, out: char*) => void {
+        let id: int = i * M.SLOTS + p;
+        let k: int = this.parts.data[i].kind;
+        let net: int = -1;
+        if (id < (this.lg.topNet.len as int)) { net = this.lg.topNet.data[id]; }
+        let at: int = id;
+        if (M.isDigital(k)) {
+            if (net >= 0) { Io.snprintf(out, 16, "%d", this.lg.read(net)); return; }
+            at = -1;                                 // no gate on it: read the analog part wired to it
+            for (let w: int = 0; w < (this.wires.len as int); w = w + 1) {
+                let a: int = this.wireEnd(w, true);
+                let b: int = this.wireEnd(w, false);
+                if (a == id && !M.isDigital(this.parts.data[b / M.SLOTS].kind)) { at = b; }
+                if (b == id && !M.isDigital(this.parts.data[a / M.SLOTS].kind)) { at = a; }
+            }
+        }
+        if (at >= 0 && this.rig.nl.isWired(at)) { Io.snprintf(out, 16, "%.2f V", this.rig.ckt.volt(this.rig.nl.peek(at))); }
+        else { Io.snprintf(out, 16, "-"); }
+    }
+
+    inspector(win: C.Win*, pen: C.Pen2D*) => void {
+        let x: float = (win.width() as float) - 328.0;
+        let y: float = 104.0;
+        pen.fillRoundRect(x, 96.0, 320.0, 524.0, 8.0, 0x161923F4);
+        pen.strokeRoundRect(x, 96.0, 320.0, 524.0, 8.0, 1.0, 0x343A52FF);
+        x = x + 10.0;
+        let t: char[80];
+        pen.text(x, y, "Inspector (I)", 0xE8ECF8FF);
+        y = y + 22.0;
+        if (this.rig.running() && this.rig.chip >= 0) {
+            let c: Cpu.Avr* = &this.rig.sess.cpu;
+            c.sync();                                                    // bring the timers up to date
+            let sp: int = (c.DATA[0x5D] as int) | ((c.DATA[0x5E] as int) << 8);
+            Io.snprintf(&t as char*, 80, "PC 0x%04X   next %04X   SP 0x%04X", c.pc * 2, c.FLASH[c.pc & 16383] as int, sp);
+            pen.text(x, y, &t as char*, 0xFFD54FFF);
+            Io.snprintf(&t as char*, 80, "cycle %lld", c.cycles);
+            pen.text(x, y + 15.0, &t as char*, 0xB0B4C8FF);
+            y = y + 32.0;
+            pen.text(x, y, "SREG", 0x9A9AB0FF);
+            for (let n: int = 0; n < 8; n = n + 1) {
+                let bit: int = 7 - n;
+                let name: char* = "C";
+                if (bit == 1) { name = "Z"; } if (bit == 2) { name = "N"; } if (bit == 3) { name = "V"; }
+                if (bit == 4) { name = "S"; } if (bit == 5) { name = "H"; } if (bit == 6) { name = "T"; } if (bit == 7) { name = "I"; }
+                let col: u32 = 0x4A5068FF;
+                if ((c.sreg & (1 << bit)) != 0) { col = 0x7CFC9AFF; }
+                pen.text(x + 52.0 + (n as float) * 20.0, y, name, col);
+            }
+            y = y + 20.0;
+            for (let r: int = 0; r < 32; r = r + 1) {
+                let v: int = c.DATA[r] as int;
+                Io.snprintf(&t as char*, 80, "r%-2d %02X", r, v);
+                let col: u32 = 0xB0B4C8FF;
+                if (this.rig.paused && v != this.prevRegs[r]) { col = 0xFFD54FFF; }
+                pen.text(x + ((r / 8) as float) * 76.0, y + ((r % 8) as float) * 14.0, &t as char*, col);
+            }
+            y = y + 116.0;
+            Io.snprintf(&t as char*, 80, "X %02X%02X    Y %02X%02X    Z %02X%02X", c.DATA[27] as int, c.DATA[26] as int,
+                        c.DATA[29] as int, c.DATA[28] as int, c.DATA[31] as int, c.DATA[30] as int);
+            pen.text(x, y, &t as char*, 0xE8ECF8FF);
+            y = y + 18.0;
+            for (let port: int = 0; port < 3; port = port + 1) {
+                let letter: char* = "B";
+                if (port == 1) { letter = "C"; } if (port == 2) { letter = "D"; }
+                Io.snprintf(&t as char*, 80, "Port %s   DDR %02X   PORT %02X   PIN %02X", letter,
+                            c.DATA[0x24 + 3 * port] as int, c.DATA[0x25 + 3 * port] as int, c.pinLevels(port));
+                pen.text(x, y, &t as char*, 0xB0B4C8FF);
+                y = y + 14.0;
+            }
+            Io.snprintf(&t as char*, 80, "Timers   0: %d   1: %d   2: %d", c.TM_CNT[0], c.TM_CNT[1], c.TM_CNT[2]);
+            pen.text(x, y + 2.0, &t as char*, 0xB0B4C8FF);
+            y = y + 24.0;
+        } else {
+            let why: char* = "Press Run to see the chip";
+            if (this.rig.running()) { why = "No AVR chip in this circuit"; }
+            pen.text(x, y, why, 0x666A7AFF);
+            y = y + 24.0;
+        }
+        pen.fillRect(x, y, 300.0, 1.0, 0x343A52FF);
+        y = y + 8.0;
+        if (this.sel < 0 || this.sel >= (this.parts.len as int)) {
+            pen.text(x, y, "Click a part to read its pins", 0x666A7AFF);
+            return;
+        }
+        pen.text(x, y, Help.partName(this.parts.data[this.sel].kind), 0xE8ECF8FF);
+        y = y + 18.0;
+        let pins: int = this.pinCount(this.sel);
+        let rows: int = (pins + 1) / 2;
+        for (let p: int = 0; p < pins; p = p + 1) {
+            let v: char[16];
+            this.pinState(this.sel, p, &v as char*);
+            Io.snprintf(&t as char*, 80, "%s", this.pinLabel(this.sel, p));
+            let px: float = x + ((p / rows) as float) * 154.0;
+            let py: float = y + ((p % rows) as float) * 13.0;
+            if (py < 606.0) {
+                pen.text(px, py, &t as char*, 0x9A9AB0FF);
+                pen.text(px + 70.0, py, &v as char*, 0x7CFC9AFF);
+            }
+        }
+    }
+
+    togglePause() => void {
+        if (this.rig.running()) { this.rig.setPaused(!this.rig.paused); }
+    }
+    step(clock: bool) => void {
+        if (!this.rig.running()) { return; }
+        if (!this.rig.paused) { this.rig.setPaused(true); }
+        this.note = "";
+        for (let r: int = 0; r < 32; r = r + 1) { this.prevRegs[r] = this.rig.sess.cpu.DATA[r] as int; }
+        if (clock) { if (!this.rig.stepClock(&this.flat)) { this.note = "No Clock part to step"; } }
+        else if (this.rig.chip < 0) { this.note = "No chip to step. Use Clock"; }
+        else { this.rig.stepInsn(&this.flat); }
     }
 
     // ---- one frame: input, simulate, draw ----
@@ -1531,6 +1693,10 @@ struct Board {
             else {
                 if (i == this.sel) { pen.fillRoundRect(x - w, y - h, w * 2.0, h * 2.0, 5.0, 0x12141CFF); }
                 F.draw(pen, &shaped.face, x, y, z, this.parts.data[i].rot);
+            }
+            if (k == M.SUB) {
+                let d: Ch.ChipDef* = this.lib.find(this.parts.data[i].cid);
+                if (d != nullptr && d.face.on) { this.drawSpots(pen, d, i, x, y, z); }
             }
             if (this.marked(i)) { pen.strokeRoundRect(x - w - 3.0, y - h - 3.0, w * 2.0 + 6.0, h * 2.0 + 6.0, 6.0, 2.0, 0xFFD54FFF); }
             if (M.isDigital(k)) {
@@ -1671,6 +1837,7 @@ struct Board {
         }
 
         this.panels(win, pen);
+        if (this.inspecting && !this.helpOpen) { this.inspector(win, pen); }
     }
 
     // a palette button; hovering it describes the part
@@ -1821,6 +1988,20 @@ struct Board {
         if (this.probeMode) { probe = "Pick a pin"; }
         if (button(win, pen, 524.0, 8.0, 90.0, probe)) { this.probeMode = !this.probeMode; }
         if (button(win, pen, 622.0, 8.0, 70.0, "Help")) { if (this.helpOpen) { this.helpOpen = false; } else { this.openHelp(); } }
+
+        if (this.rig.running()) {
+            let pause: char* = "Pause";
+            if (this.rig.paused) { pause = "Resume"; }
+            if (button(win, pen, 700.0, 8.0, 84.0, pause)) { this.togglePause(); }
+            if (button(win, pen, 792.0, 8.0, 60.0, "Step")) { this.step(false); }
+            if (button(win, pen, 860.0, 8.0, 64.0, "Clock")) { this.step(true); }
+        }
+        if (this.rig.running() && this.rig.paused) {
+            let t: char[160];
+            Io.snprintf(&t as char*, 160, "Paused   PC 0x%04X   cycle %lld   time %.6f s     K: resume   N: instruction   M: clock edge",
+                        this.rig.sess.cpu.pc * 2, this.rig.sess.cpu.cycles, (this.rig.simNs as double) / 1000000000.0);
+            pen.text(140.0, 124.0, &t as char*, 0xFFD54FFF);
+        }
 
         pen.text(140.0, 74.0, "Click pin, pin: wire   R: rotate   Del: delete   Space: run   Up/Down: value   Ctrl+click: wire a bus   Drag space: pan   F: show all", 0x666A7AFF);
         pen.text(140.0, 92.0, "Ctrl+click part or Ctrl+drag space: select several   Ctrl+A: all   Ctrl+C / Ctrl+V: copy, paste", 0x666A7AFF);

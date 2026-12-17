@@ -38,6 +38,7 @@ struct Block {
     kind: int = 0;
     p: int[32];                 // net of each pin, -1 = not used
     top: int = -1;              // top-level part index, -1 = inside a chip
+    inst: int = -1;             // instance number after expanding chips
     state: int = 0;             // register / counter contents
     next: int = 0;
     last: int = 0;              // clock or WE level last seen
@@ -54,7 +55,8 @@ struct Logic {
     topNet: L.List<int>;        // top-level part * SLOTS + pin -> net
     inst: L.List<M.Part>;       // every part after expanding chips
     topOf: L.List<int>;         // its top-level index, or -1
-    stack: L.List<int>;         // instance numbers of the circuit being expanded
+    stack: L.List<int>;         // instance numbers of the circuit being expanded; after build: analog index of each instance
+    childBase: L.List<int>;     // per top-level part: instance of the first part inside its chip, -1 = none
     useHead: L.List<int>;       // first reader entry of each net, -1 = none
     useGate: L.List<int>;       // reader entry: the gate
     useNext: L.List<int>;       // reader entry: next one for the same net
@@ -105,6 +107,7 @@ struct Logic {
         if (d != nullptr && depth < MAX_DEPTH) {
             let from: int = this.stack.len as int;
             let pin: int = 0;
+            if (owner < (this.childBase.len as int)) { this.childBase.data[owner] = this.inst.len as int; }
             for (let i: u64 = 0; i < d.parts.len; i = i + 1) {
                 let n: int = -1;
                 if ((this.inst.len as int) < MAX_INSTANCES) { n = this.addInst(d.parts.data[i], -1); }
@@ -192,7 +195,7 @@ struct Logic {
                 m.mem = CMem.calloc(MEM_SIZE as u64, 1) as u8*;
                 this.blocks[this.blockN] = m;
             }
-            m.kind = kind; m.top = top; m.state = 0; m.next = 0; m.last = 0;
+            m.kind = kind; m.top = top; m.inst = n; m.state = 0; m.next = 0; m.last = 0;
             let out: int = M.outStart(kind);
             if (kind == M.RAM) { out = 16; }
             let outs: int = M.outCount(kind);
@@ -217,6 +220,8 @@ struct Logic {
         this.uf.push(0);
         let nTop: int = parts.len as int;
         for (let i: int = 0; i < nTop; i = i + 1) { this.stack.push(this.addInst(parts.data[i], i)); }
+        this.childBase.clear();
+        for (let i: int = 0; i < nTop; i = i + 1) { this.childBase.push(-1); }
         this.connect(wires, 0);
         for (let i: int = 0; i < nTop; i = i + 1) { if (parts.data[i].kind == M.SUB) { this.expand(lib, i, 0); } }
         let total: int = this.inst.len as int;
@@ -347,6 +352,42 @@ struct Logic {
         let found: Block* = nullptr;
         for (let i: int = 0; i < this.blockN; i = i + 1) { if (this.blocks[i].top == top) { found = this.blocks[i]; } }
         return found;
+    }
+
+    // ---- looking inside a top-level chip, for its face ----
+    childInst(top: int, part: int) => int {
+        let n: int = -1;
+        if (top >= 0 && top < (this.childBase.len as int) && this.childBase.data[top] >= 0) { n = this.childBase.data[top] + part; }
+        if (n >= (this.inst.len as int)) { n = -1; }
+        return n;
+    }
+    levelOf(inst: int) => int {
+        if (inst < 0) { return 0; }
+        return this.read(this.netOf.data[this.root(this.id(inst, 0))]);
+    }
+    flatOfInst(inst: int) => int {
+        let at: int = -1;
+        if (inst >= 0 && inst < (this.stack.len as int)) { at = this.stack.data[inst]; }
+        return at;
+    }
+    blockAt(inst: int) => Block* {
+        let found: Block* = nullptr;
+        for (let i: int = 0; i < this.blockN; i = i + 1) { if (inst >= 0 && this.blocks[i].inst == inst) { found = this.blocks[i]; } }
+        return found;
+    }
+
+    // ns until the next clock edge, -1 = there is no clock
+    nextEdge() => i64 {
+        let best: i64 = -1;
+        for (let i: u64 = 0; i < this.gates.len; i = i + 1) {
+            let g: Gate* = &this.gates.data[i];
+            if (g.kind == M.CLK && g.halfNs > 0) {
+                let left: i64 = g.halfNs - g.acc;
+                if (left < 1) { left = 1; }
+                if (best < 0 || left < best) { best = left; }
+            }
+        }
+        return best;
     }
 
     compute(g: Gate*, parts: L.List<M.Part>*) => int {
