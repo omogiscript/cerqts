@@ -14,7 +14,7 @@ Build and run `src/main.oms` with the Omogiscript engine, from the repository ro
 
 `computer8` is an 8-bit computer made from logic parts. It runs without a sketch; see [examples/computer8.md](examples/computer8.md).
 
-`console` is a small game computer: a CPU chip, a screen and four arrow keys, with a dot you move around. It also needs no sketch; see [examples/console.md](examples/console.md).
+`console` is a small game computer: a CPU chip, a screen and four arrow keys, with a small diamond you move around. It also needs no sketch; see [examples/console.md](examples/console.md).
 
 ## What works
 

@@ -67,3 +67,4 @@
 
 - Chips made before the single-transform face (no "placed" in the .chip face) cannot be seen through; press Make chip again.
 - Safety: sketch / .asm text is not autosaved; an OS-level window close saves without asking; loops already in a saved file are not detected (the guard checks at placing, pasting and Make chip).
+- Console: the corner marks are rubbed out where the player runs over them (the erase draws shade 0; there is no conditional or compare to restore them). Not yet run in the app; checked only on console-tools/sim.py.
