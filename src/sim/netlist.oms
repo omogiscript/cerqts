@@ -1,11 +1,10 @@
 // src/sim/netlist.oms -- which pins are joined by wires. No drawing code and no solver: it only groups pins into nets.
-// Ground is one virtual slot (GROUND) that every Ground part and every Uno GND pin is joined to.
+// Ground is one virtual slot (GROUND) that every Ground part is joined to.
 //
 module M = import "design/model.oms";
 module L = import "standard/1/List.oms";
 
-const W_NOGROUND: int = 1;       // parts but no Ground part and no Uno
-const W_SHORT: int = 2;          // an Uno 5V or 3V3 pin is on the ground net
+const W_NOGROUND: int = 1;       // parts but no Ground part
 const W_TOOBIG: int = 4;         // not raised: the solver grows with the circuit
 const W_FULL: int = 8;           // not raised either
 
@@ -79,7 +78,6 @@ struct Netlist {
         for (let i: int = 0; i < np; i = i + 1) {
             let k: int = parts.data[i].kind;
             if (k == M.GND) { this.join(this.at(i * M.SLOTS), this.ground); hasGround = true; }
-            if (k == M.UNO) { this.join(this.at(i * M.SLOTS + 4), this.ground); hasGround = true; }
         }
         for (let i: int = 0; i < total; i = i + 1) {
             let r: int = this.find(i);
@@ -87,9 +85,6 @@ struct Netlist {
         }
         // a purely digital circuit needs no ground
         if (total > 0 && !hasGround) { this.warn = this.warn | W_NOGROUND; }
-        for (let i: int = 0; i < np; i = i + 1) {
-            if (parts.data[i].kind == M.UNO && (this.root(i * M.SLOTS + 5) == this.groundRoot() || this.root(i * M.SLOTS + 22) == this.groundRoot())) { this.warn = this.warn | W_SHORT; }
-        }
     }
 
     // one more thing on this pin's net

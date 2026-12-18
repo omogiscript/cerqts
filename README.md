@@ -14,13 +14,15 @@ Build and run `src/main.oms` with the Omogiscript engine, from the repository ro
 
 `computer8` is an 8-bit computer made from logic parts. It runs without a sketch; see [examples/computer8.md](examples/computer8.md).
 
+`console` is a small game computer: a CPU chip, a screen and four arrow keys, with a dot you move around. It also needs no sketch; see [examples/console.md](examples/console.md).
+
 ## What works
 
 | Area | What you get | State |
 | --- | --- | --- |
 | Editor | Place, wire, buses, multi-select, copy and paste, undo and redo, save and load | Works |
 | Sketches | Code view, build to HEX, serial monitor | Works |
-| AVR | ATmega328P core, as an Uno or a bare chip | Works; no SPI, watchdog, EEPROM, input capture or TWI receive |
+| AVR | ATmega328P core, as a bare chip or inside the `uno_board` chip | Works; no SPI, watchdog, EEPROM, input capture or TWI receive |
 | Analog parts | LED, resistor, capacitor, pot, button, scope probe | Works |
 | Devices | Servo, buzzer, 7-segment, OLED, LED strip, 74HC595 | Works, with wiring limits (see [GAPS.md](GAPS.md)) |
 | Logic | Gates, flip-flop, clock, registers, adder, counter, mux, RAM, ROM, screen | Works |
@@ -40,7 +42,7 @@ Under **Blocks**, **Screen GB** is a 160x144 screen with 4 shades and **Gamepad*
 
 ## More than one chip
 
-Place a second Uno or ATmega328P and wire it up. The first chip placed uses the project's sketch. Chips 2 to 4 load `projects/<name>.chip2.hex` (`chip3`, `chip4`), or the first chip’s program if there is no such file. To write a chip’s sketch, select it and press **Code**, then **Build**. With nothing selected, **Code** edits the first chip’s sketch. Each chip is labelled with its number. Select one to see it in the inspector. The serial monitor and **T** follow the selected chip. The servo, buzzer, display, LED strip and shift register work with the first chip only.
+Place a second ATmega328P (or `uno_board`) and wire it up. The first chip placed uses the project's sketch. Chips 2 to 4 load `projects/<name>.chip2.hex` (`chip3`, `chip4`), or the first chip’s program if there is no such file. To write a chip’s sketch, select it and press **Code**, then **Build**. With nothing selected, **Code** edits the first chip’s sketch. Each chip is labelled with its number. Select one to see it in the inspector. The serial monitor and **T** follow the selected chip. The servo, buzzer, display, LED strip and shift register work with the first chip only.
 
 ## Keys
 

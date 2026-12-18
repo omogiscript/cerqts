@@ -175,8 +175,7 @@
 
         // warnings, most important first
         let wy: float = H - 84.0;                 // above the two hint lines
-        if ((this.rig.nl.warn & N.W_SHORT) != 0) { pen.text(140.0, wy, "Short circuit: an Uno power pin is joined to ground", 0xFF8A80FF); wy = wy - 16.0; }
-        if ((this.rig.nl.warn & N.W_NOGROUND) != 0) { pen.text(140.0, wy, "No ground: add a Ground part or an Uno", 0xFFB74DFF); wy = wy - 16.0; }
+        if ((this.rig.nl.warn & N.W_NOGROUND) != 0) { pen.text(140.0, wy, "No ground: add a Ground part", 0xFFB74DFF); wy = wy - 16.0; }
         if ((this.rig.nl.warn & N.W_TOOBIG) != 0) { pen.text(140.0, wy, "Too many nets for the solver", 0xFFB74DFF); wy = wy - 16.0; }
         if ((this.rig.nl.warn & N.W_FULL) != 0) { pen.text(140.0, wy, "Too many parts for the solver", 0xFFB74DFF); wy = wy - 16.0; }
         if (this.rig.hot) { pen.text(140.0, wy, "An LED or segment is carrying over 40 mA: add a resistor", 0xFFB74DFF); wy = wy - 16.0; }

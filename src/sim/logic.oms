@@ -314,7 +314,6 @@ struct Logic {
         for (let i: int = 0; i < total; i = i + 1) {
             let k: int = this.inst.data[i].kind;
             if (k == M.GND) { this.join(this.id(i, 0), 0); }
-            if (k == M.UNO) { this.join(this.id(i, 4), 0); }
         }
         for (let i: u64 = 0; i < this.uf.len; i = i + 1) { this.netOf.push(-1); }
 

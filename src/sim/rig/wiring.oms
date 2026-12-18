@@ -35,7 +35,7 @@
         let n: int = 0;
         for (let i: int = 0; i < this.nparts; i = i + 1) {
             let k: int = this.kind.data[i];
-            if (i == this.chip || (k != M.UNO && k != M.ATMEGA)) { continue; }
+            if (i == this.chip || k != M.ATMEGA) { continue; }
             while ((this.side.len as int) <= n) { let none: Side* = nullptr; this.side.push(none); }
             if (this.side.data[n] == nullptr) {
                 this.side.data[n] = CMem.calloc(1, sizeof(Side) as u64) as Side*;
@@ -91,24 +91,18 @@
         let ok: bool = true;
         let b: int = i * M.SLOTS;
         for (let p: int = 0; p < M.pins(k); p = p + 1) {
-            let skip: bool = k == M.UNO && p == 4;
-            if (!skip && this.nl.isWired(b + p)) { pinNode[p] = this.nl.nodeOf(b + p); }
+            if (this.nl.isWired(b + p)) { pinNode[p] = this.nl.nodeOf(b + p); }
         }
-        // Uno: 5V rail and the digital pins. Bare chip: digital pins only, its power comes from the circuit.
+        // Digital pins only: the chip's power comes from the circuit.
         // Each is a current source + resistor to ground at the pin's net
         for (let p: int = 0; p < M.pins(k); p = p + 1) {
-            let isRail: bool = k == M.UNO && (p == 5 || p == 22);
             let isDigital: bool = M.slotPort(k, p) >= 0;
             let node: int = pinNode[p];
-            if ((isRail || isDigital) && node > 0) {
+            if (isDigital && node > 0) {
                 let ci: int = this.ckt.add(4, node, 0, 0.0);
                 let cr: int = this.ckt.add(0, node, 0, 1000000000.0);
                 if (ci >= 0 && cr >= 0) {
                     drvI[p] = ci; drvR[p] = cr;
-                    if (isRail) {
-                        this.ckt.val[ci] = 5.0; this.ckt.val[cr] = 1.0;
-                        if (p == 22) { this.ckt.val[ci] = 3.3; }
-                    }
                 } else { ok = false; }
             }
         }
@@ -208,7 +202,7 @@
         for (let i: int = 0; i < np; i = i + 1) {
             let k0: int = parts.data[i].kind;
             this.kind.data[i] = k0;
-            if (this.chip < 0 && (k0 == M.UNO || k0 == M.ATMEGA)) { this.chip = i; this.chipKind = k0; }
+            if (this.chip < 0 && k0 == M.ATMEGA) { this.chip = i; this.chipKind = k0; }
         }
         this.live = this.chipKind != M.ATMEGA;      // an Uno has its own 5 V rail; a bare chip waits for power
         this.findSides(parts);
@@ -225,7 +219,7 @@
             let k: int = parts.data[i].kind;
             this.kind.data[i] = k;
             for (let p: int = 0; p < M.pins(k); p = p + 1) {
-                if ((k != M.UNO && k != M.ATMEGA && k != M.XTAL && k != M.SEG7 && k != M.HC595) || this.nl.isWired(i * M.SLOTS + p)) { this.nl.nodeOf(i * M.SLOTS + p); }
+                if ((k != M.ATMEGA && k != M.XTAL && k != M.SEG7 && k != M.HC595) || this.nl.isWired(i * M.SLOTS + p)) { this.nl.nodeOf(i * M.SLOTS + p); }
             }
         }
         if (this.probeSlot >= 0 && this.probeSlot / M.SLOTS < np) { this.nl.nodeOf(this.probeSlot); }
@@ -298,9 +292,9 @@
                 this.elem.data[i] = this.ckt.add(4, this.nl.nodeOf(b), this.nl.nodeOf(b + 1), 0.0);
                 this.elem2.data[i] = this.ckt.add(0, this.nl.nodeOf(b), this.nl.nodeOf(b + 1), 0.1);
             } else if (k == M.DIODE) { this.elem.data[i] = this.ckt.add(3, this.nl.nodeOf(b), this.nl.nodeOf(b + 1), 0.0);
-            } else if ((k == M.UNO || k == M.ATMEGA) && i == this.chip) {
+            } else if (k == M.ATMEGA && i == this.chip) {
                 if (!this.addDrivers(i, k, &this.pinNode as int*, &this.drvI as int*, &this.drvR as int*)) { full = true; }
-            } else if (k == M.UNO || k == M.ATMEGA) {
+            } else if (k == M.ATMEGA) {
                 for (let j: int = 0; j < this.sides; j = j + 1) {
                     let s: Side* = this.side.data[j];
                     if (s.part == i && !this.addDrivers(i, k, &s.pinNode as int*, &s.drvI as int*, &s.drvR as int*)) { full = true; }

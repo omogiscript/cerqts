@@ -26,7 +26,7 @@
             let r: int = nets[at];
             for (let u: int = 0; u < this.nparts; u = u + 1) {
                 let k: int = this.kind.data[u];
-                if ((k == M.UNO || k == M.ATMEGA) && this.cpuFor(u) != nullptr) {
+                if (k == M.ATMEGA && this.cpuFor(u) != nullptr) {
                     for (let p: int = 0; p < M.pins(k); p = p + 1) {
                         if (M.slotPort(k, p) >= 0 && this.nl.root(u * M.SLOTS + p) == r) { return this.found(u, M.slotPort(k, p), M.slotBit(k, p), p, hops[at]); }
                     }

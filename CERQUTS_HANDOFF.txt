@@ -166,9 +166,12 @@ Strip: 8 WS2812 pixels, no DOUT. Devices draw no current. Pools are growable lis
 7. WHAT NEXT (user to choose)
 
   1. Fill in the AVR chip: SPI, EEPROM, watchdog, sleep.
-  2. Console on cpu8 as an openable example: screen, buttons, a small game (a dot moved by the
-     buttons), then measure speed. Later: sound from logic pins, colour, frame timer.
+  2. Console: first part DONE as examples/console (chip chips/gamecpu.chip: 4 button inputs with
+     per-loop latches, conditional opcode bits, X/Y registers, screen pins; see examples/console.md).
+     It is a new chip, not cpu8, because cpu8 has no inputs and no conditional instructions.
+     Checked only against a Python model of sim/logic.oms rules, NOT yet run in the app.
+     Still to do: run it in the app and measure speed. Later: sound from logic pins, colour, frame timer.
   3. A transistor part (then devices can follow signals through it), or an OLED on a gate-driven bus.
-  4. Clean up: remove the dead M.UNO code (kind 0 stays in model.oms so numbers do not move;
-     branches in rig/wiring, netlist, logic, controls).
+  4. DONE: dead M.UNO code removed (kind 0 is left unused in model.oms so numbers do not move;
+     branches, Uno pin helpers and the Uno-only short-circuit warning are gone).
   5. Faster logic core if hand-built machines get slow.

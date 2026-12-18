@@ -197,7 +197,7 @@
                     drawSegment(pen, x, y, z, s, lvl);
                 }
             } else if (!M.isDigital(k)) {
-                if (k != M.RES && k != M.CAP && k != M.LED && k != M.UNO && k != M.GND && k != M.ATMEGA && k != M.XTAL && k != M.REG) {
+                if (k != M.RES && k != M.CAP && k != M.LED && k != M.GND && k != M.ATMEGA && k != M.XTAL && k != M.REG) {
                     pen.text(x - pen.textWidth(label, 1.0) / 2.0, y - 6.0, label, 0xFFFFFFFF);
                 }
                 if (k == M.BUZZ && this.rig.running() && this.rig.hz.data[i] > 0) {
