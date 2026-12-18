@@ -158,8 +158,13 @@
         }
     }
 
+    // would placing chip cid put this document inside itself, directly or through other chips
+    loops(cid: int) => bool {
+        return this.docHash != 0 && (cid == this.docHash || this.lib.reaches(cid, this.docHash, 0));
+    }
+
     addChip(cid: int, win: C.Win*) => void {
-        if (cid == this.selfHash) { this.note = "A chip cannot contain itself"; }
+        if (this.loops(cid)) { this.note = "A chip cannot contain itself, not even through other chips"; }
         else {
             this.add(M.SUB, win);
             this.parts.data[this.sel].cid = cid;

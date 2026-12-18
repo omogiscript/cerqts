@@ -52,6 +52,9 @@
                 let p: char[128];
                 this.path(this.name(k), &p as char*);
                 Fs.removeFile(&p as char*);
+                let r: char[128];                       // its recovery copy must not come back with a project of the same name
+                this.recoverPath(this.name(k), &r as char*);
+                if (Fs.exists(&r as char*)) { Fs.removeFile(&r as char*); }
                 this.refresh();
             }
         }
@@ -87,6 +90,8 @@
             if (over && win.mousePressed()) {
                 if (k == 0) { win.minimize(); }
                 else if (k == 1) { if (win.isMaximized()) { win.restore(); } else { win.maximize(); } }
+                else if (this.leaving != 0) { this.leaving = 0; }          // the question is open: the cross cancels it
+                else if (this.unsaved()) { this.leaving = 2; }
                 else { win.close(); }
             }
         }

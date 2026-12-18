@@ -55,6 +55,21 @@ struct Library {
         return found;
     }
 
+    // does chip `from` hold chip `target`, directly or through other chips (a chip can never contain itself)
+    reaches(from: int, target: int, depth: int) => bool {
+        let d: ChipDef* = this.find(from);
+        let hit: bool = false;
+        if (d != nullptr && depth < 16) {
+            for (let j: int = 0; j < (d.parts.len as int); j = j + 1) {
+                if (!hit && d.parts.data[j].kind == M.SUB) {
+                    let c: int = d.parts.data[j].cid;
+                    if (c == target || this.reaches(c, target, depth + 1)) { hit = true; }
+                }
+            }
+        }
+        return hit;
+    }
+
     loadOne(file: char*, len: int) => void {
         let path: char[160];
         Io.snprintf(&path as char*, 160, "chips/%s", file);

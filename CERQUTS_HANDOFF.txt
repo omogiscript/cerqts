@@ -46,14 +46,11 @@ Repo: github.com/omogiscript/cerqts (public)      Local folder: C:\dev\cerqts
 
 2. STATE
 
-Last commit on GitHub: 66e98e5 "power supply and diode". On top of it, compiled and working in the app
-(applied locally, not committed yet), in this order:
-  cerqts-anychip.patch   devices work with ANY chip and through series resistors.
-  cerqts-handoff.patch   the cleaned-up handoff.
-  cerqts-sources.patch   gates and 74HC595 outputs drive devices; 74HC595 OE, MR, QH' (chaining);
-                         resistor level check (section 5).
-  cerqts-state.patch     this state update.
-Next step for you: commit and push these. Nothing is waiting for a run.
+Last commit on GitHub: 8e2f07f "console work". Everything up to the one-pin face, the 64-entry home lists and
+the console.gamecpu tab is committed. On top of it, in cerqts-safety.patch (not compiled yet):
+  loop guard    a chip cannot contain itself, directly or through other chips (placing, pasting, Make chip).
+  leave prompt  Save / Don't save / Cancel before Home or the title-bar cross when something is unsaved.
+Next step for you: apply it, compile, and check the two things in section 4 (Safety).
 
 
 3. FILES
@@ -113,6 +110,14 @@ Export decision: do NOT build a KiCad inside cerqts. Later export a KiCad netlis
 footprint name per part; routing stays in KiCad. True size is for that.
 
 
+Safety: saves are atomic (temp file, then rename). While there are unsaved edits a recovery copy
+(projects/<doc>.recover) is written every 20 s and offered when the project or tab is opened again. Home and the
+title-bar cross ask Save / Don't save / Cancel when the circuit or the open sketch has unsaved edits (Esc or the
+cross cancels the question). Don't save keeps the file on disk as it was and drops the recovery copy. Deleting a
+project also deletes its recovery copy. Loop guard: Board.docHash is the chip hash this document has (a tab) or would
+get (main: the project name); Board.loops(cid) and Library.reaches() refuse a chip that holds it at any depth.
+
+
 5. DEVICES (servo, buzzer, OLED, LED strip, 74HC595)
 
 Every device input has a source, found by Rig.findSrc(slot) (sim/rig/sources.oms): the net of the
@@ -158,6 +163,9 @@ Strip: 8 WS2812 pixels, no DOUT. Devices draw no current. Pools are growable lis
 - LEDs, scope and probe do not work on parts or wires inside a chip.
 - Square wires go round parts with simple shapes only (not in look-inside); routes are worked
   out every frame (cache if big circuits slow down). W (straight wires) is not saved.
+- Safety: the sketch / .asm text in the Code view is not autosaved (only the circuit is), so a crash loses it. Closing the
+  window from the OS (Alt+F4, taskbar) cannot be intercepted: it saves, as before. Recovery of a tab is found only when
+  that tab is opened. A loop already inside a saved file (made by hand) is not detected.
 - Code editor: ASCII only, no mouse cursor, selection, clipboard, undo or highlighting.
 - Android cannot build sketches (copy a .hex to projects/<name>.hex).
 - Gamepads are the project examples/gamepads.omni (chips/gamepads.*), used through Show on face.

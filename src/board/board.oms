@@ -129,6 +129,7 @@ struct Board {
     makeName: char* = nullptr;
     makeNote: char[160];
     newTab: bool = false;        // a tab name was entered, in text
+    docHash: int = 0;            // chip hash this document has or would get (main circuit: the project name), for the loop guard
     selfHash: int = 0;           // chip hash of the open sub-project, 0 = the main circuit
     inHoverJ: int = -1;          // set by drawInside
     inHoverP: int = -1;

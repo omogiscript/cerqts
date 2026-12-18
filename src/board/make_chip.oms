@@ -119,11 +119,11 @@
         let self: bool = false;
         for (let i: u64 = 0; i < this.parts.len; i = i + 1) {
             if (this.parts.data[i].kind == M.PIN) { pins = pins + 1; }
-            if (this.parts.data[i].kind == M.SUB && this.parts.data[i].cid == Ch.nameHash(name)) { self = true; }
+            if (this.parts.data[i].kind == M.SUB && (this.parts.data[i].cid == Ch.nameHash(name) || this.lib.reaches(this.parts.data[i].cid, Ch.nameHash(name), 0))) { self = true; }
         }
         if (pins == 0) { this.note = "Add at least one Chip pin (Logic tab) before making a chip"; }
         else if (pins > M.SLOTS) { this.note = "A chip can have at most 4096 pins"; }
-        else if (self) { this.note = "A chip cannot contain itself"; }
+        else if (self) { this.note = "A chip cannot contain itself, not even through other chips"; }
         else {
             let path: char[160];
             CIO.snprintf(&path as char*, 160, "chips/%s.chip", name);

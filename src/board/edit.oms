@@ -102,8 +102,18 @@
     }
 
     // Ctrl+V: the copy lands with its first part under the mouse, and stays selected
+    // does the copy hold a chip that would put this document inside itself
+    pasteLoops() => bool {
+        let bad: bool = false;
+        for (let i: u64 = 0; i < this.clipP.len; i = i + 1) {
+            if (this.clipP.data[i].kind == M.SUB && this.loops(this.clipP.data[i].cid)) { bad = true; }
+        }
+        if (bad) { this.note = "Cannot paste: a chip in the copy would contain this chip"; }
+        return bad;
+    }
+
     paste(mx: float, my: float) => void {
-        if (this.clipP.len > 0) {
+        if (this.clipP.len > 0 && !this.pasteLoops()) {
             this.snapshot();
             let base: int = this.parts.len as int;
             let dx: float = (mx - this.panX) / this.zoom - this.clipP.data[0].x;

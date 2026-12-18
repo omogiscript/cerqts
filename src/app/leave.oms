@@ -1,0 +1,46 @@
+// app.oms: the question asked before Home or closing the window when something is unsaved
+    // edits not yet on disk: the circuit, or the sketch / .asm in the Code view
+    unsaved() => bool {
+        return this.isOpen && (this.board.dirty || (this.coding && this.editor.isDirty()));
+    }
+
+    // drawn instead of the workspace while leaving != 0
+    leavePrompt(win: C.Win*, pen: C.Pen2D*) => void {
+        let x: float = (win.width() as float) * 0.5 - 230.0;
+        let y: float = (win.height() as float) * 0.5 - 80.0;
+        pen.fillRoundRect(x, y, 460.0, 160.0, 10.0, 0x1A1D29FF);
+        pen.strokeRoundRect(x, y, 460.0, 160.0, 10.0, 1.0, 0x343A52FF);
+        pen.text(x + 24.0, y + 22.0, "Unsaved changes", 0xE8ECF8FF);
+        pen.text(x + 24.0, y + 50.0, &this.current as char*, 0xFFB74DFF);
+        let did: bool = false;
+        if (this.accent(win, pen, x + 24.0, y + 100.0, 110.0, "Save")) {
+            let ok: bool = this.save();
+            if (this.coding) { ok = this.editor.save(this.src()) && ok; }
+            if (!ok) { this.leaving = 0; this.board.note = "Could not save, so nothing was closed"; }
+            else { did = true; }
+        }
+        if (this.button(win, pen, x + 150.0, y + 100.0, 150.0, "Don't save")) {
+            this.dropRecovery();
+            this.board.dirty = false;
+            this.discard = true;
+            did = true;
+        }
+        if (this.button(win, pen, x + 316.0, y + 100.0, 120.0, "Cancel") || win.keyPressed(256)) { this.leaving = 0; }
+        if (did) {
+            let kind: int = this.leaving;
+            this.leaving = 0;
+            if (kind == 2) { win.close(); }
+            else {
+                this.discard = false;       // only closing the window skips the last save
+                this.isOpen = false; this.coding = false; this.message = "";
+                this.refresh();
+            }
+        }
+    }
+
+    // the recovery copy of the open tab is wanted no more
+    dropRecovery() => void {
+        let r: char[128];
+        this.recoverPath(&this.doc as char*, &r as char*);
+        if (Fs.exists(&r as char*)) { Fs.removeFile(&r as char*); }
+    }
