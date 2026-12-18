@@ -51,7 +51,7 @@
                 s.sess.running = false;
                 if (this.sess.running) { this.loadSide(s, n + 2); }
             }
-            for (let p: int = 0; p < 32; p = p + 1) { s.drvI[p] = -1; s.drvR[p] = -1; s.pinNode[p] = -1; s.lastIn[p] = -1; s.hiPrev[p] = 0; }
+            for (let p: int = 0; p < 32; p = p + 1) { s.drvI[p] = -1; s.drvR[p] = -1; s.pinNode[p] = -1; s.lastIn[p] = -1; s.hiPrev[p] = 0; s.duty[p] = -1.0; }
             n = n + 1;
         }
         this.sides = n;
@@ -115,8 +115,8 @@
         return ok;
     }
 
-    // a chip's outputs and pull-ups become sources
-    drivePins(c: Cpu.Avr*, k: int, vcc: double, live: bool, span: i64, drvI: int*, drvR: int*, hiPrev: i64*) => void {
+    // a chip's outputs and pull-ups become sources; duty[p] = the share of the slice an output was high (-1 = not known)
+    drivePins(c: Cpu.Avr*, k: int, vcc: double, live: bool, span: i64, drvI: int*, drvR: int*, hiPrev: i64*, duty: double*) => void {
         for (let p: int = 0; p < 32; p = p + 1) {
             let e: int = drvI[p];
             let port: int = M.slotPort(k, p);
@@ -125,14 +125,15 @@
                 let ddr: int = c.DATA[0x24 + 3 * port] as int;
                 let prt: int = c.DATA[0x25 + 3 * port] as int;
                 let hi: i64 = c.highTime(port, bit);
+                duty[p] = -1.0;
                 if (!live) {
                     // unpowered or held in reset: the pins float
                     this.ckt.val[e] = 0.0;
                     this.ckt.val[drvR[p]] = 1000000000.0;
                 } else if ((ddr & (1 << bit)) != 0) {
-                    let duty: double = 0.0;
-                    if (span > 0) { duty = ((hi - hiPrev[p]) as double) / (span as double); }
-                    this.ckt.val[e] = vcc * duty / 25.0;
+                    let dc: double = 0.0;
+                    if (span > 0) { dc = ((hi - hiPrev[p]) as double) / (span as double); duty[p] = dc; }
+                    this.ckt.val[e] = vcc * dc / 25.0;
                     this.ckt.val[drvR[p]] = 25.0;
                 } else if ((prt & (1 << bit)) != 0) {
                     this.ckt.val[e] = vcc / 30000.0;
@@ -198,7 +199,7 @@
         this.nl.build(parts, wires);
         let np: int = this.nl.parts;
         this.nparts = np;
-        for (let p: int = 0; p < 32; p = p + 1) { this.drvI[p] = -1; this.drvR[p] = -1; this.pinNode[p] = -1; this.lastIn[p] = -1; this.hiPrev[p] = 0; }
+        for (let p: int = 0; p < 32; p = p + 1) { this.drvI[p] = -1; this.drvR[p] = -1; this.pinNode[p] = -1; this.lastIn[p] = -1; this.hiPrev[p] = 0; this.duty[p] = -1.0; }
         this.grow(np);
         for (let i: int = 0; i < np; i = i + 1) { this.elem.data[i] = -1; this.elem2.data[i] = -1; this.joyYa.data[i] = -1; this.joyYb.data[i] = -1; this.joySw.data[i] = -1; this.kind.data[i] = -1; this.ledAcc.data[i] = 0.0; this.meterOf.data[i] = -1; this.hz.data[i] = 0; this.powered.data[i] = false; this.regI.data[i] = -1; this.dev.data[i] = -1; }
         for (let i: int = 0; i < np * 8; i = i + 1) { this.seg.data[i] = -1; this.segAcc.data[i] = 0.0; this.segLvl.data[i] = 0.0; }
@@ -261,16 +262,18 @@
                 }
             } else if (k == M.HC595) {
                 let n: int = this.shifts;
-                while ((this.qI.len as int) < (n + 1) * 8) { this.qI.push(-1); this.qR.push(-1); }
+                while ((this.qI.len as int) < (n + 1) * Q_N) { this.qI.push(-1); this.qR.push(-1); }
                 this.dev.data[i] = n;
                 this.shifts = n + 1;
-                for (let q: int = 0; q < 8; q = q + 1) {
-                    if (this.nl.isWired(b + 3 + q)) {
-                        let node: int = this.nl.nodeOf(b + 3 + q);
+                for (let q: int = 0; q < Q_N; q = q + 1) {
+                    let pin: int = 3 + q;
+                    if (q == 8) { pin = 15; }                 // QH'
+                    if (this.nl.isWired(b + pin)) {
+                        let node: int = this.nl.nodeOf(b + pin);
                         if (node > 0) {
-                            this.qI.data[n * 8 + q] = this.ckt.add(4, node, 0, 0.0);
-                            this.qR.data[n * 8 + q] = this.ckt.add(0, node, 0, 1000000000.0);
-                            if (this.qR.data[n * 8 + q] < 0) { full = true; }
+                            this.qI.data[n * Q_N + q] = this.ckt.add(4, node, 0, 0.0);
+                            this.qR.data[n * Q_N + q] = this.ckt.add(0, node, 0, 1000000000.0);
+                            if (this.qR.data[n * Q_N + q] < 0) { full = true; }
                         }
                     }
                 }
@@ -306,11 +309,14 @@
             let hasElem: bool = k == M.RES || k == M.LED || k == M.CAP || k == M.BTN || k == M.POT;
             if (hasElem && this.elem.data[i] < 0) { full = true; }
         }
-        // servos and buzzers follow the edges of the pin wired to their signal, which 1 ms solves cannot show
+        // servos and buzzers follow the edges of the source of their signal, which 1 ms solves cannot show
+        this.taps = 0;
+        if (this.lg != nullptr) { for (let n: int = 0; n < (this.lg.watch.len as int); n = n + 1) { this.lg.watch.data[n] = 0; } }
         for (let i: int = 0; i < np; i = i + 1) {
             let k: int = this.kind.data[i];
             if (k == M.SERVO || k == M.BUZZ) { this.attachMeter(i); }
         }
+        this.meterTaps = this.taps;
         this.attachDevices();
         this.brI.clear(); this.brR.clear();
         if (this.lg != nullptr) { for (let j: int = 0; j < this.lg.brN; j = j + 1) { this.brI.push(-1); this.brR.push(-1); } }
@@ -342,101 +348,3 @@
         }
         this.topo = this.hashOf(parts, wires);
     }
-
-    attachMeter(part: int) => void {
-        let sig: int = this.nl.root(part * M.SLOTS);
-        for (let u: int = 0; u < this.nparts; u = u + 1) {
-            if (u == this.chip) {
-                for (let p: int = 0; p < M.pins(this.chipKind); p = p + 1) {
-                    let free: bool = this.meterOf.data[part] < 0;
-                    if (free && this.pPort(p) >= 0 && this.nl.root(u * M.SLOTS + p) == sig) {
-                        let m: P.Meter* = this.meterAt(this.meters);
-                        m.init(this.pPort(p), this.pBit(p));
-                        m.clock = this.hz();
-                        m.seen = this.sess.cpu.evCount;
-                        this.meterOf.data[part] = this.meters;
-                        this.meters = this.meters + 1;
-                    }
-                }
-            }
-        }
-    }
-
-    // the chip pin slot wired straight to a part pin, -1 = none
-    unoPinOn(slot: int) => int {
-        let found: int = -1;
-        let sig: int = this.nl.root(slot);
-        for (let u: int = 0; u < this.nparts; u = u + 1) {
-            if (u == this.chip) {
-                for (let p: int = 0; p < M.pins(this.chipKind); p = p + 1) {
-                    if (found < 0 && this.pPort(p) >= 0 && this.nl.root(u * M.SLOTS + p) == sig) { found = p; }
-                }
-            }
-        }
-        return found;
-    }
-
-    // connect shift registers, strips and displays to the pins that feed them
-    attachDevices() => void {
-        let c: Cpu.Avr* = &this.sess.cpu;
-        this.strips = 0; this.oleds = 0;
-        for (let i: int = 0; i < this.nparts; i = i + 1) {
-            let k: int = this.kind.data[i];
-            let b: int = i * M.SLOTS;
-            if (k == M.HC595 && this.dev.data[i] >= 0) {
-                let s: D.Shift* = this.shiftAt(this.dev.data[i]);
-                s.init();
-                let ser: int = this.unoPinOn(b);
-                let clk: int = this.unoPinOn(b + 1);
-                let lat: int = this.unoPinOn(b + 2);
-                if (ser >= 0) { s.serPort = this.pPort(ser); s.serBit = this.pBit(ser); }
-                if (clk >= 0) { s.clkPort = this.pPort(clk); s.clkBit = this.pBit(clk); }
-                if (lat >= 0) { s.latPort = this.pPort(lat); s.latBit = this.pBit(lat); }
-            }
-            if (k == M.STRIP) {
-                let s: D.Strip* = this.stripAt(this.strips);
-                s.init();
-                let din: int = this.unoPinOn(b);
-                if (din >= 0) { s.port = this.pPort(din); s.bit = this.pBit(din); }
-                this.dev.data[i] = this.strips;
-                this.strips = this.strips + 1;
-            }
-            if (k == M.OLED) {
-                // TWI only exists on PC5 (SCL) and PC4 (SDA): Uno slots 21 and 20, ATmega slots 27 and 26 (DIP pins 28 and 27)
-                let scl: int = 21; let sda: int = 20;
-                if (this.chipKind == M.ATMEGA) { scl = 27; sda = 26; }
-                if (this.unoPinOn(b + 2) == scl && this.unoPinOn(b + 3) == sda) {
-                    let d: O.Oled* = this.oledAt(this.oleds);
-                    d.init();
-                    d.seen = c.i2cN;
-                    this.dev.data[i] = this.oleds;
-                    this.oleds = this.oleds + 1;
-                }
-            }
-        }
-        for (let p: int = 0; p < 3; p = p + 1) { this.lv[p] = c.effLevel(p); }
-        this.evSeen = c.evCount;
-    }
-
-    // feed the pin changes of the last slice to the parts that decode them
-    decode() => void {
-        let c: Cpu.Avr* = &this.sess.cpu;
-        if (c.evCount - this.evSeen > 4096) { this.evSeen = c.evCount - 4096; }
-        while (this.evSeen < c.evCount) {
-            let port: int = c.evPort(this.evSeen);
-            let now: int = c.evLevel(this.evSeen);
-            let was: int = this.lv[port];
-            let t: i64 = c.evTime(this.evSeen);
-            this.lv[port] = now;
-            this.evSeen = this.evSeen + 1;
-            for (let i: int = 0; i < this.shifts; i = i + 1) {
-                let s: D.Shift* = this.shift.data[i];
-                s.edge(port, was, now, &this.lv as int*);
-            }
-            for (let i: int = 0; i < this.strips; i = i + 1) {
-                let s: D.Strip* = this.strip.data[i];
-                s.edge(port, was, now, t);
-            }
-        }
-    }
-

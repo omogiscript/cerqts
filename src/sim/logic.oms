@@ -96,6 +96,12 @@ struct Logic {
     brSlot: L.List<int>;            // analog slot of a bridge
     brNet: L.List<int>;
     brN: int = 0;
+    watch: L.List<int>;         // per net: 1 = a device listens to it, so its changes are logged below (set by the rig)
+    eNet: L.List<int>;          // the log, one entry per change of a watched net since advance() began
+    eT: L.List<i64>;            // its time in ns of simulated time
+    eV: L.List<int>;            // its new level
+    tBase: i64 = 0;             // ns of simulated time at the start of the slice advance() runs (set by the rig)
+    tNow: i64 = 0;              // time stamped on changes made right now
     tooBig: bool = false;
     nLamp: int = 0;
     stale: bool = true;         // an input changed, or the logic has not come to rest yet
@@ -187,7 +193,7 @@ struct Logic {
         if (n < 0) {
             n = this.val.len as int;
             this.netOf.data[r] = n;
-            this.val.push(0); this.ext.push(0); this.head.push(-1);
+            this.val.push(0); this.ext.push(0); this.head.push(-1); this.watch.push(0);
             this.useHead.push(-1);
         }
         return n;
@@ -294,6 +300,7 @@ struct Logic {
 
     build(parts: L.List<M.Part>*, wires: L.List<M.Wire>*, lib: Ch.Library*, flat: L.List<M.Part>*, flatW: L.List<M.Wire>*) => void {
         this.gates.clear(); this.val.clear(); this.ext.clear(); this.head.clear(); this.uf.clear(); this.netOf.clear();
+        this.watch.clear(); this.eNet.clear(); this.eT.clear(); this.eV.clear();
         this.useHead.clear(); this.useGate.clear(); this.useNext.clear();
         this.work.clear(); this.clks.clear(); this.dffs.clear(); this.sws.clear(); this.keys.clear();
         this.childBase.clear(); this.base.clear(); this.cnt.clear(); this.chain.clear(); this.brSlot.clear(); this.brNet.clear(); this.topNet.clear(); this.inst.clear(); this.topOf.clear(); this.stack.clear(); flat.clear(); flatW.clear();
@@ -409,6 +416,9 @@ struct Logic {
         if (!any) { v = this.ext.data[net]; }
         let changed: bool = v != this.val.data[net];
         this.val.data[net] = v;
+        if (changed && this.watch.data[net] == 1 && this.head.data[net] >= 0) {
+            this.eNet.push(net); this.eT.push(this.tNow); this.eV.push(v);
+        }
         if (changed) {
             let u: int = this.useHead.data[net];
             while (u >= 0) { this.mark(this.useGate.data[u]); u = this.useNext.data[u]; }
@@ -615,6 +625,8 @@ struct Logic {
 
     // advance the clocks by ns; every clock edge is settled before the next
     advance(ns: i64, parts: L.List<M.Part>*) => void {
+        this.eNet.clear(); this.eT.clear(); this.eV.clear();
+        this.tNow = this.tBase;
         if (this.stale) { this.settle(parts); }      // nothing to do while inputs and clocks hold still
         let more: bool = true;
         for (let q: int = 0; q < (this.clks.len as int); q = q + 1) { let c: Gate* = &this.gates.data[this.clks.data[q]]; c.acc = c.acc + ns; }
@@ -623,6 +635,10 @@ struct Logic {
             for (let q: int = 0; q < (this.clks.len as int); q = q + 1) {
                 let g: Gate* = &this.gates.data[this.clks.data[q]];
                 if (g.halfNs > 0 && g.acc >= g.halfNs) {
+                    // the edge happened this long before the end of the slice
+                    let off: i64 = ns - (g.acc - g.halfNs);
+                    if (off < 0) { off = 0; }
+                    this.tNow = this.tBase + off;
                     g.acc = g.acc - g.halfNs;
                     g.out = 1 - g.out;
                     if (g.out < 0) { g.out = 1; }

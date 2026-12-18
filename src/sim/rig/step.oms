@@ -4,14 +4,53 @@
         return this.ckt.volt(this.nl.peek(vcc)) > 4.0 && this.nl.root(gnd) == this.nl.groundRoot();
     }
 
-    // servo angle and buzzer tone, once per frame
+    // 74HC595 outputs: Q0..Q7 follow the latch and OE (high = off; a PWM on OE dims by its duty), QH' follows the register itself.
+    // A plain level on MR (no chip or gate behind it) clears the register here; a chip or gate on MR is handled by its edges.
+    driveShifts() => void {
+        for (let i: int = 0; i < this.nparts; i = i + 1) {
+            if (this.kind.data[i] != M.HC595 || this.dev.data[i] < 0) { continue; }
+            let n: int = this.dev.data[i];
+            let b: int = i * M.SLOTS;
+            let s: D.Shift* = this.shift.data[n];
+            let on: bool = this.powered.data[i];
+            if (s.mrPort < 0 && this.nl.isWired(b + 14)) {
+                s.mrLow = this.vAt(b + 14) < 0.8;
+                if (s.mrLow && on) { s.reg = 0; }
+            }
+            let en: double = 1.0;
+            if (this.nl.isWired(b + 13)) {
+                en = 1.0 - this.vAt(b + 13) / 5.0;
+                if (en < 0.05) { en = 0.0; }
+                if (en > 1.0) { en = 1.0; }
+            }
+            for (let q: int = 0; q < Q_N; q = q + 1) {
+                let e: int = this.qI.data[n * Q_N + q];
+                let r: int = this.qR.data[n * Q_N + q];
+                if (e >= 0 && r >= 0) {
+                    this.ckt.val[e] = 0.0;
+                    this.ckt.val[r] = 1000000000.0;
+                    if (on) {
+                        let high: bool = (s.out & (1 << q)) != 0;
+                        let gain: double = en;
+                        if (q == 8) { high = (s.reg & 128) != 0; gain = 1.0; }
+                        if (gain > 0.0) {
+                            this.ckt.val[r] = 25.0;
+                            if (high) { this.ckt.val[e] = gain * 5.0 / 25.0; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // servo angle and buzzer tone, once per frame; each part reads the chip (or gate, or 74HC595) its signal comes from
     updateParts() => void {
-        let c: Cpu.Avr* = &this.sess.cpu;
         for (let i: int = 0; i < this.nparts; i = i + 1) {
             let k: int = this.kind.data[i];
             if (k == M.OLED && this.dev.data[i] >= 0) {
                 let d: O.Oled* = this.oled.data[this.dev.data[i]];
-                d.update(c);
+                let oc: Cpu.Avr* = this.cpuFor(d.part);
+                if (oc != nullptr) { d.update(oc); }
             }
             if (k == M.SERVO || k == M.BUZZ) {
                 let b: int = i * M.SLOTS;
@@ -19,9 +58,16 @@
                 let hertz: int = 0;
                 if (n >= 0) {
                     let m: P.Meter* = this.meter.data[n];
-                    m.update(c);
-                    hertz = m.hertz(c);
-                    if (k == M.SERVO && this.powered.data[i] && m.active(c) && m.width > 0) { this.angle.data[i] = m.angle(); }
+                    let known: bool = true;
+                    let now: i64 = this.simNs;
+                    if (!P.isVirtual(m.part)) {
+                        let mc: Cpu.Avr* = this.cpuFor(m.part);
+                        if (mc != nullptr) { m.update(mc); now = mc.cycles; } else { known = false; }
+                    }
+                    if (known) {
+                        hertz = m.hertz(now);
+                        if (k == M.SERVO && this.powered.data[i] && m.active(now) && m.width > 0) { this.angle.data[i] = m.angle(); }
+                    }
                 }
                 if (k == M.SERVO) {
                     this.powered.data[i] = this.ckt.volt(this.nl.peek(b + 1)) > 4.0 && this.nl.root(b + 2) == this.nl.groundRoot();
@@ -97,7 +143,7 @@
         if (took < 1) { took = 1; }
         this.simNs = this.simNs + took;
 
-        this.drivePins(c, this.chipKind, this.supplyOf(this.chip, this.chipKind), this.live, span, &this.drvI as int*, &this.drvR as int*, &this.hiPrev as i64*);
+        this.drivePins(c, this.chipKind, this.supplyOf(this.chip, this.chipKind), this.live, span, &this.drvI as int*, &this.drvR as int*, &this.hiPrev as i64*, &this.duty as double*);
 
         // the extra chips run for the same stretch of time
         for (let j: int = 0; j < this.sides; j = j + 1) {
@@ -112,31 +158,21 @@
                 if (s.target > sc.cycles) { sc.run(s.target); }
             }
             s.span = sc.cycles - had;
-            this.drivePins(sc, s.kind, this.supplyOf(s.part, s.kind), s.live && s.sess.running, s.span, &s.drvI as int*, &s.drvR as int*, &s.hiPrev as i64*);
+            this.drivePins(sc, s.kind, this.supplyOf(s.part, s.kind), s.live && s.sess.running, s.span, &s.drvI as int*, &s.drvR as int*, &s.hiPrev as i64*, &s.duty as double*);
         }
 
         this.decode();
-        for (let i: int = 0; i < this.nparts; i = i + 1) {
-            if (this.kind.data[i] == M.HC595 && this.dev.data[i] >= 0) {
-                let n: int = this.dev.data[i];
-                let on: bool = this.powered.data[i];
-                for (let q: int = 0; q < 8; q = q + 1) {
-                    let e: int = this.qI.data[n * 8 + q];
-                    if (e >= 0 && this.qR.data[n * 8 + q] >= 0) {
-                        this.ckt.val[e] = 0.0;
-                        this.ckt.val[this.qR.data[n * 8 + q]] = 1000000000.0;
-                        if (on) {
-                            this.ckt.val[this.qR.data[n * 8 + q]] = 25.0;
-                            if ((this.shift.data[n].out & (1 << q)) != 0) { this.ckt.val[e] = 5.0 / 25.0; }
-                        }
-                    }
-                }
-            }
+
+        // the logic runs for the same stretch; what it did to the nets that devices listen to is passed on at once
+        if (this.lg != nullptr) {
+            this.lg.tBase = this.simNs - took;
+            this.lg.advance(took, parts);
+            this.decodeLogic();
         }
+        this.driveShifts();
 
         // gate outputs drive the circuit
         if (this.lg != nullptr) {
-            this.lg.advance(took, parts);
             for (let j: int = 0; j < this.lg.brN; j = j + 1) {
                 if (this.brI.data[j] >= 0) {
                     let net: int = this.lg.brNet.data[j];
@@ -160,6 +196,7 @@
         }
 
         if (!this.ckt.step((took as double) / 1000000000.0)) { this.solveFail = this.solveFail + 1; }
+        this.checkTaps();
 
         for (let i: int = 0; i < this.nparts; i = i + 1) {
             if (this.kind.data[i] == M.LED && this.elem.data[i] >= 0) {
@@ -217,6 +254,17 @@
                     s.sess.seen = 0;                         // its serial count starts again
                     s.target = 0; s.owed = 0;
                     for (let p: int = 0; p < 32; p = p + 1) { s.lastIn[p] = -1; s.hiPrev[p] = 0; }
+                    // what listened to its pins starts again too
+                    s.evSeen = 0;
+                    for (let p: int = 0; p < 3; p = p + 1) { s.lv[p] = 0; }
+                    for (let m: int = 0; m < this.meters; m = m + 1) {
+                        let mm: P.Meter* = this.meter.data[m];
+                        if (mm.part == s.part) { mm.init(mm.port, mm.bit); }
+                    }
+                    for (let o: int = 0; o < this.oleds; o = o + 1) {
+                        let od: O.Oled* = this.oled.data[o];
+                        if (od.part == s.part) { od.seen = 0; od.phase = 0; }
+                    }
                 }
                 s.live = up;
             }
@@ -237,7 +285,7 @@
         else { this.probeNode = -1; }
 
         if (this.sess.running && this.paused) {
-            if (this.lg != nullptr) { this.lg.advance(0, parts); }   // switches still take effect
+            if (this.lg != nullptr) { this.lg.tBase = this.simNs; this.lg.advance(0, parts); }   // switches still take effect
         } else if (this.sess.running && this.sess.cpu.fault == 0) {
             this.carry = this.carry + dt;
             let n: int = (this.carry / 1000000) as int;

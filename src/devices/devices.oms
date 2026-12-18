@@ -6,35 +6,83 @@ function rose(port: int, was: int, now: int, wantPort: int, bit: int) => bool {
     return port == wantPort && (was & (1 << bit)) == 0 && (now & (1 << bit)) != 0;
 }
 
-// 74HC595: SER, SRCLK and RCLK.  OE is taken as enabled and MR as not clearing.
+// 74HC595: SER, SRCLK, RCLK and MR (OE is handled by the rig, it only gates the analog outputs).
+// Each input names the source it comes from (see parts.oms): a chip part, or a virtual code for a logic net or another 74HC595's output.
+// An event goes through every shift register in two phases, sample() then commit(), so a chain (QH' into the next SER) shifts together.
 struct Shift {
-    serPort: int = -1; serBit: int = 0;
-    clkPort: int = -1; clkBit: int = 0;
-    latPort: int = -1; latBit: int = 0;
+    serPart: int = -1; serPort: int = -1; serBit: int = 0;
+    clkPart: int = -1; clkPort: int = -1; clkBit: int = 0;
+    latPart: int = -1; latPort: int = -1; latBit: int = 0;
+    mrPart: int = -1;  mrPort: int = -1;  mrBit: int = 0;
+    serHigh: bool = false;       // level of SER as of the last event seen on its source
+    mrLow: bool = false;         // MR is held low (by an event, or by the rig reading its voltage)
+    serCut: bool = false;        // the level check says this input never reaches a logic level: it is ignored
+    clkCut: bool = false;
+    latCut: bool = false;
+    mrCut: bool = false;
+    pend: int = 0;               // bit 0 = shift, 1 = latch, 2 = MR fell, found by sample()
+    dBit: int = 0;               // the bit to shift in
+    chg: int = 0;                // outputs that changed and are not passed on yet: bit q = Qq, bit 8 = QH'
     reg: int = 0;                // shift register
     out: int = 0;                // latched outputs, bit n = Qn
 
     init() => void {
-        this.serPort = -1; this.clkPort = -1; this.latPort = -1;
+        this.serPart = -1; this.serPort = -1; this.serBit = 0;
+        this.clkPart = -1; this.clkPort = -1; this.clkBit = 0;
+        this.latPart = -1; this.latPort = -1; this.latBit = 0;
+        this.mrPart = -1;  this.mrPort = -1;  this.mrBit = 0;
+        this.serHigh = false; this.mrLow = false;
+        this.serCut = false; this.clkCut = false; this.latCut = false; this.mrCut = false;
+        this.pend = 0; this.dBit = 0; this.chg = 0;
         this.reg = 0; this.out = 0;
     }
 
-    // levels: the three port values after the event; port changed from `was` to `now`
-    edge(port: int, was: int, now: int, levels: int*) => void {
-        if (rose(port, was, now, this.clkPort, this.clkBit)) {
-            let d: int = 0;
-            if (this.serPort >= 0 && (levels[this.serPort] & (1 << this.serBit)) != 0) { d = 1; }
-            this.reg = ((this.reg << 1) | d) & 255;
+    // phase 1: what does this event ask for? part = where it came from; port changed from `was` to `now`
+    sample(part: int, port: int, was: int, now: int) => void {
+        this.pend = 0;
+        if (this.serPort >= 0 && part == this.serPart && port == this.serPort) { this.serHigh = (now & (1 << this.serBit)) != 0; }
+        if (this.mrPort >= 0 && part == this.mrPart && port == this.mrPort) {
+            this.mrLow = (now & (1 << this.mrBit)) == 0;
+            if (this.mrLow && !this.mrCut) { this.pend = this.pend | 4; }
         }
-        if (rose(port, was, now, this.latPort, this.latBit)) { this.out = this.reg; }
+        if (!this.clkCut && this.clkPort >= 0 && part == this.clkPart && rose(port, was, now, this.clkPort, this.clkBit)) {
+            this.pend = this.pend | 1;
+            this.dBit = 0;
+            if (this.serHigh && !this.serCut) { this.dBit = 1; }
+        }
+        if (!this.latCut && this.latPort >= 0 && part == this.latPart && rose(port, was, now, this.latPort, this.latBit)) { this.pend = this.pend | 2; }
+    }
+
+    // phase 2: do it. The outputs that changed are added to chg
+    commit() => void {
+        if (this.pend == 0) { return; }
+        let oldOut: int = this.out;
+        let oldQh: int = (this.reg >> 7) & 1;
+        if (this.mrLow && !this.mrCut) { this.reg = 0; }
+        else if ((this.pend & 1) != 0) { this.reg = ((this.reg << 1) | this.dBit) & 255; }
+        if ((this.pend & 2) != 0) { this.out = this.reg; }
+        this.pend = 0;
+        this.chg = this.chg | ((oldOut ^ this.out) & 255);
+        if (((this.reg >> 7) & 1) != oldQh) { this.chg = this.chg | 256; }
+    }
+
+    // the changed outputs, and forget them
+    take() => int {
+        let c: int = this.chg;
+        this.chg = 0;
+        return c;
     }
 }
 
 const PIXELS: int = 8;
 
-// WS2812 strip: a high pulse longer than 9 cycles (0.56 us) is a 1; 50 us of low starts again at pixel 0.
+// WS2812 strip: a high pulse longer than 0.56 us is a 1; 50 us of low starts again at pixel 0.
+// The times are turned into cycles of the clock of the chip that drives DIN (hz, set by the rig).
 struct Strip {
+    part: int = -1;              // the chip part on DIN, or a virtual source code
     port: int = -1; bit: int = 0;
+    hz: i64 = 16000000;
+    cut: bool = false;           // the level check says DIN never reaches a logic level: edges are ignored
     rgb: u32[8];                 // 0xRRGGBBFF
     rise: i64 = 0;
     fall: i64 = 0;
@@ -43,22 +91,27 @@ struct Strip {
     index: int = 0;
 
     init() => void {
-        this.port = -1; this.rise = 0; this.fall = 0; this.word = 0; this.nbits = 0; this.index = 0;
+        this.part = -1; this.port = -1; this.rise = 0; this.fall = 0; this.word = 0; this.nbits = 0; this.index = 0;
+        this.hz = 16000000; this.cut = false;
         for (let i: int = 0; i < 8; i = i + 1) { this.rgb[i] = 0x000000FF; }
     }
 
-    edge(port: int, was: int, now: int, t: i64) => void {
-        if (port == this.port) {
+    edge(part: int, port: int, was: int, now: int, t: i64) => void {
+        if (!this.cut && this.port >= 0 && part == this.part && port == this.port) {
+            let hz: i64 = this.hz;
+            if (hz <= 0) { hz = 16000000; }
+            let oneMin: i64 = hz * 9 / 16000000;         // 9 cycles at 16 MHz
+            let gap: i64 = hz * 800 / 16000000;          // 800 cycles at 16 MHz = 50 us
             let before: bool = (was & (1 << this.bit)) != 0;
             let after: bool = (now & (1 << this.bit)) != 0;
             if (!before && after) {
-                if (t - this.fall > 800) { this.index = 0; this.nbits = 0; this.word = 0; }
+                if (t - this.fall > gap) { this.index = 0; this.nbits = 0; this.word = 0; }
                 this.rise = t;
             }
             if (before && !after) {
                 this.fall = t;
                 let one: int = 0;
-                if (t - this.rise > 9) { one = 1; }
+                if (t - this.rise > oneMin) { one = 1; }
                 this.word = ((this.word << 1) | one) & 0xFFFFFF;
                 this.nbits = this.nbits + 1;
                 if (this.nbits == 24) {

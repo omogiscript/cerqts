@@ -17,6 +17,12 @@
         if (m == nullptr) { m = CMem.calloc(1, sizeof(P.Meter) as u64) as P.Meter*; this.meter.data[n] = m; }
         return m;
     }
+    tapAt(n: int) => P.Tap* {
+        while ((this.tap.len as int) <= n) { let f: P.Tap* = nullptr; this.tap.push(f); }
+        let m: P.Tap* = this.tap.data[n];
+        if (m == nullptr) { m = CMem.calloc(1, sizeof(P.Tap) as u64) as P.Tap*; this.tap.data[n] = m; }
+        return m;
+    }
     shiftAt(n: int) => D.Shift* {
         while ((this.shift.len as int) <= n) { let f: D.Shift* = nullptr; this.shift.push(f); }
         let m: D.Shift* = this.shift.data[n];
@@ -72,17 +78,27 @@
         return hz;
     }
 
-    // An Uno keeps whatever clockHz is (16 MHz unless a test sets it).
+    // clock of the chip at part `at`
+    chipHz(at: int) => i64 {
+        if (P.isVirtual(at)) { return VIRT_HZ; }                 // edges of a logic net or a 74HC595 output are stamped in ns
+        if (at < 0 || at == this.chip) { return this.hz(); }
+        for (let j: int = 0; j < this.sides; j = j + 1) {
+            let s: Side* = this.side.data[j];
+            if (s.part == at && s.hz > 0) { return s.hz; }
+        }
+        return DEFAULT_CLOCK;
+    }
+
+    // An Uno keeps whatever clockHz is (16 MHz unless a test sets it). Devices take the clock of the chip they listen to.
     updateClock(parts: L.List<M.Part>*) => void {
         for (let j: int = 0; j < this.sides; j = j + 1) {
             let s: Side* = this.side.data[j];
             s.hz = DEFAULT_CLOCK;
             if (s.kind == M.ATMEGA) { s.hz = this.bareClock(parts, s.part); }
         }
-        if (this.chipKind != M.ATMEGA || this.chip < 0) { return; }
-        let hz: i64 = this.bareClock(parts, this.chip);
-        this.clockHz = hz;
-        for (let m: int = 0; m < this.meters; m = m + 1) { this.meter.data[m].clock = hz; }
+        if (this.chipKind == M.ATMEGA && this.chip >= 0) { this.clockHz = this.bareClock(parts, this.chip); }
+        for (let m: int = 0; m < this.meters; m = m + 1) { this.meter.data[m].clock = this.chipHz(this.meter.data[m].part); }
+        for (let n: int = 0; n < this.strips; n = n + 1) { this.strip.data[n].hz = this.chipHz(this.strip.data[n].part); }
     }
 
     // bare chip power and reset, read from the last solve
@@ -101,7 +117,10 @@
     // after the chip comes out of reset or power-up: forget everything that watched its pins
     afterReset() => void {
         for (let p: int = 0; p < 32; p = p + 1) { this.lastIn[p] = -1; this.hiPrev[p] = 0; }
-        for (let m: int = 0; m < this.meters; m = m + 1) { this.meter.data[m].init(this.meter.data[m].port, this.meter.data[m].bit); }
+        for (let m: int = 0; m < this.meters; m = m + 1) {
+            let mm: P.Meter* = this.meter.data[m];
+            if (mm.part == this.chip) { mm.init(mm.port, mm.bit); }
+        }
         this.sess.seen = 0;
         this.attachDevices();
     }

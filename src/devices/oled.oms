@@ -3,6 +3,7 @@ module Cpu = import "avr/cpu.oms";
 
 struct Oled {
     fb: u8[1024];
+    part: int = -1;              // part index of the chip on its SDA / SCL pins (set by the rig)
     seen: i64 = 0;
     phase: int = 0;              // 0 address, 1 control byte, 2 payload
     isData: bool = false;
@@ -17,6 +18,7 @@ struct Oled {
 
     init() => void {
         for (let i: int = 0; i < 1024; i = i + 1) { this.fb[i] = 0 as u8; }
+        this.part = -1;
         this.seen = 0; this.phase = 0; this.need = 0;
         this.col = 0; this.page = 0; this.c0 = 0; this.c1 = 127; this.p0 = 0; this.p1 = 7;
     }

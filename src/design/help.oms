@@ -36,7 +36,7 @@ function brief(k: int) => char* {
     if (k == M.SEG7) { s = "One digit made of LEDs, common cathode."; }
     if (k == M.OLED) { s = "128x64 I2C display, address 0x3C."; }
     if (k == M.STRIP) { s = "8 WS2812 colour pixels."; }
-    if (k == M.HC595) { s = "Shift register: serial in, 8 outputs."; }
+    if (k == M.HC595) { s = "Shift register: serial in, 8 outputs, OE (low = on), MR (low = clear) and QH' for chaining."; }
     if (k == M.ATMEGA) { s = "The bare chip. Needs power; add a crystal for speed."; }
     if (k == M.XTAL) { s = "Sets the clock speed of a bare ATmega328P."; }
     if (k == M.REG) { s = "Steady output from a higher input. Needs IN and GND."; }

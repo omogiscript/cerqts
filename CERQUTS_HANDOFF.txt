@@ -1,3 +1,8 @@
+CERQTS - HANDOFF (18 December 2026)
+
+Paste or attach this at the start of the next chat, together with OMOGISCRIPT_SYNTAX_GUIDE.md.
+
+
 0. WHAT CERQTS IS (read first; if anything below disagrees, this wins)
 
 An app for building any computing device (console, laptop, phone, or something
@@ -8,315 +13,162 @@ new) from low-level parts upward.
   memory layout, not only assemble ready-made parts.
 - The code tools are not limited to Arduino. A user's own CPU needs its own
   assembler (later perhaps a compiler), defined by the user.
-- Users write and build their own code. The Code view shows ALL code that
-  belongs to the project, not just an Arduino sketch: every chip's sketch, the
-  .asm (instruction set and program), and any later code or definition files.
+- The Code view shows ALL code that belongs to the project: every chip's sketch,
+  the .asm (instruction set and program), and any later code or definition files.
   Build, errors and line numbers work for whichever file is open.
-- Arduino/AVR is one ready-made part among others.
-- Built-in blocks (counter, register, screen, gamepad) are shortcuts, not the
-  model. Fast built-in stand-ins are fine if the part can also be built by hand.
+- Arduino/AVR is one ready-made part among others. The Uno is a composite
+  (chips/uno_board.chip) built from an ATmega and basic parts, not a built-in.
+- Built-in blocks (counter, register, screen) are shortcuts, not the model. Fast
+  built-in stand-ins are fine if the part can also be built by hand. Ready-made
+  things (gamepads etc.) must be ordinary projects built from basic parts.
 - The Game Boy and PS5 were only examples. No emulators.
-
-CERQTS - GUIDE AND HANDOFF (17 December 2026)
-
-Paste or attach this at the start of the next chat, together with OMOGISCRIPT_SYNTAX_GUIDE.md.
+- The product name is cerqts, not "Omni Sim".
 
 
-1. PROJECT
+1. HOW TO WORK WITH ME
 
-cerqts: a circuit simulator written in Omogiscript, for people building their
-own Arduinos and computers. Arduino is a prebuilt composite, and people can
-build their own bare-metal chips, CPUs and consoles inside the app.
-Repo: github.com/omogiscript/cerqts      Local folder: C:\dev\cerqts
-The product name is cerqts, not "Omni Sim".
+Repo: github.com/omogiscript/cerqts (public)      Local folder: C:\dev\cerqts
 
-
-2. HOW TO WORK WITH ME
-
-- Clone the repo into the sandbox and build on it.
-- Check the latest commit first. If an earlier patch is not pushed yet, apply it
-  in the sandbox before building the next one.
+- Clone the repo into the sandbox and build on it. Check the latest commit first.
+  If an earlier patch is not pushed yet, apply it in the sandbox before building
+  the next one.
 - Give changes as a .patch file. I apply it from PowerShell:
     git apply --ignore-whitespace "$env:USERPROFILE\Downloads\NAME.patch"
-- A new patch must not clash with patches I have already applied.
+- A new patch must not clash with patches I have already applied. Check it with
+  git apply --check on a fresh clone.
 - Write no tests. Do not build the engine. Work on the app only. Just give the
   code; I compile and paste any errors.
-- Update this handoff with every patch, in case usage runs out.
-  (The AI-written tests were deleted on purpose. Maybe again later.)
-- I run it and send back the errors.
-- Present the files before my usage runs out.
+- Update this handoff (and GAPS.md) in every patch.
+- Put a new file in the folder for its job. Split a file that passes about 500
+  lines; a big struct is split with include inside its body (include is textual,
+  so order matters). Import with the path from src/ ("sim/rig.oms").
 
 
-3. WHERE THINGS STAND
+2. STATE
 
-GitHub was last seen at 19e1a39 "cores?". Everything compiles when run.
-
-Patches on top of it, in order:
-  cerquts-sram-readme.patch   README and SRAM viewer - applied, works
-  cerquts-wires.patch         square wires, arrow scrolling, docs - applied, works
-  cerquts-lanes.patch         separate wire lanes, hints moved to the bottom
-                              - applied
-  cerquts-routing.patch       square wires go round parts - applied, works, fast
-  cerquts-cores.patch         up to 4 AVR chips in one circuit
-                              - applied, works
-  cerquts-chipcode.patch      Code/Build for chips 2-4 - applied, works
-  cerquts-serial.patch        serial monitor and T follow the selected chip
-                              - applied, works
-  cerquts-numbers.patch       chip number on each Uno and ATmega
-                              - applied, works
-  cerquts-gb1.patch           Screen GB and Gamepad (Game Boy stage 1)
-                              - sent, waiting for a run
-Once the last one works, commit and push.
+Last commit on GitHub: 66e98e5 "power supply and diode". On top of it, compiled and working in the app
+(applied locally, not committed yet), in this order:
+  cerqts-anychip.patch   devices work with ANY chip and through series resistors.
+  cerqts-handoff.patch   the cleaned-up handoff.
+  cerqts-sources.patch   gates and 74HC595 outputs drive devices; 74HC595 OE, MR, QH' (chaining);
+                         resistor level check (section 5).
+  cerqts-state.patch     this state update.
+Next step for you: commit and push these. Nothing is waiting for a run.
 
 
-4. FILES
+3. FILES
 
   src/main.oms    entry point
-  src/app/        home screen, projects, title bar, Code view, workspace
-  src/board/      the editor: board.oms holds struct Board's fields and includes
-                  one file per job (file, geometry, wires, edit, keys, inside, ...)
+  src/app/        home screen, projects, title bar, Code view, tabs, workspace
+  src/board/      the editor: board.oms holds struct Board's fields and includes one
+                  file per job (file, geometry, wires, edit, keys, inside, look,
+                  see_through, make_chip, face_art, ...)
   src/design/     part kinds and pins (model), saved projects, chips, faces, help
-  src/sim/        rig (+ rig/), logic, netlist, analog solver (spice), session, chip
-  src/devices/    pulse meter, 74HC595 and strips, buzzer, OLED
+  src/sim/        rig (+ rig/access, wiring, sources, step), logic (event-driven gates),
+                  netlist, analog solver (spice, sparse LU), session, chip
+  src/devices/    pulse meter (parts), 74HC595 and strip (devices), buzzer, OLED
   src/code/       assembler, sketch build, host OS, text editor
   src/avr/        AVR core (cpu.oms + cpu/) and HEX loader
-  src/tools/      demo runners (demo, s2, rc, oledwin)
-  examples/       sketches, circuits and the 8-bit computer (computer8.md)
-  chips/          saved chips
-  docs/           plan
-
-Rules: put a new file in the folder for its job. Import with the path from src/
-("sim/rig.oms"). Split a file that passes about 500 lines; a big struct is split
-with include inside its body (include is textual, so order matters).
+  src/tools/      demo runners
+  examples/       sketches, circuits, cpu8 computers (computer8.md, plotter.md, sketchpad.md)
+  chips/          saved chips: cpu8, uno_board, gamepads.* (nine pads)
+  firmware/       demo HEX files
+  docs/plan.md    old product plan (Uno-first; the goal in section 0 replaced it)
 
 
-5. USING THE FEATURES
+4. USING THE APP
 
-Make a chip: build the circuit, add "Chip pin" parts (Enter names one), press
-"Make chip". Pick it from the Chips tab in another project.
+Make a chip: build the circuit, add "Chip pin" parts (Enter names one), press "Make chip"
+(asks Board or Chip). Pick it from the Chips tab in another project. Editing a chip means
+editing the project it was made from and pressing Make chip again. Chips are found by file
+name; renaming a .chip breaks projects using it. Sub-project tabs: chips/<project>.<tab>.chip.
 
-Shape: draw the body, drag pins, choose lamps, LEDs, 7-segments, hex displays
-and screens to show on the face. Then Make chip again.
+Draw: draws on the workspace (Board.art); Chip pins are the ports; Make chip derives the chip
+face. Shapes have 16 colours, corner radius, line width, text up to 16 characters, Copy, resize
+and turn handles. Snap on/off with G (everywhere). Dots are 16 units = 2.54 mm. Parts show at
+true size (mm) on a board; a chip fits its inside in the package; zoom to 40x.
 
-While running: K pause, N one instruction, M next Clock edge (also buttons).
-I or "Inspect": registers, SREG, ports, timers, selected part's pin values.
-"Look inside" (or Enter) on a placed chip: live read-only view, click inner
-chips to go deeper, Esc to go back. (Needs cerquts-inside.patch.)
+See through (V): a placed chip draws its live circuit inside its shape. "Look inside" (Enter):
+live read-only view, click inner chips to go deeper, Esc back. Show on face (O): Button, Switch,
+Pot, Joystick can sit on a face and be worked with the mouse while running.
 
-Buses: click a pin, Ctrl+click another. Multi-select: Ctrl+click or Ctrl+drag.
-Memory contents: raw bytes in projects/<name>.bin (RAM 256 and ROM 32K).
+Running: K pause, N one instruction, M next Clock edge. I or "Inspect": registers, SREG, ports,
+timers, selected part. Buses: click a pin, Ctrl+click another (any width). Numbered pins are
+NAME + digits (D3, ADDR12). Register, adder, counter, mux and hex display are 8, 16 or 32 bits
+(select, Up / Down).
 
+Code: lists what the circuit uses: each AVR chip's sketch (projects/sketches/s_<name>.chipN),
+the .asm. Enter on a RAM / ROM 32K names its own program (projects/<n>.<name>.asm / .bin). Run
+loads projects/<name>.hex; chips 2-4 load .chip2.hex (3, 4), else chip 1's HEX. User-defined
+assembler: src/code/asm.oms, <n>.asm -> <n>.bin on Run.
 
-6. LIMITS
+Button and Switch take a key or Ctrl / Shift / Alt + key (select, Enter; Backspace clears).
+The serial monitor and T follow the selected chip. Each Uno / ATmega shows its chip number.
 
-- No fixed limit on chips, parts, depth, blocks, nets or solver elements.
-  AVR chips, servos/buzzers (and their tones), 74HC595s, strips and OLEDs are
-  growable pools too (cerqts-devices.patch).
-- Chip 1 is the first Uno or ATmega placed. Only it has
-  servo, buzzer, OLED, LED strip and 74HC595.
-- Chips 2-4 load projects/<name>.chip2.hex (chip3, chip4), else chip 1's HEX.
-  Select one to see it in the inspector, or press Code to
-  write and build its sketch (projects/sketches/s_<name>.chip2).
-- Only parts placed directly in a chip can show on its face.
-- Deleting a Chip pin shifts the positions of later pins on the face.
-- Shape text does not scale or rotate.
-- Clock stepping needs a Clock part; switches are stepped by clicking.
-- Inspector: SRAM tab is read-only; top-level parts only.
-- Square wires go round parts where one of a few simple shapes allows it, but
-  not inside the look-inside view. Wires can still cross each other.
-  Routes are worked out every frame; cache them if big circuits get slow.
-- W (straight wires) is not saved.
-- Chips are found by file name; renaming a .chip breaks projects using it.
+Power: parts Power supply, Diode, USB power, Regulator (uses IN: dropout, current limit).
+uno_board has 3V3, VIN, IOREF, AREF, RESET, GND, JACK pins and a real power path.
+Not modelled: overheating, USB data / fuse, reverse regulator current, ATmega supply current.
+
+Export decision: do NOT build a KiCad inside cerqts. Later export a KiCad netlist with a
+footprint name per part; routing stays in KiCad. True size is for that.
 
 
-7. WHAT NEXT (proposed, user to confirm)
+5. DEVICES (servo, buzzer, OLED, LED strip, 74HC595)
 
-  cerquts-asm.patch sent, waiting: user-defined assembler (src/asm.oms),
-  projects/<n>.asm -> <n>.bin on Run. NEXT: a file list in the Code view (sketches, .asm) with Build for each.
+Every device input has a source, found by Rig.findSrc(slot) (sim/rig/sources.oms): the net of the
+device pin, then across Resistor parts (up to 7, never ground). A source is one of:
+  - a pin of any AVR chip (sPart = the chip part; edges come from that core's pin event log, in cycles),
+  - a logic net, i.e. a gate, flip-flop or block output (sPart = P.V_LOGIC + net),
+  - a 74HC595 output (sPart = P.V_SHIFT + shift * 16 + q; q 0..7 = Q0..Q7, 8 = QH').
+The last two are "virtual": edges are stamped in ns of simulated time and the device uses a 1 GHz
+clock (Rig.chipHz). The logic side logs changes of the nets marked in Logic.watch (eNet / eT / eV,
+stamped from Logic.tBase and the clock phase); Rig.decodeLogic hands them on. Rig.dispatch gives every
+pin change to all 74HC595s (sample, then commit, then pass changed outputs on, so a chain shifts
+together), strips and virtual meters. Servos and buzzers watching an AVR pin still poll the core
+(Meter.update). Each device holds its source (Meter.part, Oled.part, Strip.part, Shift.serPart /
+clkPart / latPart / mrPart).
+74HC595 pins: 0 SER, 1 SRCLK, 2 RCLK, 3..10 Q0..Q7, 11 VCC, 12 GND, 13 OE, 14 MR, 15 QH'. Pins 13..15
+are new; unwired OE = on, unwired MR = no clear. OE and a plain-level MR are read as voltages once per
+slice (Rig.driveShifts); MR from a chip or gate follows its edges.
+Level check: an AVR pin behind series resistors gets a Tap (Rig.addTap / checkTaps). The solver voltage
+at the device pin and the chip pin's duty give the high and low level the pin reaches; below half the
+supply when high, or above it when low, and the device ignores that input (Meter / Strip / Shift .cut).
+OLED: SDA on PC4 and SCL on PC5 of one AVR chip, address 0x3C, horizontal addressing, no level check.
+Strip: 8 WS2812 pixels, no DOUT. Devices draw no current. Pools are growable lists made on demand.
 
-  cerquts-asm.patch is committed (9dede6a). The gamepad buttons all work.
-  cerquts-livewires.patch: analog wires light above 2.5 V - sent.
-  cerquts-files.patch: file list in the Code view (each chip sketch and the
-  .asm), Build for each - sent, waiting for a run.
-  cerquts-programs.patch: Code lists only what the circuit uses; Enter on a
-  RAM / ROM 32K names its own program (projects/<n>.<name>.asm and .bin).
-  Sent, waiting for a run.
-  cerqts-chip.patch: name is cerqts; chips/cpu8.chip and the plotter example
-  that uses it. Sent, waiting for a run.
 
-  cerqts-seethrough.patch: V or "See through" on a placed chip draws its live
-  circuit inside its shape on the main canvas; Up / Down sizes it (Part.see,
-  10th number in the saved part). Sent, waiting for a run.
+6. LIMITS AND KNOWN GAPS (more detail in GAPS.md)
 
-  cerqts-sizes.patch (after seethrough): mm sizes (model.oms mmW/mmH, 16 units =
-  2.54 mm), Make chip asks Board or Chip (Face.board). Sent, waiting for a run.
-  User wants TRUE SIZE for later export to real boards. Still to do: (3) see-through
-  at true size without resizing the chip (remove Part.see scaling), true-size
-  footprints on a board view; (4) export, needs footprints and copper routing.
+- No fixed limit on chips, parts, depth, nets or solver elements (pin = part * 4096 + pin, 4096
+  pins per chip). Logic is event-driven; the analog solver is sparse LU (dense fallback to 1000).
+- Chip and circuit run in 1 ms slices; a PWM pin is its duty over the slice, not its edges.
+- Devices: no transistor part exists, so nothing is followed through one. Gate and 74HC595 sources
+  are not level-checked behind a resistor. A logic edge is placed in its slice from the clock phase
+  only; two clocks in one slice are not ordered. 74HC595 OE is read once per slice (a PWM on OE dims).
+- AVR core missing: SPI, EEPROM, watchdog, sleep, input capture, ADC auto-trigger; TWI is
+  incomplete. USART assumes 8N1.
+- Bare ATmega: RESET and PB6 / PB7 not usable as GPIO; any wiring change power-cycles it.
+- RAM / ROM are 8 bits wide.
+- Chip faces: only parts placed directly in a chip can show on its face. Shape text does not
+  scale or rotate. Deleting a Chip pin shifts later pins on the face. Missing for the Uno art:
+  turning text, text size, filled polygons, two-colour rings, send to back / front.
+- Look-inside is read-only, draws no bus grouping, and shows animated analog parts as boxes.
+- Inspector: top-level parts only; SRAM tab read-only.
+- LEDs, scope and probe do not work on parts or wires inside a chip.
+- Square wires go round parts with simple shapes only (not in look-inside); routes are worked
+  out every frame (cache if big circuits slow down). W (straight wires) is not saved.
+- Code editor: ASCII only, no mouse cursor, selection, clipboard, undo or highlighting.
+- Android cannot build sketches (copy a .hex to projects/<name>.hex).
+- Gamepads are the project examples/gamepads.omni (chips/gamepads.*), used through Show on face.
+  Keyboard chip: letters, digits, Enter, arrows.
 
-  cerqts-truesize.patch (after sizes): see-through no longer resizes; a board
-  shows its parts at 1:1 real size, a chip fits its inside in the package; canvas
-  zoom to 40x. Sent, waiting for a run.
-  Export decision: do NOT build a KiCad inside cerqts. Later, export a KiCad
-  netlist with a footprint name per part; manufacturer swaps and routing stay in KiCad.
 
-  cerqts-draw.patch (after truesize; legs patch dropped): the Shape screen is gone.
-  "Draw" draws on the workspace (Board.art, saved as "art"); Chip pins are the
-  ports; Make chip derives "face". Sent, waiting for a run.
+7. WHAT NEXT (user to choose)
 
-  cerqts-handles.patch (after draw): resize / turn handles on drawn shapes,
-  Shape.ang (10th number). Sent, waiting for a run.
-
-  1. Key part (clickable, tied to a keyboard key); gamepad becomes a chip of Keys.
-  2. Remove what stops parts nesting: chip pins, faces and limits (16 chips,
-     32 pins, 32 blocks, 128 parts), wide buses.
-  3. Define-your-own instruction set with an assembler in the Code view, for a
-     CPU the user built.
-  4. Faster logic core, so hand-built machines stay usable.
-  cerqts-shapes.patch (after handles): side handles on rectangles, move / radius
-  handles on circle, line and text; drawing returns to Move. A Chip pin is now just
-  its connector (drag its rim, or anywhere on it in Draw). cpu8 has an outline with
-  its pins on it; chips/cpu8.chip is now tracked. Sent, waiting for a run.
-
-  cerqts-wide.patch (after shapes): a drawn chip keeps the drawing's shape (Face.k,
-  uniform scale), so see-through pins sit exactly on the outside pins. cpu8 is wide.
-  Sent, waiting for a run.
-
-  cerqts-snap.patch (after wide): inner wires never thinner than 1.25 px; Snap
-  on/off in Draw (button or G), Chip pins snap too. Sent, waiting for a run.
-
-  cerqts-grid.patch (after snap): parts snap on the workspace too: to a wired
-  pin's line, else first pin on an 8-unit grid. Dots are 16 units (2.54 mm). G
-  toggles everywhere. Sent, waiting for a run.
-
-  cerqts-nolimits.patch (after grid): arrays in solver, netlist, logic, rig,
-  chips and face are growable lists. Pins named part * 4096 + pin. Only a chip
-  inside itself is refused. Sent, waiting for a run.
-  cerqts-devices.patch (after nolimits): no count limit on AVR chips, servos /
-  buzzers (and their tones), 74HC595s, LED strips or OLEDs; rig.oms pools are
-  List<T*> made on demand (meterAt / shiftAt / stripAt / oledAt), buzzer.oms uses
-  Voice structs. Sent, waiting for a run.
-  cerqts-sparse.patch (after devices): spice.oms solves by sparse LU (ordered,
-  dense fallback up to 1000 unknowns on a zero pivot). Works unless noted.
-  cerqts-logic.patch (after sparse): logic.oms is event-driven: a work queue of
-  gates (Gate.dirty = queued), clock / DFF / switch gate lists, Block.g0/gn,
-  Logic.setExt used by rig.oms. Sent, waiting for a run.
-  cerqts-logic.patch works.
-  cerqts-buses.patch (after logic): no 8-bit limit when wiring a bus (Ctrl+click
-  pin, pin): as many bits as both sides have. Numbered pins are NAME + digits
-  (D3, ADDR12), so wide chips can be grouped. Sent, waiting for a run.
-  cerqts-widths.patch (after buses): register, adder, counter, mux and hex
-  display are 8, 16 or 32 bits (select, Up / Down; width in Part.val). No limit
-  on lamps / displays or shapes on a chip face. Sent, waiting for a run.
-  cerqts-widths compiles.
-  cerqts-key.patch (after widths): Key part (M.KEY, Gates tab), Enter binds a
-  keyboard key (Part.lbl0), works inside chips; bound keys are not shortcuts
-  while running. Gamepad is still a built-in. Sent, waiting for a run.
-  cerqts-keybinds.patch (after key, on 8e36cb1): Button and Switch take a key or
-  Ctrl / Shift / Alt + key (select, Enter; Backspace clears), works inside chips.
-  Stored in Part.lbl0. "Key" is off the palette; old Key parts still load and run.
-  Sent, waiting for a run.
-  NEXT: user to choose. RAM / ROM stay 8 bits wide.
-
-  cerqts-layout.patch (on 706a20d): sources moved into folders; Board, Rig, App
-  and Avr split into included files. No logic changes (pasting the includes back
-  gives the old files exactly). Root logs removed. Sent, waiting for a run.
-  NEXT: build a console as an openable example on cpu8 (screen, gamepad, small
-  game: a dot moved by the buttons), then measure speed. Later: sound driven by
-  logic pins, colour, frame timer.
-
-  cerqts-layout.patch ran.
-  cerqts-pads.patch (after layout): gamepad types (classic, SNES, arcade, D-pad,
-  keypad, player 2; Part.val, Up / Down to change) and a Keyboard block (M.KBD:
-  D0..D7 + DOWN). Sent, waiting for a run.
-  NEXT: console example on cpu8 with a small game.
-
-  cerqts-joystick.patch (after pads): analog Joystick part (M.JOY, 5 pins) and two
-  gamepad types: PS pad (16 buttons + 2 sticks, 8 bits per axis) and one Stick.
-  Sent, waiting for a run.
-  Not done: clicking pad parts inside a made chip's face.
-
-  cerqts-tabs.patch (after joystick): one palette button per gamepad type (Up / Down no
-  longer changes it); sub-project tabs (src/app/tabs.oms, chips/<project>.<tab>.chip).
-  Not compiled. Sent, waiting for a run.
-  NEXT: clickable buttons on a chip face, then the keyboard.
-
-  cerqts-faceclick.patch (on c408082): Button, Switch and Pot can be put on a
-  face (Draw, select, "Show on face" / O) and worked with the mouse while running;
-  parts not shown are inside only. Not compiled. Sent, waiting for a run.
-  User: gamepads will be REMOVED, wire nothing to them. Later, ready-made things
-  (gamepad etc.) must be ordinary projects built from basic parts and wires that
-  can be opened and edited.
-
-  cerqts-facelimits.patch (17 Dec): face parts work without an outline (laid out in
-  a grid, body grows); face controls work while See through; "Show on face" on a
-  chip shows what is on its face, at any depth. Not compiled. Sent, waiting for a run.
-  NEXT: (1) Uno face wrong: it should fit like cpu8 (chips/uno_board.chip);
-  (2) remove the old built-in Arduino, keep only the composite (aggregate) Uno.
-
-  cerqts-gamepads.patch (17 Dec, on b88c243): built-in gamepads (kind 39) and Keyboard
-  (41) REMOVED; old saved ones load as unwired lamps. Replaced by project "gamepads"
-  (examples/gamepads.omni) with sub-projects chips/gamepads.<name>.chip: classic, snes,
-  arcade, dpad, keypad, player2, ps, stick, keyboard. All basic parts (buttons with key
-  bindings, resistors, pots, OR gates), wired to chip pins, clickable on the face.
-  Pads need 5V and GND. PS / stick axes are analog (mouse on pots, no stick keys).
-  Keyboard: letters, digits, Enter, arrows (no Space, Shift or Backspace). Joystick part
-  kept. Not compiled. Sent, waiting for a run.
-
-  cerqts-faceparts.patch (17 Dec, on 399f338): a face control IS the part inside
-  (position derived from the part, like pins; no grid layout). See-through draws the
-  control in place of the inner box. Nine gamepad chips re-laid out so buttons sit
-  where they show (drawn chips, k = 0.25). Not compiled. Sent, waiting for a run.
-
-  cerqts-sticks.patch (17 Dec, on bff0313): the joystick is drawn as a thumbstick
-  and can sit on a chip face (drag it, springs back). PS pad and Stick use real
-  Joystick parts instead of two pots each; their pins are unchanged (the stick
-  SW pin of the joystick is unwired, L3 / R3 / SW stay buttons). The Pot is drawn
-  as a dial and listed as "Dial (pot)". Not compiled. Sent, waiting for a run.
-
-  cerqts-look.patch (17 Dec, on c1ce074): board visuals only. New src/board/look.oms
-  (leads, shadows, resistor colour bands, LED glow, Uno and IC details, pads), edged
-  wires, outline selection, softer grid. Not changed: app UI, look-inside view,
-  drawn chip faces, bus wires. Not compiled. Sent, waiting for a run.
-
-  cerqts-unoface.patch (17 Dec, on 4a50a0d; all earlier patches compile): chips/uno_board.chip
-  has a drawn board face at real size (53.4 x 68.6 mm), D0-D13 right, power and analog left,
-  inner parts inside the outline. Data only, no code change. The composite has no 3V3 pin (built-in does). Sent, waiting for a run.
-  NEXT: after it looks right, remove the built-in Uno (M.UNO) and keep the composite.
-
-  cerqts-boardart.patch (17 Dec, on d907aed): Draw can now make a board look like a real Uno.
-  Shapes gained: 16 colours (0..5 as before; 6 board blue, 7 dark blue, 8 silver, 9 black, 10 gold,
-  11 white, 12 tan, 13 steel, 14 chip grey, 15 orange), corner radius (rectangles, "Corner" button
-  cycles 0/4/8/16/32/64), line width ("Line" button cycles thin/3/5/8/12; applies to outlines, lines,
-  circle rims), text up to 16 characters (Shape.a2 / b2), and "Copy" (a copy 16 units = 2.54 mm to the
-  right). Saved shape is now 14 numbers (old 9 / 10 still load). Palette buttons moved down: Done is at y = 550.
-  chips/uno_board.chip face and art redrawn (data only): blue rounded board, headers with holes, DC jack,
-  regulator, 2 caps, USB-B, reset button, 16U2, ATmega DIP, crystal, LEDs, ICSP, mounting holes, silkscreen.
-  Not compiled. Sent, waiting for a run.
-  STILL MISSING for the photos: text that turns (DIGITAL / ANALOG labels are vertical on the real board),
-  text size, filled polygons (the board's stepped outline, USB / jack shading), a ring in two colours
-  (fill + outline in one shape), send to back / bring to front, drawing the real part bodies (crystal,
-  caps) from the parts themselves instead of by hand.
-  Same patch: the 7 examples that used the built-in Uno (blink, button_serial, buzzer_tone, counter_7seg,
-  oled_checker, pot_dimmer, servo_sweep) now place chips/uno_board.chip (cid 731061814) with their wires
-  remapped (D0..D13 = 0..13, A0..A5 = 14..19, 5V = 20, GND = 21). No 3V3 pin. M.UNO is still in the code.
-  WARNING: rig only runs a TOP-LEVEL M.UNO / M.ATMEGA (sim/rig/wiring.oms:187); an ATMEGA inside a SUB chip
-  is not run yet, so these examples will not run until the rig flattens chips that hold an ATMEGA.
-  Correction: the rig already flattens chips (logic.build puts analog parts found inside chips, such as the
-  ATmega in uno_board, into the flat list), so the nested ATmega may well run. What failed was Code:
-  Board.numberOf counted top-level Uno / ATmega only. Now Board.isChip / holdsChip also count a placed chip
-  with an Uno or ATmega directly inside it, so Code, Build and the "chip n" tag work for uno_board.
-  Untested whether Run drives the pins: check next.
-
-  cerqts-nouno.patch (after codechip; the Uno on uno_board runs sketches, user-confirmed): the built-in Uno is
-  off the palette (Parts tab moved up one slot) and its drawing, size, pin layout, label and help text are
-  removed. M.UNO (kind 0) stays in model.oms so numbers do not move, and the simulator still has its M.UNO
-  branches (rig/wiring, netlist, logic, controls): dead code, remove them in a later patch. Get an Uno from the
-  Chips tab (uno_board). Not compiled. Sent, waiting for a run.
-
-  cerqts-power.patch (17 Dec, on 6c75b46): realistic Uno power path. New parts Power supply (43), Diode (44),
-  USB power (45). The regulator uses IN now (dropout, current limit, input current; spice kind 10). uno_board has
-  pins 22..29 = 3V3, VIN, IOREF, AREF, RESET, GND, GND, JACK (0..21 unchanged), separate power and analog
-  headers in real order, D0..D13 in real order, diode JACK -> VIN, 5 V and 3.3 V regulators, USB that switches
-  off above 6.6 V on VIN, 10 k RESET pull-up. ATmega output, input threshold and ADC reference follow its supply
-  and ADMUX. An old saved regulator with nothing on IN now gives no output. Not compiled. Sent, waiting for a run.
+  1. Fill in the AVR chip: SPI, EEPROM, watchdog, sleep.
+  2. Console on cpu8 as an openable example: screen, buttons, a small game (a dot moved by the
+     buttons), then measure speed. Later: sound from logic pins, colour, frame timer.
+  3. A transistor part (then devices can follow signals through it), or an OLED on a gate-driven bus.
+  4. Clean up: remove the dead M.UNO code (kind 0 stays in model.oms so numbers do not move;
+     branches in rig/wiring, netlist, logic, controls).
+  5. Faster logic core if hand-built machines get slow.

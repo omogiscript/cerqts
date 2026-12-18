@@ -82,7 +82,7 @@ function baseHalfH(k: int, bits: int) => float {
     if (k == M.SEG7) { h = 52.0; }
     if (k == M.OLED) { h = 48.0; }
     if (k == M.STRIP) { h = 22.0; }
-    if (k == M.HC595) { h = 74.0; }
+    if (k == M.HC595) { h = 90.0; }
     if (k == M.LED) { h = 16.0; }
     if (k == M.GND) { h = 16.0; }
     if (k == M.POT) { h = 16.0; }
@@ -115,7 +115,7 @@ function pinDx(k: int, n: int, bits: int) => float {
     if (k == M.SEG7) { dx = -40.0; if (n >= 5) { dx = 40.0; } }
     if (k == M.OLED) { dx = -45.0 + (n as float) * 30.0; }
     if (k == M.STRIP) { dx = -80.0; }
-    if (k == M.HC595) { dx = -32.0; if (n >= 3 && n <= 10) { dx = 32.0; } }
+    if (k == M.HC595) { dx = -32.0; if ((n >= 3 && n <= 10) || n == 15) { dx = 32.0; } }
     if (k == M.ATMEGA) { dx = -24.0; if (n >= 14) { dx = 24.0; } }     // DIP: pins 1..14 down the left, 15..28 up the right
     if (k == M.REG || k == M.USB) { dx = -30.0; if (n == 1) { dx = 0.0; } if (n == 2) { dx = 30.0; } }
     if (k == M.PIN) { dx = 0.0; }          // the part is the connector
@@ -155,6 +155,9 @@ function pinDy(k: int, n: int, bits: int) => float {
         if (n >= 3 && n <= 10) { dy = -63.0 + ((n - 3) as float) * 18.0; }  // Q0..Q7
         if (n == 11) { dy = 18.0; }
         if (n == 12) { dy = 36.0; }
+        if (n == 13) { dy = 54.0; }                                         // OE
+        if (n == 14) { dy = -54.0; }                                        // MR
+        if (n == 15) { dy = 81.0; }                                         // QH'
     }
     if ((k >= M.NAND && k <= M.XOR) || k == M.TRI || k == M.DFF) { dy = 0.0; if (n == 0) { dy = -12.0; } if (n == 1) { dy = 12.0; } }
     if (k == M.RAM) {

@@ -183,7 +183,7 @@ function pins(kind: int) => int {
     if (kind == SEG7) { n = 9; }
     if (kind == OLED) { n = 4; }
     if (kind == STRIP) { n = 3; }
-    if (kind == HC595) { n = 13; }
+    if (kind == HC595) { n = 16; }
     if (kind == ATMEGA) { n = 28; }
     if (kind == REG || kind == USB) { n = 3; }
     if (kind == PIN || kind == CLK || kind == SW || kind == LAMP || kind == KEY) { n = 1; }
@@ -210,7 +210,8 @@ function pins(kind: int) => int {
 // Pot: 0 A, 1 W (wiper), 2 B.   LED, buzzer: 0 +, 1 -.   Servo: 0 SIG, 1 V+, 2 GND.
 // Seven segment: 0..6 a..g, 7 dp, 8 COM (cathode).
 // OLED: 0 VCC, 1 GND, 2 SCL, 3 SDA.   Strip: 0 DIN, 1 5V, 2 GND.
-// 74HC595: 0 SER, 1 SRCLK, 2 RCLK, 3..10 Q0..Q7, 11 VCC, 12 GND.
+// 74HC595: 0 SER, 1 SRCLK, 2 RCLK, 3..10 Q0..Q7, 11 VCC, 12 GND, 13 OE (active low), 14 MR (active low), 15 QH' (serial out).
+//   Pins 13..15 were added later: unwired OE counts as enabled and unwired MR as not clearing, so older projects behave as before.
 function unoName(i: int) => char* {
     let s: char* = "D13";
     if (i == 1) { s = "D12"; } if (i == 2) { s = "D9"; }  if (i == 3) { s = "D8"; }
@@ -238,6 +239,7 @@ function chipName(i: int) => char* {
     if (i == 4) { s = "Q1"; }    if (i == 5) { s = "Q2"; }   if (i == 6) { s = "Q3"; }
     if (i == 7) { s = "Q4"; }    if (i == 8) { s = "Q5"; }   if (i == 9) { s = "Q6"; }
     if (i == 10) { s = "Q7"; }   if (i == 11) { s = "VCC"; } if (i == 12) { s = "GND"; }
+    if (i == 13) { s = "OE"; }   if (i == 14) { s = "MR"; }   if (i == 15) { s = "QH'"; }
     return s;
 }
 

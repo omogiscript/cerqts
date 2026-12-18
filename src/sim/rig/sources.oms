@@ -1,0 +1,312 @@
+// what feeds the devices: finding the source of a device pin, passing pin changes on, and the level check
+    // remember what findSrc found; a logic net that a device listens to is marked so the logic side logs its edges
+    found(part: int, port: int, bit: int, pin: int, hops: int) => bool {
+        this.sPart = part; this.sPort = port; this.sBit = bit; this.sPin = pin; this.sHops = hops;
+        if (part >= P.V_LOGIC && part < P.V_SHIFT && this.lg != nullptr) {
+            let net: int = part - P.V_LOGIC;
+            if (net >= 0 && net < (this.lg.watch.len as int)) { this.lg.watch.data[net] = 1; }
+        }
+        return true;
+    }
+
+    // what drives a device pin: a pin of a running chip, an output of a 74HC595, or a logic net (a gate, flip-flop or block output).
+    // It is looked for on the pin's own net first, then across series resistors, up to 7 of them, never through ground.
+    // true = found; the answer is in sPart (the chip part, or P.V_LOGIC + net, or P.V_SHIFT + shift * 16 + q with q = 8 for QH'),
+    // sPort and sBit (0 for a virtual source), sPin (the chip pin, -1 for a virtual source) and sHops (resistors crossed).
+    findSrc(slot: int) => bool {
+        let nets: int[8];
+        let hops: int[8];
+        let nn: int = 1;
+        let gnd: int = this.nl.groundRoot();
+        nets[0] = this.nl.root(slot);
+        hops[0] = 0;
+        if (nets[0] < 0 || nets[0] == gnd) { return false; }
+        let at: int = 0;
+        while (at < nn) {
+            let r: int = nets[at];
+            for (let u: int = 0; u < this.nparts; u = u + 1) {
+                let k: int = this.kind.data[u];
+                if ((k == M.UNO || k == M.ATMEGA) && this.cpuFor(u) != nullptr) {
+                    for (let p: int = 0; p < M.pins(k); p = p + 1) {
+                        if (M.slotPort(k, p) >= 0 && this.nl.root(u * M.SLOTS + p) == r) { return this.found(u, M.slotPort(k, p), M.slotBit(k, p), p, hops[at]); }
+                    }
+                }
+            }
+            for (let u: int = 0; u < this.nparts; u = u + 1) {
+                if (this.kind.data[u] == M.HC595 && this.dev.data[u] >= 0) {
+                    for (let q: int = 0; q < Q_N; q = q + 1) {
+                        let pin: int = 3 + q;
+                        if (q == 8) { pin = 15; }
+                        if (u * M.SLOTS + pin != slot && this.nl.root(u * M.SLOTS + pin) == r) { return this.found(P.V_SHIFT + this.dev.data[u] * 16 + q, 0, 0, -1, hops[at]); }
+                    }
+                }
+            }
+            if (this.lg != nullptr) {
+                for (let j: int = 0; j < this.lg.brN; j = j + 1) {
+                    if (this.nl.root(this.lg.brSlot.data[j]) == r && this.lg.hasDriver(this.lg.brNet.data[j])) { return this.found(P.V_LOGIC + this.lg.brNet.data[j], 0, 0, -1, hops[at]); }
+                }
+            }
+            for (let u: int = 0; u < this.nparts; u = u + 1) {
+                if (this.kind.data[u] != M.RES || nn >= 8) { continue; }
+                let ra: int = this.nl.root(u * M.SLOTS);
+                let rb: int = this.nl.root(u * M.SLOTS + 1);
+                let other: int = -1;
+                if (ra == r) { other = rb; } else if (rb == r) { other = ra; }
+                if (other < 0 || other == gnd) { continue; }
+                let known: bool = false;
+                for (let j: int = 0; j < nn; j = j + 1) { if (nets[j] == other) { known = true; } }
+                if (!known) { nets[nn] = other; hops[nn] = hops[at] + 1; nn = nn + 1; }
+            }
+            at = at + 1;
+        }
+        return false;
+    }
+
+    // the level of the source findSrc found, right now
+    srcLevel() => bool {
+        if (this.sPart >= P.V_SHIFT) {
+            let n: int = (this.sPart - P.V_SHIFT) / 16;
+            let q: int = (this.sPart - P.V_SHIFT) % 16;
+            let sh: D.Shift* = this.shiftAt(n);
+            if (q == 8) { return ((sh.reg >> 7) & 1) == 1; }
+            return ((sh.out >> q) & 1) == 1;
+        }
+        if (this.sPart >= P.V_LOGIC) { return this.lg != nullptr && this.lg.read(this.sPart - P.V_LOGIC) == 1; }
+        let c: Cpu.Avr* = this.cpuFor(this.sPart);
+        if (c == nullptr || this.sPort < 0) { return false; }
+        return c.pinHigh(this.sPort, this.sBit);
+    }
+
+    // a device pin that reaches a chip pin through series resistors gets its level checked every slice (checkTaps)
+    addTap(slot: int, kind: int, dev: int) => void {
+        if (this.sHops < 1 || P.isVirtual(this.sPart) || this.sPin < 0) { return; }
+        let t: P.Tap* = this.tapAt(this.taps);
+        t.slot = slot; t.src = this.sPart * M.SLOTS + this.sPin; t.kind = kind; t.dev = dev;
+        t.vLo = 0.0; t.vHi = 0.0; t.haveLo = false; t.haveHi = false;
+        this.taps = this.taps + 1;
+    }
+
+    // servos and buzzers follow the edges of whatever drives their signal pin, on any chip, through series resistors
+    attachMeter(part: int) => void {
+        if (!this.findSrc(part * M.SLOTS)) { return; }
+        let m: P.Meter* = this.meterAt(this.meters);
+        m.init(this.sPort, this.sBit);
+        m.part = this.sPart;
+        m.clock = this.chipHz(this.sPart);
+        if (!P.isVirtual(this.sPart)) {
+            let c: Cpu.Avr* = this.cpuFor(this.sPart);
+            if (c == nullptr) { return; }
+            m.seen = c.evCount;
+        }
+        this.addTap(part * M.SLOTS, 0, this.meters);
+        this.meterOf.data[part] = this.meters;
+        this.meters = this.meters + 1;
+    }
+
+    // connect shift registers, strips and displays to what feeds them
+    attachDevices() => void {
+        this.strips = 0; this.oleds = 0;
+        this.taps = this.meterTaps;
+        // every register starts empty before any of them looks at another one's output
+        for (let i: int = 0; i < this.nparts; i = i + 1) {
+            if (this.kind.data[i] == M.HC595 && this.dev.data[i] >= 0) {
+                let s0: D.Shift* = this.shiftAt(this.dev.data[i]);
+                s0.init();
+            }
+        }
+        for (let i: int = 0; i < this.nparts; i = i + 1) {
+            let k: int = this.kind.data[i];
+            let b: int = i * M.SLOTS;
+            if (k == M.HC595 && this.dev.data[i] >= 0) {
+                let n: int = this.dev.data[i];
+                let s: D.Shift* = this.shiftAt(n);
+                if (this.findSrc(b)) {
+                    s.serPart = this.sPart; s.serPort = this.sPort; s.serBit = this.sBit; s.serHigh = this.srcLevel();
+                    this.addTap(b, 2, n);
+                }
+                if (this.findSrc(b + 1)) {
+                    s.clkPart = this.sPart; s.clkPort = this.sPort; s.clkBit = this.sBit;
+                    this.addTap(b + 1, 3, n);
+                }
+                if (this.findSrc(b + 2)) {
+                    s.latPart = this.sPart; s.latPort = this.sPort; s.latBit = this.sBit;
+                    this.addTap(b + 2, 4, n);
+                }
+                // MR from a chip or gate is followed by its edges (so a short pulse counts); otherwise driveShifts reads its voltage
+                if (this.nl.isWired(b + 14) && this.findSrc(b + 14)) {
+                    s.mrPart = this.sPart; s.mrPort = this.sPort; s.mrBit = this.sBit; s.mrLow = !this.srcLevel();
+                    this.addTap(b + 14, 5, n);
+                }
+            }
+            if (k == M.STRIP) {
+                let s: D.Strip* = this.stripAt(this.strips);
+                s.init();
+                if (this.findSrc(b)) {
+                    s.part = this.sPart; s.port = this.sPort; s.bit = this.sBit;
+                    s.hz = this.chipHz(s.part);
+                    this.addTap(b, 1, this.strips);
+                }
+                this.dev.data[i] = this.strips;
+                this.strips = this.strips + 1;
+            }
+            if (k == M.OLED) {
+                // TWI only exists on PC5 (SCL) and PC4 (SDA): Uno slots 21 and 20, ATmega slots 27 and 26 (DIP pins 28 and 27). Both on one chip.
+                if (this.findSrc(b + 2) && !P.isVirtual(this.sPart)) {
+                    let u: int = this.sPart;
+                    let sclPin: int = this.sPin;
+                    if (this.findSrc(b + 3) && this.sPart == u) {
+                        let sdaPin: int = this.sPin;
+                        let scl: int = 21; let sda: int = 20;
+                        if (this.kind.data[u] == M.ATMEGA) { scl = 27; sda = 26; }
+                        let c: Cpu.Avr* = this.cpuFor(u);
+                        if (c != nullptr && sclPin == scl && sdaPin == sda) {
+                            let d: O.Oled* = this.oledAt(this.oleds);
+                            d.init();
+                            d.part = u;
+                            d.seen = c.i2cN;
+                            this.dev.data[i] = this.oleds;
+                            this.oleds = this.oleds + 1;
+                        }
+                    }
+                }
+            }
+        }
+        this.syncEvents();
+    }
+
+    // devices start reading each chip's pin events from now on
+    syncEvents() => void {
+        let c: Cpu.Avr* = &this.sess.cpu;
+        for (let p: int = 0; p < 3; p = p + 1) { this.lv[p] = c.effLevel(p); }
+        this.evSeen = c.evCount;
+        for (let j: int = 0; j < this.sides; j = j + 1) {
+            let s: Side* = this.side.data[j];
+            let sc: Cpu.Avr* = &s.sess.cpu;
+            for (let p: int = 0; p < 3; p = p + 1) { s.lv[p] = sc.effLevel(p); }
+            s.evSeen = sc.evCount;
+        }
+    }
+
+    // one pin change, from a chip (part, port, levels as port values and t in cycles) or from a virtual source (port 0, levels 0 / 1, t in ns).
+    // Every shift register samples first and commits second, so registers in a chain shift together; outputs that changed are passed on.
+    dispatch(part: int, port: int, was: int, now: int, t: i64) => void {
+        if (this.vDepth > 64) { return; }
+        this.vDepth = this.vDepth + 1;
+        for (let i: int = 0; i < this.shifts; i = i + 1) {
+            let s: D.Shift* = this.shift.data[i];
+            s.sample(part, port, was, now);
+        }
+        for (let i: int = 0; i < this.shifts; i = i + 1) {
+            let s: D.Shift* = this.shift.data[i];
+            s.commit();
+        }
+        for (let i: int = 0; i < this.shifts; i = i + 1) {
+            let s: D.Shift* = this.shift.data[i];
+            let ch: int = s.take();
+            if (ch != 0) { this.shiftOut(i, ch, t); }
+        }
+        for (let i: int = 0; i < this.strips; i = i + 1) {
+            let s: D.Strip* = this.strip.data[i];
+            s.edge(part, port, was, now, t);
+        }
+        if (P.isVirtual(part)) {
+            for (let m: int = 0; m < this.meters; m = m + 1) {
+                let mm: P.Meter* = this.meter.data[m];
+                if (mm.part == part) { mm.feed(t, now == 1); }
+            }
+        }
+        this.vDepth = this.vDepth - 1;
+    }
+
+    // outputs of 74HC595 n that changed (bit q = Qq, bit 8 = QH') become edges for whatever listens to them
+    shiftOut(n: int, ch: int, t: i64) => void {
+        let s: D.Shift* = this.shift.data[n];
+        for (let q: int = 0; q < Q_N; q = q + 1) {
+            if ((ch & (1 << q)) != 0) {
+                let now: int = (s.out >> q) & 1;
+                if (q == 8) { now = (s.reg >> 7) & 1; }
+                this.dispatch(P.V_SHIFT + n * 16 + q, 0, 1 - now, now, t);
+            }
+        }
+    }
+
+    // give the pin changes a chip made since `seen` to the devices that listen to it; returns the new count
+    decodeChip(c: Cpu.Avr*, part: int, seen: i64, lv: int*) => i64 {
+        let n: i64 = seen;
+        if (c.evCount - n > 4096) { n = c.evCount - 4096; }
+        while (n < c.evCount) {
+            let port: int = c.evPort(n);
+            let now: int = c.evLevel(n);
+            let was: int = lv[port];
+            let t: i64 = c.evTime(n);
+            lv[port] = now;
+            n = n + 1;
+            this.dispatch(part, port, was, now, t);
+        }
+        return n;
+    }
+
+    // feed the pin changes of the last slice, from every running chip, to the parts that decode them
+    decode() => void {
+        this.evSeen = this.decodeChip(&this.sess.cpu, this.chip, this.evSeen, &this.lv as int*);
+        for (let j: int = 0; j < this.sides; j = j + 1) {
+            let s: Side* = this.side.data[j];
+            if (s.live && s.sess.running) { s.evSeen = this.decodeChip(&s.sess.cpu, s.part, s.evSeen, &s.lv as int*); }
+        }
+    }
+
+    // the changes the logic made to the nets that devices listen to, in the slice that just ran
+    decodeLogic() => void {
+        if (this.lg == nullptr) { return; }
+        for (let e: int = 0; e < (this.lg.eNet.len as int); e = e + 1) {
+            let now: int = this.lg.eV.data[e];
+            this.dispatch(P.V_LOGIC + this.lg.eNet.data[e], 0, 1 - now, now, this.lg.eT.data[e]);
+        }
+    }
+
+    // A device pin behind series resistors only sees a logic level if the divider lets it. The solver voltage at the pin, with the
+    // source known to be high or low (or its duty, since the network is linear), says what level the pin reaches.
+    checkTaps() => void {
+        for (let n: int = 0; n < this.taps; n = n + 1) {
+            let t: P.Tap* = this.tap.data[n];
+            let u: int = t.src / M.SLOTS;
+            let p: int = t.src % M.SLOTS;
+            let d: double = -1.0;
+            if (u == this.chip) { d = this.duty[p]; }
+            else {
+                for (let j: int = 0; j < this.sides; j = j + 1) {
+                    let s: Side* = this.side.data[j];
+                    if (s.part == u) { d = s.duty[p]; }
+                }
+            }
+            if (d < 0.0) { continue; }
+            let v: double = this.vAt(t.slot);
+            if (d < 0.02) { t.vLo = v; t.haveLo = true; }
+            else if (d > 0.98) { t.vHi = v; t.haveHi = true; }
+            else {
+                let base: double = 0.0;
+                if (t.haveLo) { base = t.vLo; }
+                t.vHi = base + (v - base) / d;
+                t.haveHi = true;
+            }
+            let half: double = this.supplyOf(u, this.kind.data[u]) * 0.5;
+            let ok: bool = true;
+            if (t.haveHi && t.vHi <= half) { ok = false; }
+            if (t.haveLo && t.vLo >= half) { ok = false; }
+            this.applyTap(t, !ok);
+        }
+    }
+
+    // tell the device behind a tap whether its input is cut off
+    applyTap(t: P.Tap*, cut: bool) => void {
+        if (t.kind == 0) { let m: P.Meter* = this.meter.data[t.dev]; m.cut = cut; }
+        else if (t.kind == 1) { let g: D.Strip* = this.strip.data[t.dev]; g.cut = cut; }
+        else {
+            let s: D.Shift* = this.shift.data[t.dev];
+            if (t.kind == 2) { s.serCut = cut; }
+            else if (t.kind == 3) { s.clkCut = cut; }
+            else if (t.kind == 4) { s.latCut = cut; }
+            else { s.mrCut = cut; }
+        }
+    }
+

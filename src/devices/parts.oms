@@ -1,21 +1,55 @@
 // Parts that watch MCU pins: a pulse meter (used by the servo and buzzer) and the S2 demo firmware.
 module Cpu = import "avr/cpu.oms";
 
+// Where a device input gets its edges from. A chip pin is the chip's part index. Anything else is a "virtual" source with a
+// code at or above V_LOGIC; its edges carry the simulated time in ns, so a device watching one uses a 1 GHz clock.
+const V_LOGIC: int = 1000000000;     // V_LOGIC + n = logic net n (a gate, flip-flop or block output)
+const V_SHIFT: int = 1500000000;     // V_SHIFT + n * 16 + q = output q of 74HC595 n (0..7 = Q0..Q7, 8 = QH')
+
+function isVirtual(part: int) => bool { return part >= V_LOGIC; }
+
+// the level check of one device input that reaches its source through series resistors
+struct Tap {
+    slot: int;                   // the device pin (part * SLOTS + pin)
+    src: int;                    // the chip pin that drives it (part * SLOTS + pin)
+    kind: int;                   // 0 meter, 1 strip, 2 shift SER, 3 shift SRCLK, 4 shift RCLK, 5 shift MR
+    dev: int;                    // index in that device's pool
+    vLo: double;                 // voltage at the device pin while the source is low
+    vHi: double;                 // voltage at the device pin while the source is high
+    haveLo: bool;
+    haveHi: bool;
+}
+
 struct Meter {
+    part: int = -1;              // the chip part it watches, or a virtual source code (set by the rig)
     port: int = 0;
     bit: int = 0;
     seen: i64 = 0;
     rise: i64 = -1;
-    width: i64 = 0;              // cycles high, last pulse
+    width: i64 = 0;              // cycles high, last pulse (ns for a virtual source)
     period: i64 = 0;             // cycles between rising edges
     level: bool = false;
-    clock: i64 = 16000000;       // chip clock in Hz; the rig sets it from the chip
+    cut: bool = false;           // the level check says the pin never reaches a logic level: edges are ignored
+    clock: i64 = 16000000;       // chip clock in Hz; the rig sets it from the chip (1 GHz for a virtual source)
 
     init(port: int, bit: int) => void {
         this.port = port; this.bit = bit;
         this.seen = 0; this.rise = -1; this.width = 0; this.period = 0; this.level = false;
+        this.cut = false;
     }
 
+    // one edge at time t
+    feed(t: i64, high: bool) => void {
+        if (high == this.level) { return; }
+        this.level = high;
+        if (this.cut) { this.rise = -1; return; }
+        if (high) {
+            if (this.rise >= 0) { this.period = t - this.rise; }
+            this.rise = t;
+        } else if (this.rise >= 0) { this.width = t - this.rise; }
+    }
+
+    // the pin events of a chip
     update(c: Cpu.Avr*) => void {
         if (c.evCount - this.seen > 4096) { this.seen = c.evCount - 4096; this.rise = -1; }
         while (this.seen < c.evCount) {
@@ -23,20 +57,15 @@ struct Meter {
             this.seen = this.seen + 1;
             if (c.evPort(i) != this.port) { continue; }
             let high: bool = (c.evLevel(i) & (1 << this.bit)) != 0;
-            if (high == this.level) { continue; }
-            this.level = high;
-            let t: i64 = c.evTime(i);
-            if (high) {
-                if (this.rise >= 0) { this.period = t - this.rise; }
-                this.rise = t;
-            } else if (this.rise >= 0) { this.width = t - this.rise; }
+            this.feed(c.evTime(i), high);
         }
     }
 
-    active(c: Cpu.Avr*) => bool { return this.rise >= 0 && c.cycles - this.rise < this.clock / 10; }
+    // now = the chip's cycle count, or the simulated ns for a virtual source
+    active(now: i64) => bool { return this.rise >= 0 && now - this.rise < this.clock / 10; }
 
-    hertz(c: Cpu.Avr*) => int {
-        if (!this.active(c) || this.period <= 0) { return 0; }
+    hertz(now: i64) => int {
+        if (!this.active(now) || this.period <= 0) { return 0; }
         return (this.clock / this.period) as int;
     }
 

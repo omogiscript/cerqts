@@ -21,9 +21,11 @@ module CMem = import "standard/1/c/mem.oms";
 
 const DEFAULT_CLOCK: i64 = 16000000;    // Hz; the Uno crystal. A bare chip takes it from its XTAL net or the 8 MHz internal oscillator
 const SCOPE_N: int = 300;
+const Q_N: int = 9;                     // solver drivers per 74HC595: Q0..Q7 and QH'
+const VIRT_HZ: i64 = 1000000000;          // clock of a virtual source: its edges are stamped in ns
 
 // an extra AVR chip: its own core and program, on the same circuit and the same time.
-// Devices that decode pin edges stay with the first chip.
+// Devices (servo, buzzer, OLED, strip, 74HC595) work with any chip: each one names the chip part it listens to.
 struct Side {
     sess: Sess.Session;
     part: int = -1;
@@ -38,6 +40,9 @@ struct Side {
     pinNode: int[32];
     hiPrev: i64[32];
     lastIn: int[32];
+    duty: double[32];            // per pin: share of the last slice it was driven high, -1 = not an output
+    evSeen: i64 = 0;             // pin events already given to the devices
+    lv: int[3];                  // port levels as of the last event given to the devices
 }
 
 struct Rig {
@@ -67,7 +72,7 @@ struct Rig {
     shifts: int = 0;
     strips: int = 0;
     oleds: int = 0;
-    qI: L.List<int>;             // 74HC595 output drivers, chip * 8 + n
+    qI: L.List<int>;             // 74HC595 output drivers, shift * Q_N + q (q = 8 is QH')
     qR: L.List<int>;
     lv: int[3];                  // port levels as of the last event decoded
     evSeen: i64 = 0;
@@ -76,6 +81,7 @@ struct Rig {
     pinNode: int[32];            // per Uno pin slot: solver node, -1 = pin not wired
     hiPrev: i64[32];
     lastIn: int[32];
+    duty: double[32];            // per Uno pin slot: share of the last slice it was driven high, -1 = not an output
     ledAcc: L.List<double>;
     ledLvl: L.List<double>;         // 0..1 brightness over the last frame
     nparts: int = 0;
@@ -100,10 +106,20 @@ struct Rig {
     brR: L.List<int>;
     side: L.List<Side*>;         // the AVR chips beyond the first
     sides: int = 0;
+    tap: L.List<P.Tap*>;         // level checks of device inputs that reach their source through series resistors
+    taps: int = 0;
+    meterTaps: int = 0;          // how many of them belong to servos and buzzers (the rest are redone by attachDevices)
+    vDepth: int = 0;             // nesting of dispatch(), so a ring of 74HC595s cannot run away
+    sPart: int = -1;             // result of findSrc: the chip part, or the virtual source code
+    sPort: int = -1;
+    sBit: int = 0;
+    sPin: int = -1;              // the chip pin (slot of that chip), -1 for a virtual source
+    sHops: int = 0;              // series resistors between the device pin and the source
     hexPath: char[128];          // the first chip's HEX file, empty = built-in demo
     base: char[128];             // projects/<name>.hex, whether or not that file exists
 
     include "rig/access.oms"
     include "rig/wiring.oms"
+    include "rig/sources.oms"
     include "rig/step.oms"
 }
