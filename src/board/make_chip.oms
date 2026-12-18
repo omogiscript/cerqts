@@ -81,40 +81,27 @@
         this.askMake = false;
         let pins: int = this.pinParts();
         if (pins == 0 || pins > M.SLOTS) { let done: bool = this.makeChip(this.makeName); return; }   // it explains what is wrong
-        this.snapshot();
         let box: float[4];
         let outlined: bool = this.artBounds(&box as float*);
-        let controls: bool = this.art.spots.len > 0;
-        if (!outlined && controls) { this.partBounds(&box as float*); }
-        if (outlined || controls) { this.faceFromArt(asBoard, pins, &box as float*); }
-        else {
-            if (this.face.placed) { F.reset(&this.face); }        // the outline was removed
-            let drawn: bool = this.face.shapes.len > 0;
-            if (asBoard) {
-                F.ensure(&this.face, pins);
-                let w: float = this.boardMin(false);
-                let h: float = this.boardMin(true);
-                if (drawn && this.face.w > w) { w = this.face.w; }
-                if (drawn && this.face.h > h) { h = this.face.h; }
-                F.resize(&this.face, w, h);
-            } else if (!this.face.on || (!drawn && (this.face.board || this.face.pins != pins || this.face.spots.len > 0))) {
-                F.makeDip(&this.face, pins);
-            } else {
-                F.ensure(&this.face, pins);
+        if (outlined) {
+            // the face IS the circuit: one transform, the Chip pin parts are the face pins. So nothing may sit outside the outline
+            let stray: int = this.strayCount(&box as float*);
+            if (stray > 0) {
+                Io.snprintf(&this.makeNote as char*, 160, "%d parts or pins are outside the outline. Move them in or enlarge the outline: the face is the circuit", stray);
+                this.note = &this.makeNote as char*;
+                return;
             }
-            this.face.board = asBoard;
-            this.face.spots.clear();
-        }
+        } else { this.partBounds(&box as float*); }
+        this.snapshot();
+        this.faceFromArt(asBoard, pins, &box as float*);
         if (!this.makeChip(this.makeName)) { return; }
         let loose: int = this.noSizeCount();
         let over: int = this.overlapCount();
         let kind: char* = "Chip";
         if (asBoard) { kind = "Board"; }
         if (!asBoard) { loose = 0; over = 0; }
-        let out: int = 0;
-        if (asBoard && outlined) { out = this.outsideCount(&box as float*); }
-        Io.snprintf(&this.makeNote as char*, 160, "%s saved, %.1f x %.1f mm. No real size: %d. Overlaps: %d. Outside the outline: %d",
-                    kind, ((this.face.w * 2.0) / M.UNITS_PER_MM) as double, ((this.face.h * 2.0) / M.UNITS_PER_MM) as double, loose, over, out);
+        Io.snprintf(&this.makeNote as char*, 160, "%s saved, %.1f x %.1f mm. No real size: %d. Overlaps: %d",
+                    kind, ((this.face.w * 2.0) / M.UNITS_PER_MM) as double, ((this.face.h * 2.0) / M.UNITS_PER_MM) as double, loose, over);
         this.note = &this.makeNote as char*;
     }
 

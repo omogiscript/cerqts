@@ -79,7 +79,7 @@ Next step for you: commit and push these. Nothing is waiting for a run.
 4. USING THE APP
 
 Make a chip: build the circuit, add "Chip pin" parts (Enter names one), press "Make chip"
-(asks Board or Chip). Pick it from the Chips tab in another project. Editing a chip means
+(asks Board or Chip). Pick it from the Chips tab in another project. The face is always derived from the circuit (one transform): the Chip pin parts ARE the face pins, so see-through shows the same pins inside and outside. With no outline drawn, the face is a box round the circuit; with one, parts or pins outside it stop Make chip. Chips made before this (unplaced face) stay solid and cannot be seen through until Make chip is pressed again. Editing a chip means
 editing the project it was made from and pressing Make chip again. Chips are found by file
 name; renaming a .chip breaks projects using it. Sub-project tabs: chips/<project>.<tab>.chip.
 
@@ -149,7 +149,8 @@ Strip: 8 WS2812 pixels, no DOUT. Devices draw no current. Pools are growable lis
   incomplete. USART assumes 8N1.
 - Bare ATmega: RESET and PB6 / PB7 not usable as GPIO; any wiring change power-cycles it.
 - RAM / ROM are 8 bits wide.
-- Chip faces: only parts placed directly in a chip can show on its face. Shape text does not
+- Home lists at most 64 projects and 64 examples (MAX_PROJECTS in app/app.oms = ROWS in app/home.oms; also the array sizes in both). More are not shown.
+- Chip faces: only parts placed directly in a chip can show on its face. See-through needs a face made from its circuit. Shape text does not
   scale or rotate. Deleting a Chip pin shifts later pins on the face. Missing for the Uno art:
   turning text, text size, filled polygons, two-colour rings, send to back / front.
 - Look-inside is read-only, draws no bus grouping, and shows animated analog parts as boxes.
@@ -166,7 +167,7 @@ Strip: 8 WS2812 pixels, no DOUT. Devices draw no current. Pools are growable lis
 7. WHAT NEXT (user to choose)
 
   1. Fill in the AVR chip: SPI, EEPROM, watchdog, sleep.
-  2. Console: first part DONE as examples/console (chip chips/gamecpu.chip: 4 button inputs with
+  2. Console: first part DONE as examples/console (chip chips/console.gamecpu.chip, the gamecpu tab of the console project, made by console-tools/gen.py with a drawn outline and a derived face: 4 button inputs with
      per-loop latches, conditional opcode bits, X/Y registers, screen pins; see examples/console.md).
      It is a new chip, not cpu8, because cpu8 has no inputs and no conditional instructions.
      Checked only against a Python model of sim/logic.oms rules, NOT yet run in the app.

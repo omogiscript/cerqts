@@ -10,7 +10,7 @@ To change the speed, select the clock and press Up or Down.
 
 | Part | Job |
 |------|-----|
-| **gamecpu** | The processor, a chip in `chips/gamecpu.chip`. Select it and press Enter to look inside. |
+| **gamecpu** | The processor, a chip in `chips/console.gamecpu.chip`, the `gamecpu` tab of the console project (open the tab to edit it, press Make chip to save it). Select it and press Enter to look inside, or See through. |
 | **Clock** | 600 Hz. One instruction per tick. |
 | **Right, Left, Down, Up** | Key parts, bound to the arrow keys. Click one with the mouse to press it. |
 | **Screen 64** | Takes X, Y, a shade and a write pulse straight from the chip. |

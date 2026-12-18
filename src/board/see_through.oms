@@ -18,6 +18,11 @@
     // V: switch the selected chip between solid and see-through
     toggleSee() => void {
         if (this.sel < 0 || this.sel >= (this.parts.len as int) || this.parts.data[this.sel].kind != M.SUB) { return; }
+        let def: Ch.ChipDef* = this.lib.find(this.parts.data[this.sel].cid);
+        if (def != nullptr && this.parts.data[this.sel].see == 0.0 && !(def.face.on && def.face.placed && def.face.k > 0.0)) {
+            this.note = "Open this chip's project and press Make chip again: its face then follows its circuit and it can be seen through";
+            return;
+        }
         this.snapshot();
         if (this.parts.data[this.sel].see > 0.0) { this.parts.data[this.sel].see = 0.0; }
         else { this.parts.data[this.sel].see = 1.0; }
@@ -53,28 +58,11 @@
         let cy: float = 0.0;
         this.inRot = rot;
         this.inReal = d.face.on && d.face.board;
-        if (this.inReal) {
-            let mid: float[2];
-            this.boardCentre(d, &mid as float*);
-            cx = mid[0]; cy = mid[1];
-            this.inZoom = this.zoom;
-        } else if (d.face.on && d.face.placed && d.face.k > 0.0) {   // drawn chip: same transform as its face
-            cx = d.face.ox; cy = d.face.oy;
-            this.inZoom = this.zoom * d.face.k;
-        } else {
-            let b: float[4];
-            this.inBounds(d, &b as float*);
-            cx = (b[0] + b[2]) * 0.5; cy = (b[1] + b[3]) * 0.5;
-            let bw: float = b[2] - b[0];
-            let bh: float = b[3] - b[1];
-            if (rot % 2 == 1) { let t: float = bw; bw = bh; bh = t; }
-            let margin: float = 0.86;
-            if (d.face.on && F.isRound(&d.face)) { margin = 0.68; }
-            let iz: float = this.halfW(i) * 2.0 * margin / bw;
-            let tz: float = this.halfH(i) * 2.0 * margin / bh;
-            if (tz < iz) { iz = tz; }
-            this.inZoom = iz * this.zoom;
-        }
+        // one transform only: the face's own (ox, oy, k). The Chip pin parts ARE the face pins, so inside and
+        // outside pins are the same pins. A face that is not derived from its circuit is never drawn through.
+        if (!d.face.on || !d.face.placed || d.face.k <= 0.0) { return; }
+        cx = d.face.ox; cy = d.face.oy;
+        this.inZoom = this.zoom * d.face.k;
         this.inPanX = this.sx(this.parts.data[i].x) - F.turnX(cx, cy, rot) * this.inZoom;
         this.inPanY = this.sy(this.parts.data[i].y) - F.turnY(cx, cy, rot) * this.inZoom;
         this.drawInside(win, pen, d, i, true);

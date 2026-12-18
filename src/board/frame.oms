@@ -81,7 +81,10 @@
                 if (d != nullptr && d.face.on && d.face.shapes.len > 0) { shaped = d; }
             }
             let seen: Ch.ChipDef* = nullptr;         // a see-through chip shows its circuit instead of a solid body
-            if (k == M.SUB && this.parts.data[i].see > 0.0) { seen = this.lib.find(this.parts.data[i].cid); }
+            if (k == M.SUB && this.parts.data[i].see > 0.0) {
+                seen = this.lib.find(this.parts.data[i].cid);
+                if (seen != nullptr && !(seen.face.on && seen.face.placed && seen.face.k > 0.0)) { seen = nullptr; }   // old face: solid until Make chip is pressed again
+            }
             if (seen != nullptr) {
                 if (shaped == nullptr) {
                     let back: u32 = 0x20222690;

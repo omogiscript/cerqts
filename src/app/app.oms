@@ -18,7 +18,7 @@ module Proc = import "standard/1/Process.oms";
 module Time = import "standard/1/Time.oms";
 
 
-const MAX_PROJECTS: int = 12;
+const MAX_PROJECTS: int = 64;
 const NAME_LEN: int = 48;
 
 // width a button needs so its label is not clipped
@@ -29,7 +29,7 @@ function fitW(pen: C.Pen2D*, label: char*, min: float) => float {
 }
 
 struct App {
-    names: char[576];            // MAX_PROJECTS * NAME_LEN
+    names: char[3072];           // MAX_PROJECTS * NAME_LEN
     count: int = 0;
     typed: char[48];             // new project name
     len: int = 0;
@@ -43,7 +43,7 @@ struct App {
     build: Sk.Builder;
     editor: Ed.Editor;
     menu: Hm.Home;
-    exNames: char[576];          // example projects in examples/, same layout as names
+    exNames: char[3072];          // example projects in examples/, same layout as names
     exCount: int = 0;
     setup: Hs.Setup;
     canBuild: bool = true;       // false on platforms that cannot run a compiler

@@ -1,4 +1,4 @@
-# Generates chips/gamecpu.chip and examples/console.* for cerqts
+# Generates chips/console.gamecpu.chip and examples/console.* for cerqts
 import json, os, sys
 import os
 ROOT = os.environ.get('CERQTS', '/home/claude/cerqts')
@@ -7,6 +7,7 @@ def pack(s):                      # up to 8 chars -> (lbl0, lbl1), little endian
     b = [ord(c) for c in s] + [0]*8
     w = lambda o: b[o] | b[o+1] << 8 | b[o+2] << 16 | b[o+3] << 24
     return w(0), w(4)
+CHIP = 'console.gamecpu'          # a tab of the console project: chips/console.gamecpu.chip
 def nameHash(s):
     h = 7
     for c in s: h = (h*31 + ord(c)) & 2147483647
@@ -75,20 +76,35 @@ def chip():
         w('regX', 10+i, 'out_X%d' % i, 0); w('regY', 10+i, 'out_Y%d' % i, 0)
     w('romA', 15, 'out_C0', 0); w('romA', 16, 'out_C1', 0)
     w('we', 2, 'out_WE', 0)
-    # face: plain box, inputs left, outputs right
-    pins = [[-120, -32 + 16*i] for i in range(5)] + [[120, -112 + 16*i] for i in range(15)]
+    # face: drawn on the workspace as an outline round the circuit (the app's \"art\"), then derived from it exactly
+    # as Board.faceFromArt does, so the Chip pin parts ARE the face pins and see-through needs no second set
+    pinp = [q for q in c.parts if q[0] == PIN]
+    x0, x1 = min(q[1] for q in pinp), max(q[1] for q in pinp)       # pins sit on the left and right edges
+    y0, y1 = min(q[2] for q in c.parts) - 60, max(q[2] for q in c.parts) + 60
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    near2 = min((p[1]-q[1])**2 + (p[2]-q[2])**2 for i, p in enumerate(pinp) for q in pinp[i+1:] if p != q)
+    s = 16.0 / near2 ** 0.5 if near2 > 256 else 1.0                  # closest pins end up 2.54 mm apart
     a, b = pack('gamecpu')
     xa, _ = pack('X'); ya, _ = pack('Y')
-    face = {'w': 120, 'h': 124, 'pins': pins,
-            'shapes': [[0, -120, -124, 240, 248, 0, 0, 3, 0, 0], [3, 0, -88, 0, 0, a, b, 4, 0, 0],
-                       [3, -48, -24, 0, 0, xa, 0, 5, 0, 0], [3, -48, 24, 0, 0, ya, 0, 5, 0, 0]],
-            'spots': [[c.names['hexX'], 12, -24], [c.names['hexY'], 12, 24]]}
-    return {'version': 3, 'panX': 500, 'panY': 420, 'zoom': 0.5, 'parts': c.parts, 'wires': c.wires, 'face': face}, c
+    hx, hy = c.parts[c.names['hexX']], c.parts[c.names['hexY']]
+    art_shapes = [[0, x0, y0, x1 - x0, y1 - y0, 0, 0, 3, 0, 0], [3, cx, y0 + 40, 0, 0, a, b, 4, 0, 0],
+                  [3, hx[1] - 90, hx[2], 0, 0, xa, 0, 5, 0, 0], [3, hy[1] - 90, hy[2], 0, 0, ya, 0, 5, 0, 0]]
+    spot_parts = [c.names['hexX'], c.names['hexY']]
+    art = {'w': 44, 'h': 40, 'pins': [], 'shapes': art_shapes, 'spots': [[i, 0, 0] for i in spot_parts]}
+    shapes = []
+    for sh in art_shapes:
+        q = list(sh); q[1] = (q[1] - cx) * s; q[2] = (q[2] - cy) * s
+        if q[0] != 3: q[3] *= s; q[4] *= s
+        shapes.append(q)
+    face = {'placed': 1, 'ox': cx, 'oy': cy, 'k': s, 'w': (x1 - x0) / 2 * s, 'h': (y1 - y0) / 2 * s,
+            'pins': [[(q[1] - cx) * s, (q[2] - cy) * s] for q in pinp], 'shapes': shapes,
+            'spots': [[i, (c.parts[i][1] - cx) * s, (c.parts[i][2] - cy) * s] for i in spot_parts]}
+    return {'version': 3, 'panX': 500, 'panY': 420, 'zoom': 0.5, 'parts': c.parts, 'wires': c.wires, 'face': face, 'art': art}, c
 
 def example():
     e = B()
     e.add('clk', CLK, -400, -160, 600)
-    e.add('cpu', SUB, -100, 0, 0, nameHash('gamecpu'))
+    e.add('cpu', SUB, -100, 0, 0, nameHash(CHIP))
     e.add('scr', SCREEN, 300, 0)
     for i, (n, code) in enumerate((('R', 262), ('L', 263), ('D', 264), ('U', 265))):
         e.add('k'+n, KEY, -400, -60 + 60*i, 0, 0, code)
@@ -203,7 +219,7 @@ def assemble(src):
 
 if __name__ == '__main__':
     c, _ = chip()
-    json.dump(c, open(ROOT + '/chips/gamecpu.chip', 'w'), separators=(',', ':'))
+    json.dump(c, open(ROOT + '/chips/' + CHIP + '.chip', 'w'), separators=(',', ':'))
     json.dump(example(), open(ROOT + '/examples/console.omni', 'w'), separators=(',', ':'))
     open(ROOT + '/examples/console.asm', 'w').write(ASM)
     open(ROOT + '/examples/console.bin', 'wb').write(assemble(ASM))

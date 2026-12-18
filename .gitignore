@@ -5,7 +5,7 @@
 projects/
 chips/*
 !chips/cpu8.chip
-!chips/gamecpu.chip
+!chips/console.*.chip
 !chips/gamepads.*.chip
 tools/
 src/build/

@@ -3,7 +3,7 @@
 module C = import "standard/1/Canvas.oms";
 module UI = import "standard/1/Ui.oms";
 
-const ROWS: int = 12;      // same as MAX_PROJECTS in app.oms
+const ROWS: int = 64;      // same as MAX_PROJECTS in app.oms
 const NAMES: int = 48;     // same as NAME_LEN
 
 const H_NONE: int = 0;
@@ -20,10 +20,10 @@ struct Home {
     create: UI.Node*;
     message: UI.Node*;
     none: UI.Node*;
-    lines: UI.Node*[12];
-    open: UI.Node*[12];
-    del: UI.Node*[12];
-    ex: UI.Node*[12];
+    lines: UI.Node*[64];
+    open: UI.Node*[64];
+    del: UI.Node*[64];
+    ex: UI.Node*[64];
     row: int = 0;                // which entry the last action was about
 
     build(win: C.Win*) => void {

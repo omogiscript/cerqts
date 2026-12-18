@@ -119,6 +119,17 @@
         return n;
     }
 
+    // parts, Chip pins included, whose middle is not inside the outline
+    strayCount(box: float*) => int {
+        let n: int = 0;
+        for (let i: int = 0; i < (this.parts.len as int); i = i + 1) {
+            let x: float = this.parts.data[i].x;
+            let y: float = this.parts.data[i].y;
+            if (x < box[0] || x > box[2] || y < box[1] || y > box[3]) { n = n + 1; }
+        }
+        return n;
+    }
+
     spotAt(part: int) => int {
         let at: int = -1;
         for (let i: u64 = 0; i < this.art.spots.len; i = i + 1) { if (this.art.spots.data[i].part == part) { at = i as int; } }

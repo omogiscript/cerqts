@@ -64,3 +64,5 @@
 - USART timing assumes 8N1.
 - Serial: T sends one typed line plus a newline (ASCII only); sent text is not echoed in the monitor.
 - The solver still has the fixed limits (160 elements, 48 unknowns); the editor allows 40 nets and 128 parts and warns past them.
+
+- Chips made before the single-transform face (no "placed" in the .chip face) cannot be seen through; press Make chip again.
