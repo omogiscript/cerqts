@@ -46,7 +46,7 @@ Repo: github.com/omogiscript/cerqts (public)      Local folder: C:\dev\cerqts
 
 2. STATE
 
-Last commit on GitHub: 8e2f07f "console work". Everything up to the one-pin face, the 64-entry home lists and
+Last commit seen on GitHub: 22e1ae4 "console update" (the handoff said 8e2f07f; console-tools and examples/console.* are in it). Everything up to the one-pin face, the 64-entry home lists and
 the console.gamecpu tab is committed. On top of it, in cerqts-safety.patch (not compiled yet):
   loop guard    a chip cannot contain itself, directly or through other chips (placing, pasting, Make chip).
   leave prompt  Save / Don't save / Cancel before Home or the title-bar cross when something is unsaved.
@@ -182,6 +182,17 @@ Strip: 8 WS2812 pixels, no DOUT. Devices draw no current. Pools are growable lis
      (called from gen.py; gen.py now writes the chip only with --chip, because the committed chip differs from what gen.py makes).
      PLOT draws at the old X,Y and then the adds happen; the argument is step and shade at once (shade = low 2 bits).
      Checked only on console-tools/sim.py (exact picture after 30 random key holds, never without a dark pixel), NOT yet run in the app.
+     CONSOLE2 (dodge) and CONSOLE3 (chase) ADDED in console2.patch and console3.patch (the second applies on top of the first). Files: examples/console{2,3}.{omni,asm,bin,md},
+     chips/console{2,3}.gamecpu.chip (modified clones of gamecpu; console is untouched). 16-bit program counter, 4-byte instruction (ext, opcode, argument, condition; four ROM
+     lanes at 24576, 0, 8192, 16384 of one .bin), four sprites (player + 3 mobs) with one shared X and Y adder, a SEL register, a hit detector (3x3 boxes touching, mod 64),
+     four flags per mob, a compare-with-constant (EQ) and a flag-and-compare test (FEQ). Level 2 mobs: two walk round a box (one flag of four set = the way they go, so one
+     axis at a time) and one bounces diagonally. Level 3 adds chase comparators (reusing the hit detector's differences) and a flag toggle; its chaser steps one axis at a time every
+     other frame. Hit = JUMP_HIT to a routine that puts the player (and the chaser) back. Built by console-tools/gen2.py + program2.py (shared parts and helpers from gen.py;
+     gen2.py writes a chip only when it is missing or with --chip). The face is sized from the pins only (the first patch drew it round the whole layout, 840x1230).
+     Checked ONLY on console-tools/sim.py, NOT yet run in the app: 2,000 random frames per level (4,000 in all) matched a sprite-level model on the whole 64x64 screen, all registers and flags
+     (118 hits), and the hit detector was swept over 1,815 boundary cases. console-tools/sim.py was rewritten (ordered once, compiled to one function, 16/32-bit blocks, mux);
+     on console it gives the same result as the old model. Untested in the app: speed at 3000 Hz (lower the clock if slow), the look of the faces.
+     Next: a score, more mobs, sound.
      Next for the console: RULES (user chose "looks first, then rules"): walls, collision, a goal or score. The chip has no compare or
      conditional jump yet, so rules need new hardware. Also still to do: run it in the app and measure speed; sound, colour, frame timer.
   3. A transistor part (then devices can follow signals through it), or an OLED on a gate-driven bus.
