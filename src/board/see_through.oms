@@ -15,12 +15,32 @@
         }
     }
 
+    // true when a part's middle lies outside the chip's face once the circuit is scaled by face.k. Seen through,
+    // such a chip would paint over its neighbours, so it is drawn solid instead. A chip made with Make chip
+    // cannot do this (finishChip refuses stray parts); one written by another tool can
+    spills(d: Ch.ChipDef*) => bool {
+        let k: float = d.face.k;
+        let out: bool = false;
+        for (let j: int = 0; j < (d.parts.len as int); j = j + 1) {
+            let dx: float = (d.parts.data[j].x - d.face.ox) * k;
+            let dy: float = (d.parts.data[j].y - d.face.oy) * k;
+            if (dx < 0.0) { dx = 0.0 - dx; }
+            if (dy < 0.0) { dy = 0.0 - dy; }
+            if (dx > d.face.w + 1.0 || dy > d.face.h + 1.0) { out = true; }
+        }
+        return out;
+    }
+
     // V: switch the selected chip between solid and see-through
     toggleSee() => void {
         if (this.sel < 0 || this.sel >= (this.parts.len as int) || this.parts.data[this.sel].kind != M.SUB) { return; }
         let def: Ch.ChipDef* = this.lib.find(this.parts.data[this.sel].cid);
         if (def != nullptr && this.parts.data[this.sel].see == 0.0 && !(def.face.on && def.face.placed && def.face.k > 0.0)) {
             this.note = "Open this chip's project and press Make chip again: its face then follows its circuit and it can be seen through";
+            return;
+        }
+        if (def != nullptr && this.parts.data[this.sel].see == 0.0 && this.spills(def)) {
+            this.note = "This chip's circuit is larger than its face, so it would draw over its neighbours. Open its project and press Make chip again";
             return;
         }
         this.snapshot();

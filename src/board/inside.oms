@@ -233,7 +233,11 @@
         let thick: float = 2.0;
         if (inPlace && z < 1.0) { thick = 2.0 * z; }
         if (thick < 1.25) { thick = 1.25; }       // thinner than a pixel and some lines vanish
-        for (let n: int = 0; n < (d.wires.len as int); n = n + 1) {
+        // a die this small cannot show its wires: the 1.25 px floor above would draw them several times too thick
+        // and bury the parts. Below that, show blocks and pins only; open the chip (Enter) to read the wiring
+        let nWires: int = d.wires.len as int;
+        if (inPlace && 2.0 * z < 0.5) { nWires = 0; }
+        for (let n: int = 0; n < nWires; n = n + 1) {
             let a: int = d.wires.data[n].a;
             let ap: int = d.wires.data[n].ap;
             let b: int = d.wires.data[n].b;

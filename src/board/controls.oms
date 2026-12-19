@@ -63,7 +63,8 @@
             let f: float = 1.1;
             if (turn < 0.0) { f = 1.0 / 1.1; }
             let z: float = this.zoom * f;
-            if (z >= 0.25 && z <= 40.0) {
+            // a step is taken inside the range, or when it moves a view that is outside it back towards it
+            if ((z >= 0.25 && z <= 40.0) || (this.zoom < 0.25 && z > this.zoom) || (this.zoom > 40.0 && z < this.zoom)) {
                 this.panX = mx - (mx - this.panX) * f;
                 this.panY = my - (my - this.panY) * f;
                 this.zoom = z;
@@ -147,6 +148,7 @@
         if (this.hit(win, 263)) { this.panX = this.panX + 64.0; }     // Left
         if (this.hit(win, 262)) { this.panX = this.panX - 64.0; }     // Right
         if (this.hit(win, 87)) { this.straight = !this.straight; }    // W: wire style
+        if (this.hit(win, 292)) { this.profile = !this.profile; }     // F3: timing readout
         if (this.hit(win, 70)) { this.fit(win); }                   // F: show the whole circuit
         if (this.hit(win, 80)) { this.probeMode = !this.probeMode; }   // P
         if (this.hit(win, 261) || win.backspace()) {

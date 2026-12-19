@@ -6,10 +6,13 @@
         let now: i64 = Time.monotonicNs() as i64;
         let dt: i64 = now - this.last;
         this.last = now;
+        let frameMs: float = ((dt / 1000) as float) / 1000.0;        // time since the last frame began, before the cap below
         if (dt > 50000000) { dt = 50000000; }
         this.prepare();
+        let tPrep: i64 = Time.monotonicNs() as i64;
         this.boundKeys(win);
         this.rig.tick(dt, &this.flat, &this.flatW);
+        let tSim: i64 = Time.monotonicNs() as i64;
         if (this.insideOpen) { this.insideFrame(win, pen); return; }
 
         let z: float = this.zoom;
@@ -84,6 +87,7 @@
             if (k == M.SUB && this.parts.data[i].see > 0.0) {
                 seen = this.lib.find(this.parts.data[i].cid);
                 if (seen != nullptr && !(seen.face.on && seen.face.placed && seen.face.k > 0.0)) { seen = nullptr; }   // old face: solid until Make chip is pressed again
+                if (seen != nullptr && this.spills(seen)) { seen = nullptr; }   // circuit bigger than its face: solid, never painted over neighbours
             }
             if (seen != nullptr) {
                 if (shaped == nullptr) {
@@ -240,14 +244,19 @@
                 if (this.zoom >= 0.7) { pen.text(tx, py - 14.0, this.pinLabel(i, p), 0x8A90A8FF); }
             }
         }
+        let tParts: i64 = Time.monotonicNs() as i64;
+        this.accBus = 0; this.accRoute = 0; this.accMiss = 0; this.accReset = 0; this.accNotFound = 0; this.accGeo = 0;
         for (let i: int = 0; i < (this.wires.len as int); i = i + 1) {
             let a: int = this.wires.data[i].a * M.SLOTS + this.wires.data[i].ap;
             let b: int = this.wires.data[i].b * M.SLOTS + this.wires.data[i].bp;
             let col: u32 = 0x5B7CFAFF;
             if (this.high(a)) { col = 0x7CFC9AFF; }
             if (i == this.selWire) { col = 0xFFD54FFF; }
+            let tb0: i64 = Time.monotonicNs() as i64;
             let width: int = 1 + this.busRun(i, 1);
-            if (this.busRun(i, -1) == 0) {
+            let lowest: bool = this.busRun(i, -1) == 0;
+            this.accBus = this.accBus + ((Time.monotonicNs() as i64) - tb0);
+            if (lowest) {
                 if (width > 1) { this.drawBus(pen, i, width); }
                 else {
                     let ax: float = this.pinX(a, false);
@@ -261,6 +270,7 @@
                 }
             }
         }
+        let tWires: i64 = Time.monotonicNs() as i64;
         if (this.wireFrom >= 0) { pen.line(this.pinX(this.wireFrom, false), this.pinX(this.wireFrom, true), win.mx, win.my, 2.0, 0xFFFFFF99); }
 
         if (this.boxing) {
@@ -274,5 +284,35 @@
 
         this.panels(win, pen);
         if (this.inspecting && !this.helpOpen) { this.inspector(win, pen); }
+        if (this.profile) { this.timing(pen, frameMs, now, tPrep, tSim, tParts, tWires); }
+    }
+
+    // F3: milliseconds per phase of a frame (averaged), and how much the canvas was asked to draw. "frame" is the time
+    // between frames as you see it; "cpu" is this function alone, so frame much larger than cpu means the wait is outside it
+    timing(pen: C.Pen2D*, frameMs: float, t0: i64, tPrep: i64, tSim: i64, tParts: i64, tWires: i64) => void {
+        let tEnd: i64 = Time.monotonicNs() as i64;
+        this.pfFrame = this.pfFrame * 0.9 + frameMs * 0.1;
+        this.pfCpu = this.pfCpu * 0.9 + (((tEnd - t0) / 1000) as float) / 1000.0 * 0.1;
+        this.pfPrep = this.pfPrep * 0.9 + (((tPrep - t0) / 1000) as float) / 1000.0 * 0.1;
+        this.pfSim = this.pfSim * 0.9 + (((tSim - tPrep) / 1000) as float) / 1000.0 * 0.1;
+        this.pfParts = this.pfParts * 0.9 + (((tParts - tSim) / 1000) as float) / 1000.0 * 0.1;
+        this.pfWires = this.pfWires * 0.9 + (((tWires - tParts) / 1000) as float) / 1000.0 * 0.1;
+        let t: char[160];
+        Io.snprintf(&t as char*, 160, "frame %.1f ms   cpu %.1f   prepare %.1f   simulate %.1f   parts %.1f   wires %.1f   |   %d vertices, %d draw commands",
+                    this.pfFrame as double, this.pfCpu as double, this.pfPrep as double, this.pfSim as double, this.pfParts as double, this.pfWires as double,
+                    pen.vcount as int, pen.cmds.len as int);
+        pen.fillRect(136.0, 100.0, pen.textWidth(&t as char*, 1.0) + 8.0, 22.0, 0x000000CC);
+        pen.text(140.0, 104.0, &t as char*, 0xFFE082FF);
+        this.pfBus = this.pfBus * 0.9 + (((this.accBus / 1000) as float) / 1000.0) * 0.1;
+        this.pfRoute = this.pfRoute * 0.9 + (((this.accRoute / 1000) as float) / 1000.0) * 0.1;
+        this.pfMiss = this.pfMiss * 0.9 + (this.accMiss as float) * 0.1;
+        let u: char[120];
+        Io.snprintf(&u as char*, 120, "wires phase: bus detection %.1f ms   routes recomputed %.0f (%.1f ms)", this.pfBus as double, this.pfMiss as double, this.pfRoute as double);
+        pen.fillRect(136.0, 124.0, pen.textWidth(&u as char*, 1.0) + 8.0, 22.0, 0x000000CC);
+        pen.text(140.0, 128.0, &u as char*, 0xFFE082FF);
+        let v: char[120];
+        Io.snprintf(&v as char*, 120, "route cache, this frame: layout changed %d, wire not stored %d, geometry moved %d", this.accReset, this.accNotFound, this.accGeo);
+        pen.fillRect(136.0, 148.0, pen.textWidth(&v as char*, 1.0) + 8.0, 22.0, 0x000000CC);
+        pen.text(140.0, 152.0, &v as char*, 0xFFE082FF);
     }
 
