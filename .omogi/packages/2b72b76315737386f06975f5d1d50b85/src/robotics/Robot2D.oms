@@ -1,0 +1,86 @@
+// src/robotics/Robot2D.oms
+// Robot helpers on top of World2D: a differential drive and a distance sensor.
+// The body's +x axis is "forward". Wheels sit on the body's local y axis (left = +y).
+// An encoder is World2D.wheelAngle(handle) (radians) or wheelSpeed(handle) (m/s).
+
+module Math = import "math/Math.oms";
+module Vec = import "math/Vec.oms";
+module H = import "core/Handle.oms";
+module W = import "world2d/World2D.oms";
+
+const HALF: Math.Real = 0.5;
+
+struct DiffDrive2D {
+    left: H.Handle;
+    right: H.Handle;
+}
+
+// Two driven wheels at x = axleX, y = +/- track/2.
+function createDiffDrive2D(world: W.World2D*, body: H.Handle, axleX: Math.Real, track: Math.Real,
+                           wheelRadius: Math.Real, maxDriveForce: Math.Real, maxSpeed: Math.Real,
+                           maxLateralForce: Math.Real) => DiffDrive2D {
+    let half = HALF * track;
+    let leftDef = W.wheelDef2D(axleX, half, wheelRadius, maxDriveForce, maxSpeed, maxLateralForce);
+    let rightDef = W.wheelDef2D(axleX, -half, wheelRadius, maxDriveForce, maxSpeed, maxLateralForce);
+    let l = world.createWheel(body, leftDef);
+    let r = world.createWheel(body, rightDef);
+    return DiffDrive2D{ left: l, right: r };
+}
+
+// left and right are drive commands in -1..1 (what an H-bridge duty cycle becomes).
+function setDiffDrive2D(world: W.World2D*, d: DiffDrive2D, left: Math.Real, right: Math.Real) => void {
+    world.setWheelDrive(d.left, left);
+    world.setWheelDrive(d.right, right);
+}
+
+// Range sensor: a ray from (ox, oy) in the body's frame, pointing at `angle` from the body's +x axis.
+// Returns the distance to the first thing hit, or maxRange if nothing is in range.
+function senseDistance2D(world: W.World2D*, body: H.Handle, ox: Math.Real, oy: Math.Real,
+                         angle: Math.Real, maxRange: Math.Real) => Math.Real {
+    let t = world.getTransform(body);
+    let origin = t.apply(Vec.vec2(ox, oy));
+    let a = world.getAngle(body) + angle;
+    let hit = world.raycast(origin.x, origin.y, Math.cosR(a), Math.sinR(a), maxRange, body);
+    if (hit.hit) return hit.dist;
+    return maxRange;
+}
+
+// ---------------------------------------------------------------- encoder
+// Counts pulses of a wheel: pulsesPerRev edges per full turn, signed by direction.
+// Call pollEncoder2D once after every world.step(); it returns the number of new pulses (negative when
+// reversing). edgeFraction is where inside that step the last edge happened, 0 = start, 1 = end, so a
+// simulator running faster slices can place the edge at the right moment instead of the step boundary.
+const TWO: Math.Real = 2.0;
+const Z: Math.Real = 0.0;
+const ONE: Math.Real = 1.0;
+
+struct Encoder2D {
+    wheel: H.Handle;
+    pulsesPerRev: i32 = 20;
+    count: i32 = 0;
+    lastAngle: Math.Real = 0.0;
+    edgeFraction: Math.Real = 1.0;
+}
+
+function createEncoder2D(wheel: H.Handle, pulsesPerRev: i32) => Encoder2D {
+    return Encoder2D{ wheel: wheel, pulsesPerRev: pulsesPerRev };
+}
+
+function pollEncoder2D(world: W.World2D*, enc: Encoder2D*) => i32 {
+    let pulse = TWO * Math.PI_R / (enc.pulsesPerRev as Math.Real);
+    let angle = world.wheelAngle(enc.wheel);
+    let q = angle / pulse;
+    let n = q as i32;
+    if (q < Z && (n as Math.Real) != q) { n = n - 1; }          // floor for negative angles
+    let delta = n - enc.count;
+    if (delta != 0) {
+        let boundary = (n as Math.Real) * pulse;                // last edge crossed, going up
+        if (delta < 0) { boundary = ((n + 1) as Math.Real) * pulse; }
+        let span = angle - enc.lastAngle;
+        enc.edgeFraction = ONE;
+        if (span != Z) { enc.edgeFraction = Math.clampR((boundary - enc.lastAngle) / span, Z, ONE); }
+    }
+    enc.count = n;
+    enc.lastAngle = angle;
+    return delta;
+}

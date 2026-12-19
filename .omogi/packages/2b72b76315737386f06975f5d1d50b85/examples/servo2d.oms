@@ -1,0 +1,24 @@
+// examples/servo2d.oms: a servo arm swings to 1 rad and holds it. Run from the repository root:
+//   os examples/servo2d.oms
+
+module Console = import "standard/1/Console.oms";
+module W = import "../src/world2d/World2D.oms";
+
+function main() => int {
+    let world: W.World2D* = W.createTopDownWorld2D();
+    let base = world.createStaticBox(0.0, 0.0, 0.05, 0.05, 0.0);
+    let arm = world.createBox(0.2, 0.0, 0.2, 0.02, 0.0, 100.0);   // pivots at the world origin
+    let joint = world.createRevolute(base, arm, 0.0, 0.0);
+    world.setJointServo(joint, 1.0, 8.0, 3.0, 5.0);               // target rad, kp, max rad/s, max N*m
+    for (let i: i32 = 0; i <= 1000; i++) {
+        world.step(0.004);
+        if (i % 125 == 0) {
+            Console.print("t = ");
+            Console.print((i as f64) * 0.004, 2);
+            Console.print("  angle = ");
+            Console.println(world.jointAngle(joint) as f64, 3);
+        }
+    }
+    delete world;
+    return 0;
+}

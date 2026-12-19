@@ -1,0 +1,53 @@
+// src/devices/robot.oms -- the robot car part: a yaphe-engine robot in a small arena.
+// Two H-bridge channels become drive commands, the engine steps its physics (a fixed 4 ms step inside the 1 ms slices),
+// and the wheel encoders come back as two levels that the rig drives onto the ENCA / ENCB pins.
+// The engine is the "yaphe" package: add it with  os pkg add yaphe --path <folder of yaphe-engine>
+module Y = import "../../../yaphe-oms/yaphe-engine/src/mod.oms";
+
+struct Robot {
+    sim: Y.RobotSim2D;
+    ready: bool;
+    bl: float;               // chassis half length and half width, metres
+    bw: float;
+    ox: float;               // the obstacle in the arena: centre and half sizes, metres
+    oy: float;
+    ohx: float;
+    ohy: float;
+
+    // a fresh robot in a fresh arena (1.6 x 1.0 m, one box obstacle), facing +x on the left
+    start() => void {
+        if (this.ready) { delete this.sim.world; }
+        this.bl = 0.07; this.bw = 0.05;
+        this.ox = 0.25; this.oy = 0.1; this.ohx = 0.1; this.ohy = 0.1;
+        // chassis half sizes, track, wheel radius, drive force per wheel (N), top speed (m/s), side grip (N), encoder pulses per turn, step (s)
+        this.sim = Y.createRobotSim2D(0.07, 0.05, 0.09, 0.02, 1.0, 0.5, 6.0, 20, 0.004);
+        this.sim.addWall(0.0, 0.55, 0.85, 0.05, 0.0);
+        this.sim.addWall(0.0, -0.55, 0.85, 0.05, 0.0);
+        this.sim.addWall(-0.85, 0.0, 0.05, 0.6, 0.0);
+        this.sim.addWall(0.85, 0.0, 0.05, 0.6, 0.0);
+        this.sim.addWall(0.25, 0.1, 0.1, 0.1, 0.0);
+        this.sim.world.setPose(this.sim.body, -0.5, 0.0, 0.0);
+        this.ready = true;
+    }
+
+    // motor commands -1..1, and dt seconds of simulated time
+    update(left: double, right: double, dt: double) => void {
+        if (!this.ready) { return; }
+        this.sim.setDrive(left as f32, right as f32);
+        this.sim.advance(dt as f32);
+        this.sim.clearEdges();
+    }
+
+    // encoder level: it flips on every pulse, so ENCA / ENCB are square waves
+    level(side: int) => bool {
+        if (!this.ready) { return false; }
+        let c: i32 = this.sim.encL.count;
+        if (side == 1) { c = this.sim.encR.count; }
+        return (c % 2) != 0;
+    }
+
+    px() => float { let t = this.sim.pose(); return t.p.x as float; }
+    py() => float { let t = this.sim.pose(); return t.p.y as float; }
+    rc() => float { let t = this.sim.pose(); return t.q.c as float; }
+    rs() => float { let t = this.sim.pose(); return t.q.s as float; }
+}

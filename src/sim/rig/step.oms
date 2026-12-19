@@ -43,6 +43,49 @@
         }
     }
 
+    // a voltage, or 0 for a pin that is not wired
+    vIf(slot: int) => double {
+        if (!this.nl.isWired(slot)) { return 0.0; }
+        return this.vAt(slot);
+    }
+
+    // one H-bridge channel as a drive command -1..1: (IN_a - IN_b) / 5 V, times the enable level when ENx is wired.
+    // A PWM pin is its duty over the slice (its average voltage), so PWM on an IN or on EN both give a share of full speed.
+    motorDrive(ina: int, inb: int, en: int) => double {
+        let d: double = (this.vIf(ina) - this.vIf(inb)) / 5.0;
+        if (this.nl.isWired(en)) { d = d * this.vIf(en) / 5.0; }
+        if (d > 1.0) { d = 1.0; }
+        if (d < -1.0) { d = -1.0; }
+        return d;
+    }
+
+    // robot cars: motor commands in, one slice of physics, encoder levels out
+    driveRobots(took: i64) => void {
+        for (let i: int = 0; i < this.nparts; i = i + 1) {
+            if (this.kind.data[i] != M.ROBOT || this.dev.data[i] < 0) { continue; }
+            let n: int = this.dev.data[i];
+            let b: int = i * M.SLOTS;
+            let r: Rb.Robot* = this.robot.data[n];
+            let on: bool = this.powered.data[i];
+            let left: double = 0.0;
+            let right: double = 0.0;
+            if (on) { left = this.motorDrive(b, b + 1, b + 2); right = this.motorDrive(b + 3, b + 4, b + 5); }
+            r.update(left, right, (took as double) / 1000000000.0);
+            for (let s: int = 0; s < 2; s = s + 1) {
+                let e: int = this.rbI.data[n * 2 + s];
+                let q: int = this.rbR.data[n * 2 + s];
+                if (e >= 0 && q >= 0) {
+                    this.ckt.val[e] = 0.0;
+                    this.ckt.val[q] = 1000000000.0;
+                    if (on) {
+                        this.ckt.val[q] = 25.0;
+                        if (r.level(s)) { this.ckt.val[e] = 5.0 / 25.0; }
+                    }
+                }
+            }
+        }
+    }
+
     // servo angle and buzzer tone, once per frame; each part reads the chip (or gate, or 74HC595) its signal comes from
     updateParts() => void {
         for (let i: int = 0; i < this.nparts; i = i + 1) {
@@ -170,6 +213,7 @@
             this.decodeLogic();
         }
         this.driveShifts();
+        this.driveRobots(took);
 
         // gate outputs drive the circuit
         if (this.lg != nullptr) {
@@ -221,6 +265,7 @@
             if (this.kind.data[i] == M.HC595) { this.powered.data[i] = this.supplied(b + 11, b + 12); }
             if (this.kind.data[i] == M.OLED) { this.powered.data[i] = this.supplied(b, b + 1); }
             if (this.kind.data[i] == M.STRIP) { this.powered.data[i] = this.supplied(b + 1, b + 2); }
+            if (this.kind.data[i] == M.ROBOT) { this.powered.data[i] = this.supplied(b + 6, b + 7); }
         }
 
         // bare chip: power and reset as of this solve. Coming up (or out of reset) starts the program from address 0

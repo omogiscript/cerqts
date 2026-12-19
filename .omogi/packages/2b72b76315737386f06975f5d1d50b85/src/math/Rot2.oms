@@ -1,0 +1,57 @@
+// src/math/Rot2.oms
+// A 2D rotation stored as the cosine and sine of its angle, so rotating a vector costs no trig.
+// Counter-clockwise is positive. Build one with rot2(angle) or rot2Identity(); a bare Rot2() has
+// c = 1 and s = 0 (identity) only through the field defaults, so prefer the constructors.
+//
+// All operands are Math.Real. Bare float literals are f64 in expressions (guide §4, strict same-type
+// rule), so this file uses the typed constants R0 and R1 instead.
+
+module Math = import "Math.oms";
+module Vec = import "Vec.oms";
+
+const R0: Math.Real = 0.0;
+const R1: Math.Real = 1.0;
+
+struct Rot2 {
+    c: Math.Real = 1.0;
+    s: Math.Real = 0.0;
+
+    // Angle in radians, in [-PI, PI].
+    angle() => Math.Real { return Math.atan2R(this.s, this.c); }
+    // The rotated x axis and y axis (the columns of the rotation matrix).
+    xAxis() => Vec.Vec2 { return Vec.vec2(this.c, this.s); }
+    yAxis() => Vec.Vec2 { return Vec.vec2(-this.s, this.c); }
+    // Rotate v by this rotation.
+    rotate(v: Vec.Vec2) => Vec.Vec2 {
+        return Vec.vec2(this.c * v.x - this.s * v.y, this.s * v.x + this.c * v.y);
+    }
+    // Rotate v by the inverse of this rotation.
+    invRotate(v: Vec.Vec2) => Vec.Vec2 {
+        return Vec.vec2(this.c * v.x + this.s * v.y, -this.s * v.x + this.c * v.y);
+    }
+    inverse() => Rot2 { return Rot2{ c: this.c, s: -this.s }; }
+    // this * o: rotation by (angle of this) + (angle of o). Apply o first, then this.
+    mul(o: Rot2) => Rot2 {
+        return Rot2{ c: this.c * o.c - this.s * o.s, s: this.s * o.c + this.c * o.s };
+    }
+    // inverse(this) * o: rotation by (angle of o) - (angle of this).
+    invMul(o: Rot2) => Rot2 {
+        return Rot2{ c: this.c * o.c + this.s * o.s, s: this.c * o.s - this.s * o.c };
+    }
+    // Advance by a small angle da (radians), e.g. angularVelocity * dt, and renormalize.
+    // Cheaper than cos/sin per step; the error is O(da^3).
+    integrate(da: Math.Real) => Rot2 {
+        let nc = this.c - da * this.s;
+        let ns = this.s + da * this.c;
+        let mag = Math.sqrtR(nc * nc + ns * ns);
+        if (mag == R0) return Rot2{ c: R1, s: R0 };
+        let inv = R1 / mag;
+        return Rot2{ c: nc * inv, s: ns * inv };
+    }
+    isFinite() => bool { return Math.isFiniteR(this.c) && Math.isFiniteR(this.s); }
+}
+
+function rot2(angle: Math.Real) => Rot2 {
+    return Rot2{ c: Math.cosR(angle), s: Math.sinR(angle) };
+}
+function rot2Identity() => Rot2 { return Rot2{ c: R1, s: R0 }; }

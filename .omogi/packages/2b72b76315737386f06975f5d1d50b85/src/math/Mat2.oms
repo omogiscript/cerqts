@@ -1,0 +1,57 @@
+// src/math/Mat2.oms
+// A 2x2 matrix stored as two columns, matching Mat4's column-major convention:
+//   | cx.x  cy.x |
+//   | cx.y  cy.y |
+// Used by the contact and joint solvers (2x2 effective-mass systems) and for rotation matrices.
+
+module Math = import "Math.oms";
+module Vec = import "Vec.oms";
+
+const R0: Math.Real = 0.0;
+const R1: Math.Real = 1.0;
+
+struct Mat2 {
+    cx: Vec.Vec2;
+    cy: Vec.Vec2;
+
+    mulVec(v: Vec.Vec2) => Vec.Vec2 {
+        return Vec.vec2(this.cx.x * v.x + this.cy.x * v.y, this.cx.y * v.x + this.cy.y * v.y);
+    }
+    det() => Math.Real { return this.cx.x * this.cy.y - this.cy.x * this.cx.y; }
+    transpose() => Mat2 {
+        return Mat2{ cx: Vec.vec2(this.cx.x, this.cy.x), cy: Vec.vec2(this.cx.y, this.cy.y) };
+    }
+    // this * o: apply o first, then this.
+    mul(o: Mat2) => Mat2 { return Mat2{ cx: this.mulVec(o.cx), cy: this.mulVec(o.cy) }; }
+    // The inverse, or the zero matrix when the determinant is exactly 0.
+    inverse() => Mat2 {
+        let d = this.det();
+        if (d == R0) return Mat2{ cx: Vec.vec2(R0, R0), cy: Vec.vec2(R0, R0) };
+        let invDet = R1 / d;
+        return Mat2{
+            cx: Vec.vec2(this.cy.y * invDet, -this.cx.y * invDet),
+            cy: Vec.vec2(-this.cy.x * invDet, this.cx.x * invDet)
+        };
+    }
+    // Solve this * x = b without building the inverse. Returns the zero vector when singular.
+    solve(b: Vec.Vec2) => Vec.Vec2 {
+        let d = this.det();
+        if (d == R0) return Vec.vec2(R0, R0);
+        let invDet = R1 / d;
+        return Vec.vec2(
+            invDet * (this.cy.y * b.x - this.cy.x * b.y),
+            invDet * (this.cx.x * b.y - this.cx.y * b.x)
+        );
+    }
+}
+
+function mat2FromColumns(cx: Vec.Vec2, cy: Vec.Vec2) => Mat2 { return Mat2{ cx: cx, cy: cy }; }
+function mat2Identity() => Mat2 {
+    return Mat2{ cx: Vec.vec2(R1, R0), cy: Vec.vec2(R0, R1) };
+}
+// Rotation matrix for an angle in radians (counter-clockwise positive).
+function mat2Rotation(angle: Math.Real) => Mat2 {
+    let c = Math.cosR(angle);
+    let s = Math.sinR(angle);
+    return Mat2{ cx: Vec.vec2(c, s), cy: Vec.vec2(-s, c) };
+}

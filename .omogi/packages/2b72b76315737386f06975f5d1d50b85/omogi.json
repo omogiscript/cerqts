@@ -1,0 +1,7 @@
+{
+  "name": "yaphe-engine",
+  "version": "0.1.1",
+  "edition": "1",
+  "main": "src/main.oms",
+  "dependencies": {}
+}

@@ -1,0 +1,13 @@
+// src/core/Handle.oms
+// A handle is an index plus a generation. Worlds hand these out instead of pointers: a destroyed
+// body bumps its slot's generation, so a stale handle is detected instead of dereferenced.
+// Live slots always have gen >= 1, so the null handle (index -1, gen 0) never matches anything.
+
+struct Handle {
+    index: i32 = -1;
+    gen: i32 = 0;
+}
+
+function makeHandle(index: i32, gen: i32) => Handle { return Handle{ index: index, gen: gen }; }
+function handleNull() => Handle { return Handle{ index: -1, gen: 0 }; }
+function handleIsNull(h: Handle) => bool { return h.index < 0; }

@@ -105,6 +105,7 @@
             this.tool(win, pen, 638.0, "Power supply", M.SUPPLY);
             this.tool(win, pen, 670.0, "Diode", M.DIODE);
             this.tool(win, pen, 702.0, "USB power", M.USB);
+            this.tool(win, pen, 734.0, "Robot car", M.ROBOT);
         } else if (this.tab == 1) {
             this.tool(win, pen, 126.0, "Switch", M.SW);
             this.tool(win, pen, 158.0, "Lamp", M.LAMP);

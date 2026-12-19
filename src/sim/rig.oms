@@ -10,6 +10,7 @@ module P = import "devices/parts.oms";
 module Bz = import "devices/buzzer.oms";
 module D = import "devices/devices.oms";
 module O = import "devices/oled.oms";
+module Rb = import "devices/robot.oms";
 module S = import "sim/spice.oms";
 module N = import "sim/netlist.oms";
 module M = import "design/model.oms";
@@ -68,6 +69,10 @@ struct Rig {
     shift: L.List<D.Shift*>;
     strip: L.List<D.Strip*>;
     oled: L.List<O.Oled*>;
+    robot: L.List<Rb.Robot*>;       // robot cars (yaphe-engine), one per Robot car part
+    rbI: L.List<int>;               // robot encoder drivers, robot * 2 + side (0 = ENCA, 1 = ENCB)
+    rbR: L.List<int>;
+    robots: int = 0;
     dev: L.List<int>;               // index of a part in shift, strip or oled; -1 = none left
     shifts: int = 0;
     strips: int = 0;

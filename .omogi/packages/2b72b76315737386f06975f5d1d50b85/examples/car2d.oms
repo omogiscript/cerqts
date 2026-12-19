@@ -1,0 +1,30 @@
+// examples/car2d.oms: a differential-drive car drives into a wall; a range sensor watches it.
+// Run from the repository root:  os examples/car2d.oms
+
+module Console = import "standard/1/Console.oms";
+module W = import "../src/world2d/World2D.oms";
+module R = import "../src/robotics/Robot2D.oms";
+
+function main() => int {
+    let world: W.World2D* = W.createTopDownWorld2D();
+    world.createStaticBox(3.0, 0.0, 0.1, 2.0, 0.0);              // wall 3 m ahead
+    let car = world.createBox(0.0, 0.0, 0.15, 0.075, 0.0, 30.0); // 0.3 x 0.15 m, 1.35 kg
+    world.setPose(car, 0.0, 0.0, 0.0);
+    let drive = R.createDiffDrive2D(world, car, 0.0, 0.12, 0.03, 2.0, 1.5, 20.0);
+    R.setDiffDrive2D(world, drive, 1.0, 1.0);
+
+    for (let i: i32 = 0; i <= 1500; i++) {
+        world.step(0.004);
+        if (i % 250 == 0) {
+            let p = world.getPosition(car);
+            Console.print("t = ");
+            Console.print((i as f64) * 0.004, 2);
+            Console.print("  x = ");
+            Console.print(p.x as f64, 3);
+            Console.print("  range = ");
+            Console.println(R.senseDistance2D(world, car, 0.15, 0.0, 0.0, 5.0) as f64, 3);
+        }
+    }
+    delete world;
+    return 0;
+}

@@ -1,0 +1,56 @@
+// src/math/Quat.oms
+// Unit quaternion (x, y, z, w), Hamilton convention, right-handed. Rotates Vec3 by q * v * q^-1.
+
+module Math = import "Math.oms";
+module Vec = import "Vec.oms";
+
+const Z: Math.Real = 0.0;
+const ONE: Math.Real = 1.0;
+const TWO: Math.Real = 2.0;
+const HALF: Math.Real = 0.5;
+
+struct Quat {
+    x: Math.Real = 0.0;
+    y: Math.Real = 0.0;
+    z: Math.Real = 0.0;
+    w: Math.Real = 1.0;
+
+    // this * o: apply o first, then this.
+    mul(o: Quat) => Quat {
+        return Quat{
+            x: this.w * o.x + this.x * o.w + this.y * o.z - this.z * o.y,
+            y: this.w * o.y - this.x * o.z + this.y * o.w + this.z * o.x,
+            z: this.w * o.z + this.x * o.y - this.y * o.x + this.z * o.w,
+            w: this.w * o.w - this.x * o.x - this.y * o.y - this.z * o.z
+        };
+    }
+    conjugate() => Quat { return Quat{ x: -this.x, y: -this.y, z: -this.z, w: this.w }; }
+    normalize() => Quat {
+        let len = Math.sqrtR(this.x * this.x + this.y * this.y + this.z * this.z + this.w * this.w);
+        if (len == Z) return Quat{ x: Z, y: Z, z: Z, w: ONE };
+        let inv = ONE / len;
+        return Quat{ x: this.x * inv, y: this.y * inv, z: this.z * inv, w: this.w * inv };
+    }
+    rotate(v: Vec.Vec3) => Vec.Vec3 {
+        let qv = Vec.vec3(this.x, this.y, this.z);
+        let t = qv.cross(v) * TWO;
+        return v + t * this.w + qv.cross(t);
+    }
+    invRotate(v: Vec.Vec3) => Vec.Vec3 { return this.conjugate().rotate(v); }
+    // Advance by a world-space angular velocity over dt, then renormalize.
+    integrate(omega: Vec.Vec3, dt: Math.Real) => Quat {
+        let h = HALF * dt;
+        let o = Quat{ x: omega.x, y: omega.y, z: omega.z, w: Z };
+        let d = o.mul(*this);
+        let r = Quat{ x: this.x + d.x * h, y: this.y + d.y * h, z: this.z + d.z * h, w: this.w + d.w * h };
+        return r.normalize();
+    }
+}
+
+function quatIdentity() => Quat { return Quat{ x: Z, y: Z, z: Z, w: ONE }; }
+function quatFromAxisAngle(axis: Vec.Vec3, angle: Math.Real) => Quat {
+    let a = axis.normalize();
+    let half = HALF * angle;
+    let s = Math.sinR(half);
+    return Quat{ x: a.x * s, y: a.y * s, z: a.z * s, w: Math.cosR(half) };
+}

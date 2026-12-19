@@ -1,0 +1,456 @@
+// src/world3d/World3D.oms
+// 3D rigid-body world (v0.0.1 foundation). SI units, right-handed, Y up by convention.
+// Shapes: sphere and box. Collisions implemented: sphere-sphere, sphere-plane, box-plane.
+// Box-box and sphere-box arrive in v0.0.3; joints and wheels in v0.0.4.
+// Body slot 0 is a reserved static "ground" body that planes collide as; user bodies start at 1.
+// Same solver family as World2D: sequential impulses, friction pyramid, soft penetration bias.
+//
+//   let world = createWorld3D();
+//   world.createPlane(0.0, 1.0, 0.0, 0.0);
+//   let ball = world.createSphere(0.0, 2.0, 0.0, 0.25, 500.0);
+//   world.step(0.004);
+
+module Math = import "math/Math.oms";
+module Vec = import "math/Vec.oms";
+module Quat = import "math/Quat.oms";
+module Mat = import "math/Mat3.oms";
+module H = import "core/Handle.oms";
+
+const BODY_STATIC: i32 = 0;
+const BODY_KINEMATIC: i32 = 1;
+const BODY_DYNAMIC: i32 = 2;
+const SHAPE_SPHERE: i32 = 0;
+const SHAPE_BOX: i32 = 1;
+
+const MAX_BODIES: i32 = 256;
+const MAX_PLANES: i32 = 16;
+const MAX_CONTACTS: i32 = 1024;
+
+const Z: Math.Real = 0.0;
+const ONE: Math.Real = 1.0;
+const TWO: Math.Real = 2.0;
+const HALF: Math.Real = 0.5;
+const THREE: Math.Real = 3.0;
+const EIGHT: Math.Real = 8.0;
+const FOUR_THIRDS: Math.Real = 1.3333334;
+const TWO_FIFTHS: Math.Real = 0.4;
+const EPS: Math.Real = 0.000001;
+const SQRT_THIRD: Math.Real = 0.57735026;   // |n.x| above this: build the tangent from x and y
+const REST_THRESHOLD: Math.Real = 1.0;
+
+struct BodyDef3D {
+    kind: i32 = 2;
+    shape: i32 = 0;
+    x: Math.Real = 0.0;
+    y: Math.Real = 0.0;
+    z: Math.Real = 0.0;
+    angle: Math.Real = 0.0;                 // initial orientation: rotation by angle about the axis
+    axisX: Math.Real = 0.0;
+    axisY: Math.Real = 0.0;
+    axisZ: Math.Real = 1.0;
+    radius: Math.Real = 0.5;
+    hx: Math.Real = 0.5;                    // box half extents
+    hy: Math.Real = 0.5;
+    hz: Math.Real = 0.5;
+    density: Math.Real = 1.0;               // kg per m^3
+    friction: Math.Real = 0.5;
+    restitution: Math.Real = 0.3;
+    linearDamping: Math.Real = 0.0;
+    angularDamping: Math.Real = 0.0;
+}
+
+struct Body3D {
+    alive: bool = false;
+    gen: i32 = 0;
+    kind: i32 = 0;
+    shape: i32 = 0;
+    pos: Vec.Vec3;
+    rot: Quat.Quat;
+    vel: Vec.Vec3;
+    angVel: Vec.Vec3;
+    force: Vec.Vec3;
+    torque: Vec.Vec3;
+    invMass: Math.Real = 0.0;
+    invILocal: Vec.Vec3;                    // diagonal of the inverse inertia tensor, body space
+    invIw: Mat.Mat3;                        // inverse inertia tensor in world space (refreshed per step)
+    radius: Math.Real = 0.0;
+    hx: Math.Real = 0.0;
+    hy: Math.Real = 0.0;
+    hz: Math.Real = 0.0;
+    bound: Math.Real = 0.0;
+    friction: Math.Real = 0.0;
+    restitution: Math.Real = 0.0;
+    linDamp: Math.Real = 0.0;
+    angDamp: Math.Real = 0.0;
+}
+
+struct Plane3D {
+    alive: bool = false;
+    n: Vec.Vec3;                            // unit normal; the plane is dot(n, p) = d
+    d: Math.Real = 0.0;
+    friction: Math.Real = 0.5;
+    restitution: Math.Real = 0.3;
+}
+
+struct Contact3D {
+    a: i32 = 0;
+    b: i32 = 0;
+    n: Vec.Vec3;                            // unit normal from a to b
+    p: Vec.Vec3;
+    ra: Vec.Vec3;
+    rb: Vec.Vec3;
+    t1: Vec.Vec3;
+    t2: Vec.Vec3;
+    pen: Math.Real = 0.0;
+    friction: Math.Real = 0.0;
+    restitution: Math.Real = 0.0;
+    massN: Math.Real = 0.0;
+    massT1: Math.Real = 0.0;
+    massT2: Math.Real = 0.0;
+    bias: Math.Real = 0.0;
+    jn: Math.Real = 0.0;
+    jt1: Math.Real = 0.0;
+    jt2: Math.Real = 0.0;
+}
+
+// Effective mass of a contact along dir: 1 / (invMa + invMb + (ra x d) . Ia^-1 (ra x d) + same for b).
+function effMass(a: Body3D*, b: Body3D*, ra: Vec.Vec3, rb: Vec.Vec3, dir: Vec.Vec3) => Math.Real {
+    let ia = a.invIw.mulVec(ra.cross(dir)).cross(ra).dot(dir);
+    let ib = b.invIw.mulVec(rb.cross(dir)).cross(rb).dot(dir);
+    let k = a.invMass + b.invMass + ia + ib;
+    if (k > Z) return ONE / k;
+    return Z;
+}
+
+function relVel(a: Body3D*, b: Body3D*, k: Contact3D*) => Vec.Vec3 {
+    return (b.vel + b.angVel.cross(k.rb)) - (a.vel + a.angVel.cross(k.ra));
+}
+
+function applyImp(a: Body3D*, b: Body3D*, k: Contact3D*, imp: Vec.Vec3) => void {
+    a.vel = a.vel - imp * a.invMass;
+    a.angVel = a.angVel - a.invIw.mulVec(k.ra.cross(imp));
+    b.vel = b.vel + imp * b.invMass;
+    b.angVel = b.angVel + b.invIw.mulVec(k.rb.cross(imp));
+}
+
+struct World3D {
+    bodies: [256]Body3D;
+    planes: [16]Plane3D;
+    contacts: [1024]Contact3D;
+    bodyCount: i32 = 1;
+    planeCount: i32 = 0;
+    contactCount: i32 = 0;
+    gravity: Vec.Vec3;
+    iterations: i32 = 8;
+    beta: Math.Real = 0.2;
+    slop: Math.Real = 0.005;
+
+    setGravity(x: Math.Real, y: Math.Real, z: Math.Real) => void { this.gravity = Vec.vec3(x, y, z); }
+    configure(iterations: i32, beta: Math.Real, slop: Math.Real) => void {
+        this.iterations = iterations;
+        this.beta = beta;
+        this.slop = slop;
+    }
+
+    // ------------------------------------------------------------ bodies and planes
+    slot(h: H.Handle) => i32 {
+        if (h.index < 1 || h.index >= this.bodyCount) return -1;
+        if (!this.bodies[h.index].alive) return -1;
+        if (this.bodies[h.index].gen != h.gen) return -1;
+        return h.index;
+    }
+
+    createBody(def: BodyDef3D) => H.Handle {
+        let idx: i32 = -1;
+        for (let i: i32 = 1; i < this.bodyCount; i++) {
+            if (!this.bodies[i].alive) { idx = i; break; }
+        }
+        if (idx < 0) {
+            if (this.bodyCount >= MAX_BODIES) return H.handleNull();
+            idx = this.bodyCount;
+            this.bodyCount = this.bodyCount + 1;
+        }
+        let g = this.bodies[idx].gen + 1;
+        let mass: Math.Real = Z;
+        let ix: Math.Real = Z;
+        let iy: Math.Real = Z;
+        let iz: Math.Real = Z;
+        let bound: Math.Real = def.radius;
+        if (def.shape == SHAPE_SPHERE) {
+            mass = def.density * FOUR_THIRDS * Math.PI_R * def.radius * def.radius * def.radius;
+            ix = TWO_FIFTHS * mass * def.radius * def.radius;
+            iy = ix;
+            iz = ix;
+        } else {
+            mass = def.density * EIGHT * def.hx * def.hy * def.hz;
+            ix = mass * (def.hy * def.hy + def.hz * def.hz) / THREE;
+            iy = mass * (def.hx * def.hx + def.hz * def.hz) / THREE;
+            iz = mass * (def.hx * def.hx + def.hy * def.hy) / THREE;
+            bound = Math.sqrtR(def.hx * def.hx + def.hy * def.hy + def.hz * def.hz);
+        }
+        let invMass: Math.Real = Z;
+        let ii = Vec.vec3(Z, Z, Z);
+        if (def.kind == BODY_DYNAMIC && mass > Z && ix > Z && iy > Z && iz > Z) {
+            invMass = ONE / mass;
+            ii = Vec.vec3(ONE / ix, ONE / iy, ONE / iz);
+        }
+        let q = Quat.quatFromAxisAngle(Vec.vec3(def.axisX, def.axisY, def.axisZ), def.angle);
+        this.bodies[idx] = Body3D{
+            alive: true, gen: g, kind: def.kind, shape: def.shape,
+            pos: Vec.vec3(def.x, def.y, def.z), rot: q,
+            invMass: invMass, invILocal: ii, invIw: Mat.mat3Zero(),
+            radius: def.radius, hx: def.hx, hy: def.hy, hz: def.hz, bound: bound,
+            friction: def.friction, restitution: def.restitution,
+            linDamp: def.linearDamping, angDamp: def.angularDamping
+        };
+        return H.makeHandle(idx, g);
+    }
+
+    // density is kg per m^3 (water is 1000)
+    createSphere(x: Math.Real, y: Math.Real, z: Math.Real, radius: Math.Real, density: Math.Real) => H.Handle {
+        let def = BodyDef3D{ kind: BODY_DYNAMIC, shape: SHAPE_SPHERE, x: x, y: y, z: z, radius: radius, density: density };
+        return this.createBody(def);
+    }
+    createBox(x: Math.Real, y: Math.Real, z: Math.Real, hx: Math.Real, hy: Math.Real, hz: Math.Real, density: Math.Real) => H.Handle {
+        let def = BodyDef3D{ kind: BODY_DYNAMIC, shape: SHAPE_BOX, x: x, y: y, z: z, hx: hx, hy: hy, hz: hz, density: density };
+        return this.createBody(def);
+    }
+    // Infinite plane: points p with dot(normal, p) = offset. Returns the plane index, or -1 if full.
+    createPlane(nx: Math.Real, ny: Math.Real, nz: Math.Real, offset: Math.Real) => i32 {
+        if (this.planeCount >= MAX_PLANES) return -1;
+        let i = this.planeCount;
+        this.planes[i] = Plane3D{ alive: true, n: Vec.vec3(nx, ny, nz).normalize(), d: offset };
+        this.planeCount = this.planeCount + 1;
+        return i;
+    }
+
+    destroyBody(h: H.Handle) => void {
+        let i = this.slot(h);
+        if (i >= 0) { this.bodies[i].alive = false; }
+    }
+
+    getPosition(h: H.Handle) => Vec.Vec3 {
+        let i = this.slot(h);
+        if (i < 0) return Vec.vec3(Z, Z, Z);
+        return this.bodies[i].pos;
+    }
+    getRotation(h: H.Handle) => Quat.Quat {
+        let i = this.slot(h);
+        if (i < 0) return Quat.quatIdentity();
+        return this.bodies[i].rot;
+    }
+    getVelocity(h: H.Handle) => Vec.Vec3 {
+        let i = this.slot(h);
+        if (i < 0) return Vec.vec3(Z, Z, Z);
+        return this.bodies[i].vel;
+    }
+    getAngularVelocity(h: H.Handle) => Vec.Vec3 {
+        let i = this.slot(h);
+        if (i < 0) return Vec.vec3(Z, Z, Z);
+        return this.bodies[i].angVel;
+    }
+    setPosition(h: H.Handle, p: Vec.Vec3) => void {
+        let i = this.slot(h);
+        if (i >= 0) { this.bodies[i].pos = p; }
+    }
+    setVelocity(h: H.Handle, v: Vec.Vec3) => void {
+        let i = this.slot(h);
+        if (i >= 0) { this.bodies[i].vel = v; }
+    }
+    setAngularVelocity(h: H.Handle, w: Vec.Vec3) => void {
+        let i = this.slot(h);
+        if (i >= 0) { this.bodies[i].angVel = w; }
+    }
+    applyForce(h: H.Handle, f: Vec.Vec3) => void {
+        let i = this.slot(h);
+        if (i >= 0) { this.bodies[i].force = this.bodies[i].force + f; }
+    }
+    applyTorque(h: H.Handle, t: Vec.Vec3) => void {
+        let i = this.slot(h);
+        if (i >= 0) { this.bodies[i].torque = this.bodies[i].torque + t; }
+    }
+    // Linear impulse through the centre of mass.
+    applyImpulse(h: H.Handle, j: Vec.Vec3) => void {
+        let i = this.slot(h);
+        if (i >= 0) { this.bodies[i].vel = this.bodies[i].vel + j * this.bodies[i].invMass; }
+    }
+
+    // ------------------------------------------------------------ collision
+    addContact(a: i32, b: i32, n: Vec.Vec3, p: Vec.Vec3, pen: Math.Real, friction: Math.Real, restitution: Math.Real) => void {
+        if (this.contactCount < MAX_CONTACTS) {
+            this.contacts[this.contactCount] = Contact3D{
+                a: a, b: b, n: n, p: p, pen: pen, friction: friction, restitution: restitution
+            };
+            this.contactCount = this.contactCount + 1;
+        }
+    }
+
+    collideSpheres(ia: i32, ib: i32) => void {
+        let a: Body3D* = &this.bodies[ia];
+        let b: Body3D* = &this.bodies[ib];
+        let d = b.pos - a.pos;
+        let r = a.radius + b.radius;
+        let d2 = d.lengthSq();
+        if (d2 >= r * r) return;
+        let dist = Math.sqrtR(d2);
+        let n = Vec.vec3(Z, ONE, Z);
+        if (dist > EPS) { n = d * (ONE / dist); }
+        let pen = r - dist;
+        let p = a.pos + n * (a.radius - pen * HALF);
+        this.addContact(ia, ib, n, p, pen, Math.sqrtR(a.friction * b.friction), Math.maxR(a.restitution, b.restitution));
+    }
+
+    collidePlane(ib: i32, pi: i32) => void {
+        let b: Body3D* = &this.bodies[ib];
+        let pl: Plane3D* = &this.planes[pi];
+        let fr = Math.sqrtR(pl.friction * b.friction);
+        let re = Math.maxR(pl.restitution, b.restitution);
+        if (b.shape == SHAPE_SPHERE) {
+            let dist = pl.n.dot(b.pos) - pl.d;
+            if (dist < b.radius) {
+                this.addContact(0, ib, pl.n, b.pos - pl.n * b.radius, b.radius - dist, fr, re);
+            }
+        } else {
+            for (let c: i32 = 0; c < 8; c++) {
+                let sx = ONE;
+                let sy = ONE;
+                let sz = ONE;
+                if ((c & 1) == 0) { sx = -ONE; }
+                if ((c & 2) == 0) { sy = -ONE; }
+                if ((c & 4) == 0) { sz = -ONE; }
+                let corner = b.pos + b.rot.rotate(Vec.vec3(sx * b.hx, sy * b.hy, sz * b.hz));
+                let dist = pl.n.dot(corner) - pl.d;
+                if (dist < Z) { this.addContact(0, ib, pl.n, corner, -dist, fr, re); }
+            }
+        }
+    }
+
+    collide() => void {
+        this.contactCount = 0;
+        for (let i: i32 = 1; i < this.bodyCount; i++) {
+            let a: Body3D* = &this.bodies[i];
+            if (!a.alive) continue;
+            if (a.invMass > Z) {
+                for (let k: i32 = 0; k < this.planeCount; k++) {
+                    if (this.planes[k].alive) { this.collidePlane(i, k); }
+                }
+            }
+            for (let j: i32 = i + 1; j < this.bodyCount; j++) {
+                let b: Body3D* = &this.bodies[j];
+                if (!b.alive) continue;
+                if (a.invMass == Z && b.invMass == Z) continue;
+                if (a.shape == SHAPE_SPHERE && b.shape == SHAPE_SPHERE) { this.collideSpheres(i, j); }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ solver
+    refreshInertia() => void {
+        for (let i: i32 = 1; i < this.bodyCount; i++) {
+            let b: Body3D* = &this.bodies[i];
+            if (b.alive && b.invMass > Z) {
+                b.invIw = Mat.mat3Congruence(Mat.mat3FromQuat(b.rot), b.invILocal);
+            }
+        }
+    }
+
+    integrateVelocities(dt: Math.Real) => void {
+        for (let i: i32 = 1; i < this.bodyCount; i++) {
+            let b: Body3D* = &this.bodies[i];
+            if (!b.alive || b.kind != BODY_DYNAMIC) continue;
+            b.vel = b.vel + (this.gravity + b.force * b.invMass) * dt;
+            b.angVel = b.angVel + b.invIw.mulVec(b.torque) * dt;
+            b.vel = b.vel * (ONE / (ONE + dt * b.linDamp));
+            b.angVel = b.angVel * (ONE / (ONE + dt * b.angDamp));
+            b.force = Vec.vec3(Z, Z, Z);
+            b.torque = Vec.vec3(Z, Z, Z);
+        }
+    }
+
+    prepareContacts(dt: Math.Real) => void {
+        let invDt = ONE / dt;
+        for (let i: i32 = 0; i < this.contactCount; i++) {
+            let k: Contact3D* = &this.contacts[i];
+            let a: Body3D* = &this.bodies[k.a];
+            let b: Body3D* = &this.bodies[k.b];
+            k.ra = k.p - a.pos;
+            k.rb = k.p - b.pos;
+            // tangent basis from the normal
+            if (Math.absR(k.n.x) >= SQRT_THIRD) {
+                k.t1 = Vec.vec3(k.n.y, -k.n.x, Z).normalize();
+            } else {
+                k.t1 = Vec.vec3(Z, k.n.z, -k.n.y).normalize();
+            }
+            k.t2 = k.n.cross(k.t1);
+            k.massN = effMass(a, b, k.ra, k.rb, k.n);
+            k.massT1 = effMass(a, b, k.ra, k.rb, k.t1);
+            k.massT2 = effMass(a, b, k.ra, k.rb, k.t2);
+            let vn = relVel(a, b, k).dot(k.n);
+            let bounce = Z;
+            if (vn < -REST_THRESHOLD) { bounce = -k.restitution * vn; }
+            let corr = this.beta * invDt * Math.maxR(k.pen - this.slop, Z);
+            k.bias = Math.maxR(corr, bounce);
+            k.jn = Z;
+            k.jt1 = Z;
+            k.jt2 = Z;
+        }
+    }
+
+    solveContacts() => void {
+        for (let it: i32 = 0; it < this.iterations; it++) {
+            for (let i: i32 = 0; i < this.contactCount; i++) {
+                let k: Contact3D* = &this.contacts[i];
+                let a: Body3D* = &this.bodies[k.a];
+                let b: Body3D* = &this.bodies[k.b];
+                // friction along both tangents, clamped by mu * accumulated normal impulse
+                let maxF = k.friction * k.jn;
+                let vt1 = relVel(a, b, k).dot(k.t1);
+                let n1 = Math.clampR(k.jt1 - k.massT1 * vt1, -maxF, maxF);
+                let d1 = n1 - k.jt1;
+                k.jt1 = n1;
+                applyImp(a, b, k, k.t1 * d1);
+                let vt2 = relVel(a, b, k).dot(k.t2);
+                let n2 = Math.clampR(k.jt2 - k.massT2 * vt2, -maxF, maxF);
+                let d2 = n2 - k.jt2;
+                k.jt2 = n2;
+                applyImp(a, b, k, k.t2 * d2);
+                // normal
+                let vn = relVel(a, b, k).dot(k.n);
+                let nn = Math.maxR(k.jn + k.massN * (k.bias - vn), Z);
+                let dn = nn - k.jn;
+                k.jn = nn;
+                applyImp(a, b, k, k.n * dn);
+            }
+        }
+    }
+
+    integratePositions(dt: Math.Real) => void {
+        for (let i: i32 = 1; i < this.bodyCount; i++) {
+            let b: Body3D* = &this.bodies[i];
+            if (!b.alive || b.kind == BODY_STATIC) continue;
+            b.pos = b.pos + b.vel * dt;
+            b.rot = b.rot.integrate(b.angVel, dt);
+        }
+    }
+
+    step(dt: Math.Real) => void {
+        this.refreshInertia();
+        this.collide();
+        this.integrateVelocities(dt);
+        this.prepareContacts(dt);
+        this.solveContacts();
+        this.integratePositions(dt);
+    }
+}
+
+// World with gravity (0, -9.81, 0) and the reserved ground body in slot 0.
+function createWorld3D() => World3D* {
+    let w: World3D* = new World3D();
+    w.configure(8, 0.2, 0.005);
+    w.setGravity(0.0, -9.81, 0.0);
+    w.bodies[0] = Body3D{
+        alive: true, gen: 1, kind: BODY_STATIC, shape: SHAPE_SPHERE,
+        rot: Quat.quatIdentity(), invIw: Mat.mat3Zero()
+    };
+    return w;
+}

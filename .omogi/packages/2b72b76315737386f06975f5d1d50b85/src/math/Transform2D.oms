@@ -1,0 +1,42 @@
+// src/math/Transform2D.oms
+// A 2D rigid transform: rotate by q, then translate by p. Maps local space to world space.
+// Build one with transform2D(p, angle) or transform2DIdentity(). A bare Transform2D() has a
+// zeroed rotation (c = 0, s = 0) unless struct-field defaults run for nested structs (unverified),
+// so use the constructors.
+
+module Math = import "Math.oms";
+module Vec = import "Vec.oms";
+module Rot2 = import "Rot2.oms";
+
+struct Transform2D {
+    p: Vec.Vec2;
+    q: Rot2.Rot2;
+
+    // Local point to world point.
+    apply(v: Vec.Vec2) => Vec.Vec2 { return this.q.rotate(v).add(this.p); }
+    // World point to local point.
+    invApply(v: Vec.Vec2) => Vec.Vec2 { return this.q.invRotate(v.sub(this.p)); }
+    // Direction only (no translation): local to world and back.
+    applyDir(v: Vec.Vec2) => Vec.Vec2 { return this.q.rotate(v); }
+    invApplyDir(v: Vec.Vec2) => Vec.Vec2 { return this.q.invRotate(v); }
+    // this * o: apply o first, then this.
+    mul(o: Transform2D) => Transform2D {
+        return Transform2D{ p: this.q.rotate(o.p).add(this.p), q: this.q.mul(o.q) };
+    }
+    // inverse(this) * o: o expressed in the local space of this.
+    invMul(o: Transform2D) => Transform2D {
+        return Transform2D{ p: this.q.invRotate(o.p.sub(this.p)), q: this.q.invMul(o.q) };
+    }
+    inverse() => Transform2D {
+        let iq = this.q.inverse();
+        return Transform2D{ p: iq.rotate(this.p).negate(), q: iq };
+    }
+    isFinite() => bool { return this.p.isFinite() && this.q.isFinite(); }
+}
+
+function transform2D(p: Vec.Vec2, angle: Math.Real) => Transform2D {
+    return Transform2D{ p: p, q: Rot2.rot2(angle) };
+}
+function transform2DIdentity() => Transform2D {
+    return Transform2D{ p: Vec.vec2(Vec.RZERO, Vec.RZERO), q: Rot2.rot2Identity() };
+}

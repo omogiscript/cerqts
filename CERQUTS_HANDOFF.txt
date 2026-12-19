@@ -220,3 +220,18 @@ Strip: 8 WS2812 pixels, no DOUT. Devices draw no current. Pools are growable lis
   4. DONE: dead M.UNO code removed (kind 0 is left unused in model.oms so numbers do not move;
      branches, Uno pin helpers and the Uno-only short-circuit warning are gone).
   5. Faster logic core if hand-built machines get slow.
+
+
+8. ROBOT CAR (yaphe-engine, first step)
+
+New part "Robot car" (M.ROBOT = 46, palette tab 0, last button; src/devices/robot.oms). A two-motor robot in a 1.6 x 1.0 m arena with one box obstacle, drawn
+top-down inside the part (frame.oms) while Run is on. The physics is the yaphe-engine package (github: the user's yaphe-engine repo), added with
+  os pkg add yaphe --path <folder of yaphe-engine>      (src/devices/robot.oms imports "yaphe"; the engine's mod.oms must flatten robotics/RobotSim2D.oms)
+Pins: 0 IN1, 1 IN2, 2 ENA, 3 IN3, 4 IN4, 5 ENB, 6 VM, 7 GND (inputs, left side), 8 ENCA, 9 ENCB (outputs, right side).
+  motor    each channel = (IN_a - IN_b) / 5 V, times EN / 5 V when EN is wired (an unwired EN = full). A PWM pin is its duty over the 1 ms slice, which the solver
+           shows as its average voltage, so PWM on an IN or on EN both give a share of full speed. VM must be above 4 V and GND on ground, or the motors are off.
+  encoders ENCA / ENCB are Norton drivers like the 74HC595 outputs (25 ohm when high, open when low); the level flips on every wheel pulse (20 per turn), so a
+           wheel turning at 4 turns / s gives about 80 pulses / s. Level changes are placed at slice ends (1 ms), not inside the slice.
+  engine   Rig.driveRobots (rig/step.oms, after driveShifts) calls Robot.update once per slice; RobotSim2D.advance runs whole 4 ms engine steps and keeps the rest.
+           A rebuild (any wiring change) makes a fresh robot (rig/wiring.oms). Rig.robotAt is the pool (rig/access.oms).
+Not yet: range sensor, a way to edit the arena, resetting the robot without changing the wiring, sound of motors, VM current draw (the motors draw no current).

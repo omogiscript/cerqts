@@ -59,6 +59,7 @@ function baseHalfW(k: int) => float {
     if (k == M.SEG7) { w = 40.0; }
     if (k == M.OLED) { w = 72.0; }
     if (k == M.STRIP) { w = 80.0; }
+    if (k == M.ROBOT) { w = 80.0; }
     if (k == M.HC595) { w = 32.0; }
     if (k == M.LED) { w = 20.0; }
     if (k == M.GND) { w = 16.0; }
@@ -82,6 +83,7 @@ function baseHalfH(k: int, bits: int) => float {
     if (k == M.SEG7) { h = 52.0; }
     if (k == M.OLED) { h = 48.0; }
     if (k == M.STRIP) { h = 22.0; }
+    if (k == M.ROBOT) { h = 60.0; }
     if (k == M.HC595) { h = 90.0; }
     if (k == M.LED) { h = 16.0; }
     if (k == M.GND) { h = 16.0; }
@@ -115,6 +117,7 @@ function pinDx(k: int, n: int, bits: int) => float {
     if (k == M.SEG7) { dx = -40.0; if (n >= 5) { dx = 40.0; } }
     if (k == M.OLED) { dx = -45.0 + (n as float) * 30.0; }
     if (k == M.STRIP) { dx = -80.0; }
+    if (k == M.ROBOT) { dx = -80.0; if (n >= 8) { dx = 80.0; } }
     if (k == M.HC595) { dx = -32.0; if ((n >= 3 && n <= 10) || n == 15) { dx = 32.0; } }
     if (k == M.ATMEGA) { dx = -24.0; if (n >= 14) { dx = 24.0; } }     // DIP: pins 1..14 down the left, 15..28 up the right
     if (k == M.REG || k == M.USB) { dx = -30.0; if (n == 1) { dx = 0.0; } if (n == 2) { dx = 30.0; } }
@@ -150,6 +153,10 @@ function pinDy(k: int, n: int, bits: int) => float {
     }
     if (k == M.OLED) { dy = -48.0; }
     if (k == M.STRIP) { dy = -16.0 + (n as float) * 16.0; }
+    if (k == M.ROBOT) {
+        dy = -49.0 + (n as float) * 14.0;                                   // IN1 .. GND down the left
+        if (n >= 8) { dy = -14.0 + ((n - 8) as float) * 28.0; }              // ENCA, ENCB on the right
+    }
     if (k == M.HC595) {
         dy = -36.0 + (n as float) * 18.0;                                  // SER, SRCLK, RCLK
         if (n >= 3 && n <= 10) { dy = -63.0 + ((n - 3) as float) * 18.0; }  // Q0..Q7

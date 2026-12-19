@@ -7,6 +7,7 @@ function partName(k: int) => char* {
     if (k == M.GND) { s = "Ground"; } if (k == M.BTN) { s = "Button"; } if (k == M.POT) { s = "Dial (potentiometer)"; }
     if (k == M.CAP) { s = "Capacitor"; } if (k == M.SERVO) { s = "Servo"; } if (k == M.BUZZ) { s = "Buzzer"; }
     if (k == M.SEG7) { s = "7-segment digit"; } if (k == M.OLED) { s = "OLED display"; } if (k == M.STRIP) { s = "LED strip"; }
+    if (k == M.ROBOT) { s = "Robot car"; }
     if (k == M.HC595) { s = "74HC595"; } if (k == M.ATMEGA) { s = "ATmega328P"; } if (k == M.XTAL) { s = "Crystal"; }
     if (k == M.REG) { s = "5V regulator"; } if (k == M.PIN) { s = "Chip pin"; } if (k == M.SUB) { s = "Your chip"; }
     if (k == M.NAND) { s = "NAND gate"; } if (k == M.AND) { s = "AND gate"; } if (k == M.OR) { s = "OR gate"; }
@@ -36,6 +37,7 @@ function brief(k: int) => char* {
     if (k == M.SEG7) { s = "One digit made of LEDs, common cathode."; }
     if (k == M.OLED) { s = "128x64 I2C display, address 0x3C."; }
     if (k == M.STRIP) { s = "8 WS2812 colour pixels."; }
+    if (k == M.ROBOT) { s = "Two-motor robot in a small arena (yaphe-engine). IN1/IN2/ENA and IN3/IN4/ENB drive the wheels like an L298; ENCA and ENCB pulse as the wheels turn."; }
     if (k == M.HC595) { s = "Shift register: serial in, 8 outputs, OE (low = on), MR (low = clear) and QH' for chaining."; }
     if (k == M.ATMEGA) { s = "The bare chip. Needs power; add a crystal for speed."; }
     if (k == M.XTAL) { s = "Sets the clock speed of a bare ATmega328P."; }

@@ -74,6 +74,7 @@
             if (k == M.SEG7) { col = 0x15161CFF; label = ""; }
             if (k == M.OLED) { col = 0x123A6BFF; label = ""; }
             if (k == M.STRIP) { col = 0x20222AFF; label = ""; }
+            if (k == M.ROBOT) { col = 0x1B1F2AFF; label = ""; }
             if (k == M.HC595) { col = 0x222222FF; label = "595"; }
             if (k == M.ATMEGA) { col = 0x202226FF; label = "328P"; }
             if (k == M.XTAL) { col = 0x8E93A8FF; label = "XT"; }
@@ -202,6 +203,31 @@
                             }
                         }
                     }
+                }
+            } else if (k == M.ROBOT) {
+                // top-down arena, 1.6 x 1.0 m at 80 px per metre (zoom 1), up is +y
+                let sc: float = 80.0 * z;
+                pen.fillRect(x - 0.8 * sc, y - 0.5 * sc, 1.6 * sc, 1.0 * sc, 0x16241CFF);
+                let rd: int = this.rig.dev.data[i];
+                if (this.rig.running() && rd >= 0) {
+                    let rb = this.rig.robot.data[rd];
+                    pen.fillRect(x + (rb.ox - rb.ohx) * sc, y - (rb.oy + rb.ohy) * sc, 2.0 * rb.ohx * sc, 2.0 * rb.ohy * sc, 0x5A6076FF);
+                    let rx: float = rb.px();
+                    let ry: float = rb.py();
+                    let rc: float = rb.rc();
+                    let rs: float = rb.rs();
+                    let fx: float = x + (rx + rc * rb.bl - rs * rb.bw) * sc;
+                    let fy: float = y - (ry + rs * rb.bl + rc * rb.bw) * sc;
+                    let gx: float = x + (rx + rc * rb.bl + rs * rb.bw) * sc;
+                    let gy: float = y - (ry + rs * rb.bl - rc * rb.bw) * sc;
+                    let hx2: float = x + (rx - rc * rb.bl + rs * rb.bw) * sc;
+                    let hy2: float = y - (ry - rs * rb.bl - rc * rb.bw) * sc;
+                    let ix: float = x + (rx - rc * rb.bl - rs * rb.bw) * sc;
+                    let iy: float = y - (ry - rs * rb.bl + rc * rb.bw) * sc;
+                    pen.line(fx, fy, gx, gy, 3.0 * z, 0xFFB454FF);
+                    pen.line(gx, gy, hx2, hy2, 2.0 * z, 0xE8ECF8FF);
+                    pen.line(hx2, hy2, ix, iy, 2.0 * z, 0xE8ECF8FF);
+                    pen.line(ix, iy, fx, fy, 2.0 * z, 0xE8ECF8FF);
                 }
             } else if (k == M.STRIP) {
                 let d: int = this.rig.dev.data[i];

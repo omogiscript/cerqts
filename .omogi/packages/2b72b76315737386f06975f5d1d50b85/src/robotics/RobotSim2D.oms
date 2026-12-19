@@ -1,0 +1,109 @@
+// src/robotics/RobotSim2D.oms
+// A ready-made top-down robot: a box chassis with two driven wheels, a range sensor and two wheel
+// encoders, stepped by a fixed-step accumulator. This is the object a cerqts part talks to:
+//
+//   let sim = createRobotSim2D(0.15, 0.075, 0.12, 0.03, 2.0, 1.5, 20.0, 20, 0.004);
+//   sim.addWall(3.0, 0.0, 0.1, 2.0, 0.0);
+//   // every cerqts slice:
+//   sim.setDrive(leftDuty, rightDuty);        // -1..1 from the H-bridge / PWM pins
+//   sim.advance(sliceSeconds);                // any elapsed time; runs whole fixed steps inside
+//   // then read sim.edgeCount / sim.edges[i] (time, wheel, dir) to drive encoder pins, and
+//   sim.clearEdges();
+//   let d = sim.range(0.15, 0.0, 0.0, 2.0);   // ultrasonic / IR distance
+//
+// Edge times are absolute simulation seconds (sim.simTime counts up), so a faster or slower caller
+// can place each pulse at the right moment instead of at the step boundary.
+
+module Math = import "math/Math.oms";
+module H = import "core/Handle.oms";
+module Tf = import "math/Transform2D.oms";
+module W = import "world2d/World2D.oms";
+module R = import "robotics/Robot2D.oms";
+
+const Z: Math.Real = 0.0;
+const ONE: Math.Real = 1.0;
+const CAR_DENSITY: Math.Real = 30.0;        // kg per m^2 of chassis
+const MAX_EDGES: i32 = 64;
+
+struct EncoderEdge2D {
+    time: Math.Real = 0.0;                  // absolute simulation seconds
+    wheel: i32 = 0;                         // 0 = left, 1 = right
+    dir: i32 = 1;                           // +1 forward, -1 reverse
+}
+
+struct RobotSim2D {
+    world: W.World2D*;
+    body: H.Handle;
+    drive: R.DiffDrive2D;
+    encL: R.Encoder2D;
+    encR: R.Encoder2D;
+    stepSize: Math.Real = 0.004;
+    accumulator: Math.Real = 0.0;
+    simTime: Math.Real = 0.0;
+    edges: [64]EncoderEdge2D;
+    edgeCount: i32 = 0;
+
+    // Drive commands in -1..1 (a PWM duty cycle with the direction pins applied).
+    setDrive(left: Math.Real, right: Math.Real) => void {
+        R.setDiffDrive2D(this.world, this.drive, left, right);
+    }
+
+    addWall(x: Math.Real, y: Math.Real, hx: Math.Real, hy: Math.Real, angle: Math.Real) => H.Handle {
+        return this.world.createStaticBox(x, y, hx, hy, angle);
+    }
+
+    addEdges(wheel: i32, pulses: i32, fraction: Math.Real) => void {
+        let n = pulses;
+        let dir: i32 = 1;
+        if (n < 0) { n = -n; dir = -1; }
+        for (let k: i32 = 0; k < n; k++) {
+            if (this.edgeCount < MAX_EDGES) {
+                // several pulses in one step: spread them evenly, the last one at `fraction`
+                let back = ((n - 1 - k) as Math.Real) / (n as Math.Real);
+                let f = Math.maxR(fraction - back, Z);
+                this.edges[this.edgeCount] = EncoderEdge2D{ time: this.simTime + f * this.stepSize, wheel: wheel, dir: dir };
+                this.edgeCount = this.edgeCount + 1;
+            }
+        }
+    }
+
+    // Advance by any elapsed time; only whole fixed steps are simulated, the remainder carries over.
+    advance(elapsed: Math.Real) => void {
+        this.accumulator = this.accumulator + elapsed;
+        for (let guard: i32 = 0; guard < 1000; guard++) {
+            if (this.accumulator < this.stepSize) break;
+            this.world.step(this.stepSize);
+            let pl = R.pollEncoder2D(this.world, &this.encL);
+            if (pl != 0) { this.addEdges(0, pl, this.encL.edgeFraction); }
+            let pr = R.pollEncoder2D(this.world, &this.encR);
+            if (pr != 0) { this.addEdges(1, pr, this.encR.edgeFraction); }
+            this.simTime = this.simTime + this.stepSize;
+            this.accumulator = this.accumulator - this.stepSize;
+        }
+    }
+
+    clearEdges() => void { this.edgeCount = 0; }
+
+    pose() => Tf.Transform2D { return this.world.getTransform(this.body); }
+
+    // Distance along a ray from (ox, oy) in the robot's frame at `angle` from its forward axis.
+    range(ox: Math.Real, oy: Math.Real, angle: Math.Real, maxRange: Math.Real) => Math.Real {
+        return R.senseDistance2D(this.world, this.body, ox, oy, angle, maxRange);
+    }
+}
+
+// Chassis half extents (hx forward, hy sideways), wheel track, wheel radius, per-wheel max drive
+// force (N), max speed (m/s), max sideways grip force (N), encoder pulses per wheel turn, step (s).
+function createRobotSim2D(hx: Math.Real, hy: Math.Real, track: Math.Real, wheelRadius: Math.Real,
+                          maxDriveForce: Math.Real, maxSpeed: Math.Real, maxLateralForce: Math.Real,
+                          pulsesPerRev: i32, stepSize: Math.Real) => RobotSim2D {
+    let w: W.World2D* = W.createTopDownWorld2D();
+    let body = w.createBox(Z, Z, hx, hy, Z, CAR_DENSITY);
+    let d = R.createDiffDrive2D(w, body, Z, track, wheelRadius, maxDriveForce, maxSpeed, maxLateralForce);
+    return RobotSim2D{
+        world: w, body: body, drive: d,
+        encL: R.createEncoder2D(d.left, pulsesPerRev),
+        encR: R.createEncoder2D(d.right, pulsesPerRev),
+        stepSize: stepSize
+    };
+}

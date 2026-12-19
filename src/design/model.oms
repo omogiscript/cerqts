@@ -59,6 +59,7 @@ const KEY: int = 40;     // 0 Q.  a button for one keyboard key: lbl0 = key code
 const JOY: int = 42;     // analog joystick module: 0 GND, 1 5V, 2 X, 3 Y, 4 SW (to ground when pressed)
 const SUPPLY: int = 43;  // power supply or battery: 0 +, 1 -.  val = volts
 const DIODE: int = 44;   // silicon rectifier: 0 A, 1 K
+const ROBOT: int = 46;   // robot car (yaphe-engine): 0 IN1, 1 IN2, 2 ENA, 3 IN3, 4 IN4, 5 ENB, 6 VM, 7 GND, 8 ENCA out, 9 ENCB out
 const USB: int = 45;     // USB power input: 0 VIN (sense), 1 GND, 2 5V. Off while VIN is above 6.6 V, 500 mA limit
 function isBlock(k: int) => bool { return k >= REG8 && k <= LCD; }
 // Register, adder, counter, mux and hex display can be 8, 16 or 32 bits wide; the width is kept in Part.val.
@@ -131,6 +132,7 @@ function mmW(k: int) => float {
     if (k == SEG7) { v = 12.7; }
     if (k == OLED) { v = 27.0; }
     if (k == STRIP) { v = 51.0; }
+    if (k == ROBOT) { v = 60.0; }
     if (k == HC595) { v = 7.62; }
     if (k == ATMEGA) { v = 7.62; }
     if (k == XTAL) { v = 11.0; }
@@ -155,6 +157,7 @@ function mmH(k: int) => float {
     if (k == SEG7) { v = 19.0; }
     if (k == OLED) { v = 27.0; }
     if (k == STRIP) { v = 10.0; }
+    if (k == ROBOT) { v = 45.0; }
     if (k == HC595) { v = 19.3; }
     if (k == ATMEGA) { v = 34.8; }
     if (k == XTAL) { v = 4.7; }
@@ -180,6 +183,7 @@ function pins(kind: int) => int {
     if (kind == SEG7) { n = 9; }
     if (kind == OLED) { n = 4; }
     if (kind == STRIP) { n = 3; }
+    if (kind == ROBOT) { n = 10; }
     if (kind == HC595) { n = 16; }
     if (kind == ATMEGA) { n = 28; }
     if (kind == REG || kind == USB) { n = 3; }
@@ -237,6 +241,14 @@ function atmegaName(i: int) => char* {
     return s;
 }
 
+function robotName(i: int) => char* {
+    let s: char* = "IN1";
+    if (i == 1) { s = "IN2"; } if (i == 2) { s = "ENA"; } if (i == 3) { s = "IN3"; } if (i == 4) { s = "IN4"; }
+    if (i == 5) { s = "ENB"; } if (i == 6) { s = "VM"; } if (i == 7) { s = "GND"; } if (i == 8) { s = "ENCA"; }
+    if (i == 9) { s = "ENCB"; }
+    return s;
+}
+
 function pinName(kind: int, i: int) => char* {
     let s: char* = "";
     if (kind == LED || kind == BUZZ) { s = "+"; if (i == 1) { s = "-"; } }
@@ -247,6 +259,7 @@ function pinName(kind: int, i: int) => char* {
     if (kind == OLED) { s = "VCC"; if (i == 1) { s = "GND"; } if (i == 2) { s = "SCL"; } if (i == 3) { s = "SDA"; } }
     if (kind == STRIP) { s = "DIN"; if (i == 1) { s = "5V"; } if (i == 2) { s = "GND"; } }
     if (kind == HC595) { s = chipName(i); }
+    if (kind == ROBOT) { s = robotName(i); }
     if (kind == ATMEGA) { s = atmegaName(i); }
     if (kind == XTAL) { s = "X1"; if (i == 1) { s = "X2"; } }
     if (kind == REG) { s = "IN"; if (i == 1) { s = "GND"; } if (i == 2) { s = "OUT"; } }

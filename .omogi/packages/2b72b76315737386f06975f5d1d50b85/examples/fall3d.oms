@@ -1,0 +1,22 @@
+// examples/fall3d.oms: a ball and a box drop onto a plane. Run:  os examples/fall3d.oms
+
+module Console = import "standard/1/Console.oms";
+module W = import "../src/world3d/World3D.oms";
+
+function main() => int {
+    let world: W.World3D* = W.createWorld3D();
+    world.createPlane(0.0, 1.0, 0.0, 0.0);
+    let ball = world.createSphere(0.0, 2.0, 0.0, 0.25, 500.0);
+    let box = world.createBox(1.0, 3.0, 0.0, 0.2, 0.2, 0.2, 400.0);
+    for (let i: i32 = 0; i <= 750; i++) {
+        world.step(0.004);
+        if (i % 125 == 0) {
+            Console.print("ball y = ");
+            Console.print(world.getPosition(ball).y as f64, 3);
+            Console.print("  box y = ");
+            Console.println(world.getPosition(box).y as f64, 3);
+        }
+    }
+    delete world;
+    return 0;
+}

@@ -207,8 +207,8 @@
         this.live = this.chipKind != M.ATMEGA;      // an Uno has its own 5 V rail; a bare chip waits for power
         this.findSides(parts);
         this.updateClock(parts);
-        this.shifts = 0; this.strips = 0; this.oleds = 0;
-        this.qI.clear(); this.qR.clear();
+        this.shifts = 0; this.strips = 0; this.oleds = 0; this.robots = 0;
+        this.qI.clear(); this.qR.clear(); this.rbI.clear(); this.rbR.clear();
 
         // a pin that only feeds gates still needs a solver node
         if (this.lg != nullptr) {
@@ -268,6 +268,24 @@
                             this.qI.data[n * Q_N + q] = this.ckt.add(4, node, 0, 0.0);
                             this.qR.data[n * Q_N + q] = this.ckt.add(0, node, 0, 1000000000.0);
                             if (this.qR.data[n * Q_N + q] < 0) { full = true; }
+                        }
+                    }
+                }
+            } else if (k == M.ROBOT) {
+                // a fresh robot in its arena; ENCA and ENCB are driven like 74HC595 outputs (Norton source, 25 ohm when on)
+                let n: int = this.robots;
+                while ((this.rbI.len as int) < (n + 1) * 2) { this.rbI.push(-1); this.rbR.push(-1); }
+                this.dev.data[i] = n;
+                this.robots = n + 1;
+                let rb: Rb.Robot* = this.robotAt(n);
+                rb.start();
+                for (let s: int = 0; s < 2; s = s + 1) {
+                    if (this.nl.isWired(b + 8 + s)) {
+                        let node: int = this.nl.nodeOf(b + 8 + s);
+                        if (node > 0) {
+                            this.rbI.data[n * 2 + s] = this.ckt.add(4, node, 0, 0.0);
+                            this.rbR.data[n * 2 + s] = this.ckt.add(0, node, 0, 1000000000.0);
+                            if (this.rbR.data[n * 2 + s] < 0) { full = true; }
                         }
                     }
                 }

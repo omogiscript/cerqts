@@ -1,0 +1,15 @@
+// yaphe-engine: a 2D and 3D rigid-body physics engine in OmogiScript. See README.md.
+// Facade: one alias per area. Each area is also importable on its own by file path.
+
+module Handle = import "core/Handle.oms";
+module Vec = import "math/Vec.oms";
+module Quat = import "math/Quat.oms";
+module Mat3 = import "math/Mat3.oms";
+module Rot2 = import "math/Rot2.oms";
+module Mat2 = import "math/Mat2.oms";
+module Transform2D = import "math/Transform2D.oms";
+module World2D = import "world2d/World2D.oms";
+module World3D = import "world3d/World3D.oms";
+module Robot2D = import "robotics/Robot2D.oms";
+// flattened (not aliased) so a program can call Y.createRobotSim2D(...) and name the type Y.RobotSim2D directly
+import * from "robotics/RobotSim2D.oms";

@@ -1,0 +1,77 @@
+// src/math/Mat3.oms
+// 3x3 matrix, row-major: element (row r, col c) = m[r * 3 + c]. Used for rotation matrices and
+// world-space inverse inertia tensors.
+
+module Math = import "Math.oms";
+module Vec = import "Vec.oms";
+module Quat = import "Quat.oms";
+
+const Z: Math.Real = 0.0;
+const ONE: Math.Real = 1.0;
+const TWO: Math.Real = 2.0;
+
+struct Mat3 {
+    m: [9]Math.Real;
+
+    mulVec(v: Vec.Vec3) => Vec.Vec3 {
+        return Vec.vec3(
+            this.m[0] * v.x + this.m[1] * v.y + this.m[2] * v.z,
+            this.m[3] * v.x + this.m[4] * v.y + this.m[5] * v.z,
+            this.m[6] * v.x + this.m[7] * v.y + this.m[8] * v.z
+        );
+    }
+    transpose() => Mat3 {
+        let r: Mat3;
+        for (let i: i32 = 0; i < 3; i++) {
+            for (let j: i32 = 0; j < 3; j++) { r.m[j * 3 + i] = this.m[i * 3 + j]; }
+        }
+        return r;
+    }
+    // this * o: apply o first, then this.
+    mul(o: Mat3) => Mat3 {
+        let r: Mat3;
+        for (let i: i32 = 0; i < 3; i++) {
+            for (let j: i32 = 0; j < 3; j++) {
+                let sum: Math.Real = Z;
+                for (let k: i32 = 0; k < 3; k++) { sum = sum + this.m[i * 3 + k] * o.m[k * 3 + j]; }
+                r.m[i * 3 + j] = sum;
+            }
+        }
+        return r;
+    }
+}
+
+function mat3Zero() => Mat3 {
+    let r: Mat3;
+    for (let i: i32 = 0; i < 9; i++) { r.m[i] = Z; }
+    return r;
+}
+function mat3Identity() => Mat3 {
+    let r = mat3Zero();
+    r.m[0] = ONE;
+    r.m[4] = ONE;
+    r.m[8] = ONE;
+    return r;
+}
+function mat3FromQuat(q: Quat.Quat) => Mat3 {
+    let xx = q.x * q.x; let yy = q.y * q.y; let zz = q.z * q.z;
+    let xy = q.x * q.y; let xz = q.x * q.z; let yz = q.y * q.z;
+    let wx = q.w * q.x; let wy = q.w * q.y; let wz = q.w * q.z;
+    let r: Mat3;
+    r.m[0] = ONE - TWO * (yy + zz); r.m[1] = TWO * (xy - wz);       r.m[2] = TWO * (xz + wy);
+    r.m[3] = TWO * (xy + wz);       r.m[4] = ONE - TWO * (xx + zz); r.m[5] = TWO * (yz - wx);
+    r.m[6] = TWO * (xz - wy);       r.m[7] = TWO * (yz + wx);       r.m[8] = ONE - TWO * (xx + yy);
+    return r;
+}
+// r * diag(d) * transpose(r): a diagonal tensor d (body space) rotated into world space.
+function mat3Congruence(r: Mat3, d: Vec.Vec3) => Mat3 {
+    let res: Mat3;
+    for (let i: i32 = 0; i < 3; i++) {
+        for (let j: i32 = 0; j < 3; j++) {
+            res.m[i * 3 + j] = r.m[i * 3] * d.x * r.m[j * 3]
+                             + r.m[i * 3 + 1] * d.y * r.m[j * 3 + 1]
+                             + r.m[i * 3 + 2] * d.z * r.m[j * 3 + 2];
+        }
+    }
+    return res;
+}

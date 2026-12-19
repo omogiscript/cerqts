@@ -42,6 +42,13 @@
         return m;
     }
 
+    robotAt(n: int) => Rb.Robot* {
+        while ((this.robot.len as int) <= n) { let f: Rb.Robot* = nullptr; this.robot.push(f); }
+        let m: Rb.Robot* = this.robot.data[n];
+        if (m == nullptr) { m = CMem.calloc(1, sizeof(Rb.Robot) as u64) as Rb.Robot*; this.robot.data[n] = m; }
+        return m;
+    }
+
     // a Rig inside a Board may not get its field defaults, so a clock of 0 falls back to the Uno's 16 MHz
     // (with 0 the CPU would be asked to run 0 cycles per slice and never move)
     hz() => i64 {
