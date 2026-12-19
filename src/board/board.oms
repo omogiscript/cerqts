@@ -102,7 +102,9 @@ struct Board {
     rcN: L.List<int>;            // route cache, one slot per wire (see route in wires.oms): points used, 0 = empty
     rcA: L.List<int>;            // the wire's two ends
     rcB: L.List<int>;
-    rcGeo: L.List<float>;        // the inputs the route was made for: ax, ay, bx, by, zoom
+    rcEp: L.List<int>;           // the layout epoch the route was made in; older than rcEpoch = stale
+    rcEpoch: int = 1;
+    rcGeo: L.List<float>;        // the inputs the route was made for: (bx - ax) / zoom, (by - ay) / zoom, unused
     rcPts: L.List<float>;        // the route, 12 floats a slot
     rcStamp: float = -1.0;       // layout the cache is valid for
     helpTopic: int = 0;

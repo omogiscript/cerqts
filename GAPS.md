@@ -26,6 +26,8 @@
 
 - Safe save, autosave and crash recovery (board.oms `writeFile`/`save`/`dirty`, app.oms `autosave`/`recoverPath`).
 
+- Zoom 0.02 to 40 (inside a chip 0.02 to 4), a per-frame budget for wire routing (6 ms; stale routes are kept while they are refreshed), and level of detail when zoomed out. Gate symbols instead of names are not done.
+
 - UI restyle, the custom title bar (`App.chrome`: window buttons, drag, edge resize, `setDecorated(false)`), fitted buttons and the board grid.
 
 ## Sketch build

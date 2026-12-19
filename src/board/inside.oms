@@ -140,7 +140,7 @@
             z = areaW / (x1 - x0);
             if (areaH / (y1 - y0) < z) { z = areaH / (y1 - y0); }
             if (z > 1.8) { z = 1.8; }
-            if (z < 0.2) { z = 0.2; }
+            if (z < 0.02) { z = 0.02; }
         }
         this.inZoom = z;
         this.inPanX = 20.0 + areaW * 0.5 - (x0 + x1) * 0.5 * z;
@@ -243,7 +243,7 @@
             let b: int = d.wires.data[n].b;
             let bp: int = d.wires.data[n].bp;
             if (a >= 0 && a < (d.parts.len as int) && b >= 0 && b < (d.parts.len as int)) {
-                let col: u32 = 0x5B7CFAFF;
+                let col: u32 = 0x35C2D6FF;
                 if (this.inHigh(this.lg.childInst(inst, a), d.parts.data[a].kind, ap)) { col = 0x7CFC9AFF; }
                 this.wireLine(pen, this.inPin(d, a, ap, false), this.inPin(d, a, ap, true), a * M.SLOTS + ap, this.inPin(d, b, bp, false), this.inPin(d, b, bp, true), b * M.SLOTS + bp, z, false, thick, col);
             }
@@ -286,7 +286,7 @@
             let f: float = 1.1;
             if (turn < 0.0) { f = 1.0 / 1.1; }
             let nz: float = this.inZoom * f;
-            if (nz >= 0.2 && nz <= 4.0) {
+            if (nz >= 0.02 && nz <= 4.0) {
                 this.inPanX = mx - (mx - this.inPanX) * f;
                 this.inPanY = my - (my - this.inPanY) * f;
                 this.inZoom = nz;

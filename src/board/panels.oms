@@ -171,6 +171,9 @@
 
         pen.text(140.0, (win.height() as float) - 62.0, "Click pin, pin: wire   R: rotate   Del: delete   Space: run   Up/Down: value   Ctrl+click: wire a bus   Drag space: pan   F: show all", 0x666A7AFF);
         pen.text(140.0, (win.height() as float) - 44.0, "Ctrl+click part or Ctrl+drag space: select several   Ctrl+A: all   Ctrl+C / Ctrl+V: copy, paste", 0x666A7AFF);
+        let zt: char[24];
+        Io.snprintf(&zt as char*, 24, "zoom %.1f%%", (this.zoom * 100.0) as double);       // so a stuck zoom can be reported as a number
+        pen.text((win.width() as float) - 110.0, (win.height() as float) - 62.0, &zt as char*, 0x8A90A8FF);
         if (this.lg.tooBig) { pen.text(140.0, 110.0, "Circuit too large: some chips or RAM parts are not simulated", 0xFFB74DFF); }
 
         // warnings, most important first

@@ -52,6 +52,21 @@ the console.gamecpu tab is committed. On top of it, in cerqts-safety.patch (not 
   leave prompt  Save / Don't save / Cancel before Home or the title-bar cross when something is unsaved.
 Next step for you: apply it, compile, and check the two things in section 4 (Safety).
 
+Then, in cerqts-zoom.patch (one step; it follows cerqts-1-cache-grid, cerqts-2-lod-minzoom, cerqts-3-wire-colour and cerqts-4-inside-minzoom, all
+applied and compiled; this patch only adds this text and GAPS.md). Seen on GitHub: 66fd3d3 "console". Board speed and zoom on big circuits (console3, gamecpu):
+  route cache   wires.oms route(): routes are stored relative to the wire's first end and divided by the zoom, so zooming and panning never touch the cache.
+                layoutStamp() no longer holds the zoom. A layout change no longer clears the cache: routes become stale (rcEpoch / rcEp) and are drawn as they
+                are while their ends have not moved, and are worked out again within a time budget of 6 ms a frame (3 ms for refreshing stale ones). Over
+                budget, a wire with no usable route is drawn with the plain right-angle route (not stored). The acc* counters are reset at the top of frame().
+  dot grid      frame.oms: always drawn; spacing doubles until the dots are 20 px apart; anchored at the pan origin.
+  zoom range    0.02 to 40 on the board (controls.oms, file.oms clamp on load, keys.oms fit) and 0.02 to 4 inside a chip (inside.oms; it was 0.2).
+  level of      frame.oms / wires.oms: below zoom 0.5 no dark wire edge, no round wire ends or corners; below 0.15 wires are 1 px; below 0.3 pin pads are hidden;
+  detail        below 0.5 value, key and servo text and block read-outs are hidden; gate names only when they fit in the box; below 0.7 gate bodies are tinted by
+                type (AND, NAND, OR, NOR, XOR, NOT, DFF). Idea not done: real gate symbols (D-shape, curve, triangle) between zoom 0.15 and 0.7.
+  zoom readout  panels.oms: "zoom N%" at the bottom right of the board (added in cerqts-zoomread.patch, to find out where a stuck zoom stops).
+  wire colour   idle wires are teal (0x35C2D6) in frame.oms, wires.oms (buses) and inside.oms; faces use the old blue (face.oms shapeColor 3). Faces can
+                still be green, like a wire that is high.
+
 
 3. FILES
 

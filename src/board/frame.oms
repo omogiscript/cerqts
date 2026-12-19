@@ -2,6 +2,7 @@
     // ---- one frame: input, simulate, draw ----
     frame(win: C.Win*, pen: C.Pen2D*) => void {
         this.rig.grow(this.parts.len as int);
+        this.accBus = 0; this.accRoute = 0; this.accMiss = 0; this.accReset = 0; this.accNotFound = 0; this.accGeo = 0;   // the route time budget is per frame
         if (!this.insideOpen) { this.input(win); }
         let now: i64 = Time.monotonicNs() as i64;
         let dt: i64 = now - this.last;
@@ -16,21 +17,23 @@
         if (this.insideOpen) { this.insideFrame(win, pen); return; }
 
         let z: float = this.zoom;
-        // dotted grid that pans and zooms with the circuit
-        if (z >= 0.4) {
-            let g: float = 16.0 * z;                           // 2.54 mm, the pin pitch
-            if (z < 0.75) { g = 32.0 * z; }
-            let gx: float = this.panX;
-            while (gx > 130.0 + g) { gx = gx - g; }
-            while (gx < 130.0) { gx = gx + g; }
-            let gy: float = this.panY;
-            while (gy > 48.0 + g) { gy = gy - g; }
-            while (gy < 48.0) { gy = gy + g; }
-            let gw: float = win.width() as float;
-            let gh: float = win.height() as float;
-            for (let xx: float = gx; xx < gw; xx = xx + g) {
-                for (let yy: float = gy; yy < gh; yy = yy + g) { pen.fillRect(xx, yy, 1.5, 1.5, 0x2C3248FF); }
-            }
+        // dotted grid that pans and zooms with the circuit. It is always drawn: zoomed out, the spacing doubles until
+        // the dots are at least 20 px apart (every dot is still on the pin pitch), so there are never more than a few
+        // thousand of them and they never merge into a smear
+        let g: float = 16.0 * z;                               // 2.54 mm, the pin pitch
+        while (g < 20.0) { g = g * 2.0; }
+        let gn: int = ((this.panX - 130.0) / g) as int;
+        let gx: float = this.panX - (gn as float) * g;         // the dot column at or after the workspace's left edge
+        while (gx < 130.0) { gx = gx + g; }
+        while (gx >= 130.0 + g) { gx = gx - g; }
+        let gm: int = ((this.panY - 48.0) / g) as int;
+        let gy: float = this.panY - (gm as float) * g;
+        while (gy < 48.0) { gy = gy + g; }
+        while (gy >= 48.0 + g) { gy = gy - g; }
+        let gw: float = win.width() as float;
+        let gh: float = win.height() as float;
+        for (let xx: float = gx; xx < gw; xx = xx + g) {
+            for (let yy: float = gy; yy < gh; yy = yy + g) { pen.fillRect(xx - 1.0, yy - 1.0, 2.0, 2.0, 0x3A4260FF); }
         }
         this.artDraw(pen);
         this.seeHoverPin = -1;
@@ -245,11 +248,10 @@
             }
         }
         let tParts: i64 = Time.monotonicNs() as i64;
-        this.accBus = 0; this.accRoute = 0; this.accMiss = 0; this.accReset = 0; this.accNotFound = 0; this.accGeo = 0;
         for (let i: int = 0; i < (this.wires.len as int); i = i + 1) {
             let a: int = this.wires.data[i].a * M.SLOTS + this.wires.data[i].ap;
             let b: int = this.wires.data[i].b * M.SLOTS + this.wires.data[i].bp;
-            let col: u32 = 0x5B7CFAFF;
+            let col: u32 = 0x35C2D6FF;
             if (this.high(a)) { col = 0x7CFC9AFF; }
             if (i == this.selWire) { col = 0xFFD54FFF; }
             let tb0: i64 = Time.monotonicNs() as i64;
