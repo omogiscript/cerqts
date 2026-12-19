@@ -212,6 +212,36 @@
         }
     }
 
+    // the lowest zoom the wheel allows: a fortieth of the zoom that fits the whole circuit, so the circuit can shrink to a dot
+    // with plenty of room around it to build on. A small circuit stops at 0.1, and nothing goes below 0.0002
+    minZoom(win: C.Win*) => float {
+        let x0: float = 0.0;
+        let y0: float = 0.0;
+        let x1: float = 0.0;
+        let y1: float = 0.0;
+        for (let i: int = 0; i < (this.parts.len as int); i = i + 1) {
+            let l: float = this.parts.data[i].x - this.halfW(i) - 30.0;
+            let r: float = this.parts.data[i].x + this.halfW(i) + 30.0;
+            let t: float = this.parts.data[i].y - this.halfH(i) - 30.0;
+            let b: float = this.parts.data[i].y + this.halfH(i) + 30.0;
+            if (i == 0 || l < x0) { x0 = l; }
+            if (i == 0 || r > x1) { x1 = r; }
+            if (i == 0 || t < y0) { y0 = t; }
+            if (i == 0 || b > y1) { y1 = b; }
+        }
+        let z: float = 0.1;
+        if (this.parts.len > 0) {
+            let areaW: float = (win.width() as float) - 130.0;
+            let areaH: float = (win.height() as float) - 100.0;
+            z = areaW / (x1 - x0);
+            if (areaH / (y1 - y0) < z) { z = areaH / (y1 - y0); }
+            z = z / 40.0;
+            if (z > 0.1) { z = 0.1; }
+        }
+        if (z < 0.0002) { z = 0.0002; }
+        return z;
+    }
+
     // centre the circuit and zoom so all of it is visible
     fit(win: C.Win*) => void {
         let x0: float = 0.0;
@@ -235,7 +265,7 @@
             z = areaW / (x1 - x0);
             if (areaH / (y1 - y0) < z) { z = areaH / (y1 - y0); }
             if (z > 1.5) { z = 1.5; }
-            if (z < 0.25) { z = 0.25; }
+            if (z < 0.0002) { z = 0.0002; }
         }
         this.zoom = z;
         this.panX = 130.0 + areaW * 0.5 - (x0 + x1) * 0.5 * z;

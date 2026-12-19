@@ -81,7 +81,7 @@
                 this.panX = J.getNum(root, "panX", 300.0) as float;
                 this.panY = J.getNum(root, "panY", 250.0) as float;
                 this.zoom = J.getNum(root, "zoom", 1.0) as float;
-                if (this.zoom < 0.25) { this.zoom = 0.25; }          // the wheel only works between 0.25 and 40; a project saved outside
+                if (this.zoom < 0.0002) { this.zoom = 0.0002; }      // the wheel only works above minZoom() and up to 40; a project saved outside
                 if (this.zoom > 40.0) { this.zoom = 40.0; }          // that (by another tool) would otherwise be stuck there
                 Pj.readCircuit(root, &this.parts, &this.wires);
                 F.readFace(&this.face, root);

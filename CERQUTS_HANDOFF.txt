@@ -64,6 +64,12 @@ applied and compiled; this patch only adds this text and GAPS.md). Seen on GitHu
   detail        below 0.5 value, key and servo text and block read-outs are hidden; gate names only when they fit in the box; below 0.7 gate bodies are tinted by
                 type (AND, NAND, OR, NOR, XOR, NOT, DFF). Idea not done: real gate symbols (D-shape, curve, triangle) between zoom 0.15 and 0.7.
   zoom readout  panels.oms: "zoom N%" at the bottom right of the board (added in cerqts-zoomread.patch, to find out where a stuck zoom stops).
+  cerqts-lod.patch (also holds the whole of cerqts-2-lod-minzoom, which had not taken effect in the user's build; zoom was stuck at 25%):
+  zoom range    keys.oms minZoom(win): a fortieth of the zoom that fits the whole circuit (0.1 at most, 0.0002 at least), so the circuit can be shrunk to a dot
+                with room to build around it. The board wheel (controls.oms) uses it. A saved zoom is clamped to 0.0002 on load. Inside a chip it is still 0.02.
+  dots          frame.oms: when a part is under 6 px across (and is not a chip) it is drawn as a 2 px dot and nothing else of it; below zoom 0.05 wires are not drawn.
+  faces         chips/console2.gamecpu.chip and console3.gamecpu.chip: face (k, w, h, pins, shapes, spots) scaled by 1.5, so the face is 472 x 384. The circuit
+                inside and the art are unchanged. Not done in console-tools/gen2.py: its --chip run would make the small face again (s = 0.1 there).
   wire colour   idle wires are teal (0x35C2D6) in frame.oms, wires.oms (buses) and inside.oms; faces use the old blue (face.oms shapeColor 3). Faces can
                 still be green, like a wire that is high.
 

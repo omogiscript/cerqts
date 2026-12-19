@@ -63,8 +63,9 @@
             let f: float = 1.1;
             if (turn < 0.0) { f = 1.0 / 1.1; }
             let z: float = this.zoom * f;
-            // a step is taken inside the range, or when it moves a view that is outside it back towards it
-            if ((z >= 0.25 && z <= 40.0) || (this.zoom < 0.25 && z > this.zoom) || (this.zoom > 40.0 && z < this.zoom)) {
+            // a step is taken inside the range (mz to 40; mz depends on the size of the circuit), or when it moves a view outside it back towards it
+            let mz: float = this.minZoom(win);
+            if ((z >= mz && z <= 40.0) || (this.zoom < mz && z > this.zoom) || (this.zoom > 40.0 && z < this.zoom)) {
                 this.panX = mx - (mx - this.panX) * f;
                 this.panY = my - (my - this.panY) * f;
                 this.zoom = z;

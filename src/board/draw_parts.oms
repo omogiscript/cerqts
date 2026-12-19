@@ -45,7 +45,7 @@
                 if (m.w == 32) { Io.snprintf(&t as char*, 16, "0x%08X", v); }
                 else if (m.w == 16) { Io.snprintf(&t as char*, 16, "0x%04X", v); }
                 else { Io.snprintf(&t as char*, 16, "0x%02X", v); }
-                pen.text(x - 14.0, y + 10.0, &t as char*, 0x7CFC9AFF);
+                if (z >= 0.5) { pen.text(x - 14.0, y + 10.0, &t as char*, 0x7CFC9AFF); }
             }
         }
     }

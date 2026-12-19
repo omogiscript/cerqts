@@ -50,6 +50,10 @@
                     pen.strokeRoundRect(x - w - 6.0, y - h - 6.0, w * 2.0 + 12.0, h * 2.0 + 12.0, 9.0, 1.5, 0xFFD54FFF);
                 }
             }
+            if (w < 3.0 && h < 3.0 && k != M.SUB) {          // far out a part is a dot
+                pen.fillRect(x - 1.0, y - 1.0, 2.0, 2.0, 0x8A90A8FF);
+                continue;
+            }
             let col: u32 = 0x3A3F50FF;
             let label: char* = "GND";
             if (k == M.RES) { col = 0x8D6E45FF; label = "R"; }
@@ -77,7 +81,15 @@
             if (k == M.SUPPLY) { col = 0x2E6B3AFF; label = "DC"; }
             if (k == M.DIODE) { col = 0x202226FF; label = "D"; }
             if (k == M.USB) { col = 0x6B7080FF; label = "USB"; }
-            if (M.isDigital(k)) { col = 0x26304AFF; label = ""; }
+            if (M.isDigital(k)) {
+                col = 0x26304AFF; label = "";
+                if (z < 0.7) {                       // zoomed out the names are unreadable, so each gate type gets its own tint
+                    if (k == M.AND) { col = 0x2D4A86FF; } if (k == M.NAND) { col = 0x3E3C8CFF; }
+                    if (k == M.OR) { col = 0x2E7A5CFF; } if (k == M.NOR) { col = 0x7A6A2AFF; }
+                    if (k == M.XOR) { col = 0x8A3A58FF; } if (k == M.NOT) { col = 0x8A5A2AFF; }
+                    if (k == M.DFF) { col = 0x2A7C88FF; }
+                }
+            }
             if (k == M.SUB) { col = 0x202226FF; }
             if ((k == M.SW && this.parts.data[i].down) || (k == M.KEY && this.rig.running() && this.high(i * M.SLOTS))) { col = 0x2E7D4FFF; }
             if (k == M.LAMP && this.high(i * M.SLOTS)) { col = 0xFFC107FF; }
@@ -137,11 +149,11 @@
                     name = "missing chip";
                     let d: Ch.ChipDef* = this.lib.find(this.parts.data[i].cid);
                     if (d != nullptr) { name = &d.name as char*; }
-                    pen.text(x - pen.textWidth(name, 1.0) / 2.0, y - h - 16.0, name, 0xE8ECF8FF);
-                } else if (k == M.PIN) { pen.text(x - pen.textWidth(name, 1.0) / 2.0, y - 9.0 * z - 14.0, name, 0xFFFFFFFF); }
-                else { pen.text(x - pen.textWidth(name, 1.0) / 2.0, y - 6.0, name, 0xFFFFFFFF); }
+                    if (z >= 0.1) { pen.text(x - pen.textWidth(name, 1.0) / 2.0, y - h - 16.0, name, 0xE8ECF8FF); }
+                } else if (k == M.PIN) { if (z >= 0.4) { pen.text(x - pen.textWidth(name, 1.0) / 2.0, y - 9.0 * z - 14.0, name, 0xFFFFFFFF); } }
+                else if (w * 2.0 >= pen.textWidth(name, 1.0) + 4.0) { pen.text(x - pen.textWidth(name, 1.0) / 2.0, y - 6.0, name, 0xFFFFFFFF); }   // only when it fits in the box
             }
-            if ((k == M.BTN || k == M.SW || k == M.JOY) && this.parts.data[i].lbl0 != 0) {        // the bound key, under the part
+            if (z >= 0.5 && (k == M.BTN || k == M.SW || k == M.JOY) && this.parts.data[i].lbl0 != 0) {        // the bound key, under the part
                 let bind: char* = this.keyName(this.parts.data[i].lbl0);
                 pen.text(x - pen.textWidth(bind, 1.0) / 2.0, y + h + 2.0, bind, 0xFFD54FFF);
             }
@@ -168,7 +180,7 @@
                 pen.circle(x, y, 6.0 * z, 0xD0D4E0FF);
                 let t: char[24];
                 Io.snprintf(&t as char*, 24, "%d deg", a);
-                pen.text(x - w, y + h + 4.0, &t as char*, 0xB0B4C8FF);
+                if (z >= 0.5) { pen.text(x - w, y + h + 4.0, &t as char*, 0xB0B4C8FF); }
             } else if (k == M.OLED) {
                 // the screen is always upright, one rectangle per run of lit pixels in a row
                 let s: float = z;
@@ -229,7 +241,7 @@
                     pen.text(x - 18.0, y + 10.0, st, 0xB0B4C8FF);
                 }
             }
-            if (k == M.RES || k == M.CAP || k == M.XTAL || k == M.REG || k == M.SUPPLY || k == M.CLK) {
+            if (z >= 0.5 && (k == M.RES || k == M.CAP || k == M.XTAL || k == M.REG || k == M.SUPPLY || k == M.CLK)) {
                 let t: char[24];
                 fmtVal(k, this.parts.data[i].val as double, &t as char*);
                 pen.text(x - w, y + h + 4.0, &t as char*, 0xB0B4C8FF);
@@ -241,14 +253,16 @@
                 let pc: u32 = 0xD4AF37FF;
                 if (this.wireFrom == i * M.SLOTS + p) { pc = 0xFFFFFFFF; }
                 if (this.rig.probeSlot == i * M.SLOTS + p) { pc = 0x7CFC9AFF; }
-                this.drawPad(pen, px, py, z, pc);
+                if (z >= 0.3 || pc != 0xD4AF37FF) { this.drawPad(pen, px, py, z, pc); }   // far out the pads are specks: only the highlighted ones stay
                 let tx: float = px + 6.0;          // a placed chip names its left pins on the left
                 if (k == M.SUB && px < x) { tx = px - 6.0 - pen.textWidth(this.pinLabel(i, p), 1.0); }
                 if (this.zoom >= 0.7) { pen.text(tx, py - 14.0, this.pinLabel(i, p), 0x8A90A8FF); }
             }
         }
         let tParts: i64 = Time.monotonicNs() as i64;
-        for (let i: int = 0; i < (this.wires.len as int); i = i + 1) {
+        let wireN: int = this.wires.len as int;
+        if (z < 0.05) { wireN = 0; }                         // far out wires are left out (and so are their routes)
+        for (let i: int = 0; i < wireN; i = i + 1) {
             let a: int = this.wires.data[i].a * M.SLOTS + this.wires.data[i].ap;
             let b: int = this.wires.data[i].b * M.SLOTS + this.wires.data[i].bp;
             let col: u32 = 0x35C2D6FF;
@@ -265,10 +279,17 @@
                     let ay: float = this.pinX(a, true);
                     let bx: float = this.pinX(b, false);
                     let by: float = this.pinX(b, true);
-                    this.wireLine(pen, ax, ay, a, bx, by, b, this.zoom, true, 6.0, 0x0D0F16FF);   // dark edge
-                    this.wireLine(pen, ax, ay, a, bx, by, b, this.zoom, true, 3.0, col);
-                    pen.circle(ax, ay, 3.5, col);
-                    pen.circle(bx, by, 3.5, col);
+                    // level of detail: zoomed out, the dark edge, the round ends and the round corners go, and the wire thins
+                    if (z >= 0.5) {
+                        this.wireLine(pen, ax, ay, a, bx, by, b, this.zoom, true, 6.0, 0x0D0F16FF);   // dark edge
+                        this.wireLine(pen, ax, ay, a, bx, by, b, this.zoom, true, 3.0, col);
+                        pen.circle(ax, ay, 3.5, col);
+                        pen.circle(bx, by, 3.5, col);
+                    } else if (z >= 0.15) {
+                        this.wireLine(pen, ax, ay, a, bx, by, b, this.zoom, true, 2.0, col);
+                    } else {
+                        this.wireLine(pen, ax, ay, a, bx, by, b, this.zoom, true, 1.0, col);
+                    }
                 }
             }
         }

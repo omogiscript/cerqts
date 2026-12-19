@@ -341,7 +341,7 @@
         let n: int = this.route(ax, ay, a, bx, by, b, z, avoid, p);
         for (let k: int = 0; k + 1 < n; k = k + 1) {
             pen.line(p[k * 2], p[k * 2 + 1], p[k * 2 + 2], p[k * 2 + 3], w, col);
-            if (k > 0) { pen.circle(p[k * 2], p[k * 2 + 1], w * 0.5, col); }   // round off the corners
+            if (k > 0 && z >= 0.5) { pen.circle(p[k * 2], p[k * 2 + 1], w * 0.5, col); }   // round off the corners
         }
     }
 
