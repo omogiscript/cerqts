@@ -1,6 +1,15 @@
 # cerqts
 
-A circuit simulator written in Omogiscript, for people building their own Arduinos and computers. Draw a circuit, write a sketch and run both together. The Arduino is a prebuilt part, and you can make your own chips, CPUs and consoles inside the app.
+**Build a computer from the transistor-level ideas up, then run it.** cerqts is a desktop circuit and computer designer written entirely in [Omogiscript](https://github.com/omogiscript/omogiscript). Draw a circuit, write code for it and watch both run together, whether the brain is a real ATmega328P executing your compiled Arduino sketch or a CPU you designed yourself.
+
+- **Real Arduino, real code.** A cycle-level ATmega328P core runs the HEX your sketch builds to, wired into an analog circuit solver with LEDs, servos, buzzers, an OLED, LED strips, shift registers, potentiometers and a scope.
+- **Your own architecture.** Build a CPU from gates, flip-flops, registers, an adder and memory, write its instruction set, and program it with an assembler you define. `computer8` is an 8-bit computer and the `console` examples are small game computers, all made of logic parts, and every one of them can be opened and read.
+- **Everything composes.** Select a circuit, press **Make chip**, and it becomes a part with its own pins, package and face. Chips go inside chips to any depth. The Uno is not built in: `uno_board` is a chip made from an ATmega and ordinary parts, and you can open it.
+- **See inside while it runs.** Look inside a chip with its live circuit, or make it see-through so the circuit is drawn inside its own shape among the other parts. Pause, step by instruction or by clock edge, and inspect the CPU and SRAM.
+- **Built to scale.** There are no fixed limits on chips, parts or nesting depth, and the editor stays usable on large circuits (zoom from the whole machine down to a single wire, with level of detail and a route cache).
+- **Real sizes.** Lengths are in millimetres, pins sit 2.54 mm apart, and a finished chip gets a DIP package or keeps the outline you drew.
+
+Next up is physics: parts that are also physical objects, so a motor driven by your circuit can turn a real wheel in a simulated world (see [yaphe-engine](https://github.com/omogiscript/yaphe-engine)). That is early work; today it is one stand-in robot part.
 
 ## Running it
 

@@ -234,4 +234,8 @@ Pins: 0 IN1, 1 IN2, 2 ENA, 3 IN3, 4 IN4, 5 ENB, 6 VM, 7 GND (inputs, left side),
            wheel turning at 4 turns / s gives about 80 pulses / s. Level changes are placed at slice ends (1 ms), not inside the slice.
   engine   Rig.driveRobots (rig/step.oms, after driveShifts) calls Robot.update once per slice; RobotSim2D.advance runs whole 4 ms engine steps and keeps the rest.
            A rebuild (any wiring change) makes a fresh robot (rig/wiring.oms). Rig.robotAt is the pool (rig/access.oms).
+DESIGN DECISION (20 December 2026, user): this built-in part breaks section 0 (ready-made things are projects built from basic parts). It is a TEMPORARY
+stand-in. Do not add features to it. The real robot car is a composite chip (chips/robot_car.chip, like uno_board.chip) made from basic physical parts: motor +
+wheel, chassis, wheel encoder, range sensor and a motor driver. That needs ONE physics world built at Run from the physical descriptions of all parts in the
+circuit (parts get an optional physical description in the project file). Design this with the user before coding; yaphe-engine handoff.txt has the same note.
 Not yet: range sensor, a way to edit the arena, resetting the robot without changing the wiring, sound of motors, VM current draw (the motors draw no current).
