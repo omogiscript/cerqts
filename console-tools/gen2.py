@@ -1,4 +1,4 @@
-# Generates chips/console<N>.gamecpu.chip and examples/console<N>.* for cerqts, levels 2 (dodge) and 3 (chase)
+# Generates chips/console<N>.gamecpu.chip and examples/console<N>.* for cerqts, levels 2 (dodge), 3 (chase) and 4 (four chasers)
 #   python3 console-tools/gen2.py            writes the examples and programs (and a chip that is missing)
 #   python3 console-tools/gen2.py --chip     also rewrites the chips
 # Each chip is a modified clone of gamecpu (see gen.py): same pins, same screen, but it has
@@ -12,8 +12,11 @@ from gen import B, pack, nameHash, ROOT, PIN, SUB, NAND, AND, OR, NOR, XOR, NOT,
 MUX8 = 33
 def chipname(level): return 'console%d.gamecpu' % level
 
-def chip(level=2):
+def chip(level=2, counts=None):
     chase = level >= 3
+    big = level >= 4                         # level 4: five sprites (3-bit select), NEAR / RANDOM conditions, frame counter
+    if big and counts is None:               # first pass: count the gates of each group; second pass: place the groups
+        return chip(level, counts=chip(level, counts={})[1].counts)
     c = B()
     grids = {}
     GRID = {'run': (-1100, 1900, 10, 110, 90), 'dec': (100, 1900, 6, 110, 90), 'hit': (-1100, 2700, 10, 110, 90),
@@ -70,6 +73,9 @@ def chip(level=2):
     for i in range(8): wire(arg(i), ('selr', i))
     s0, s1 = ('selr', 10), ('selr', 11)
     dec = dec4(s0, s1, 'dec')
+    if big:                                  # slots 0..3 need the third select bit low, slot 4 needs it high
+        s2 = ('selr', 12); ns2 = gate(NOT, s2, g='dec')
+        dec = [gate(AND, d_, ns2, g='dec') for d_ in dec] + [gate(AND, dec[0], s2, g='dec')]
     ax = ex(4); nax = gate(NOT, ax, g='dec')
     sg = ex(2); nsg = gate(NOT, sg, g='dec')
 
@@ -85,10 +91,16 @@ def chip(level=2):
         for i in range(8):
             wire(('reg%s0' % a, 10 + i), ('mx%s01' % a, i)); wire(('reg%s1' % a, 10 + i), ('mx%s01' % a, 8 + i))
             wire(('reg%s2' % a, 10 + i), ('mx%s23' % a, i)); wire(('reg%s3' % a, 10 + i), ('mx%s23' % a, 8 + i))
-            wire(('mx%s01' % a, 17 + i), ('mx%s' % a, i)); wire(('mx%s23' % a, 17 + i), ('mx%s' % a, 8 + i))
+            if big:       # slots 0..3 through mxA (select bit 1), then slot 4 against that (select bit 2)
+                wire(('mx%s01' % a, 17 + i), ('mxA' + a, i)); wire(('mx%s23' % a, 17 + i), ('mxA' + a, 8 + i))
+                wire(('mxA' + a, 17 + i), ('mx%s' % a, i)); wire(('reg%s4' % a, 10 + i), ('mx%s' % a, 8 + i))
+            else:
+                wire(('mx%s01' % a, 17 + i), ('mx%s' % a, i)); wire(('mx%s23' % a, 17 + i), ('mx%s' % a, 8 + i))
             wire(('mx%s' % a, 17 + i), ('mxL' + a, i))              # B stays unwired = 0, so LD gives 0 + argument
             wire(('mxL' + a, 17 + i), ('add' + a, i)); wire(arg(i), ('add' + a, 8 + i))
-        wire(s0, ('mx%s01' % a, 16)); wire(s0, ('mx%s23' % a, 16)); wire(s1, ('mx%s' % a, 16))
+        wire(s0, ('mx%s01' % a, 16)); wire(s0, ('mx%s23' % a, 16))
+        if big: wire(s1, ('mxA' + a, 16)); wire(s2, ('mx%s' % a, 16))
+        else: wire(s1, ('mx%s' % a, 16))
         wire(op(5), ('mxL' + a, 16))
     c.add('hexX', HEXD, 1650, -300); c.add('hexY', HEXD, 1650, -300 + BY)
     for i in range(8): wire(('regX0', 10 + i), ('hexX', i)); wire(('regY0', 10 + i), ('hexY', i))
@@ -129,12 +141,15 @@ def chip(level=2):
     cidx = [gate(OR, gate(AND, ex(5 + b), nfeq, g='flag'), gate(AND, arg(6 + b), cb(4), g='flag'), g='flag') for b in (0, 1)]
     cdec = dec4(cidx[0], cidx[1], 'flag')
     flags = {}
-    for m in (1, 2, 3):
+    MOBS = (1, 2, 3, 4) if big else (1, 2, 3)
+    for m in MOBS:
         for k in range(4):
             flags[(m, k)] = 'f%d%d' % (m, k)
             c.add(flags[(m, k)], DFF, 100 + 110 * (4 * (m - 1) + k), 3300)
     flag = tree(OR, [gate(AND, gate(AND, dec[m], cdec[k], g='flag'), (flags[(m, k)], 2), g='flag')
-                     for m in (1, 2, 3) for k in range(4)], 'flag')
+                     for m in MOBS for k in range(4)], 'flag')
+    if big:         # the player's flag 0 is not a direction flag: it restarts the frame counter (see below)
+        flags[(0, 0)] = 'dead'; c.add('dead', DFF, 400, 1330)
     feq = gate(AND, flag, eq, g='flag')
     if chase:      # toggle: write the opposite of the flag that is tested (the same one, since this is not FEQ)
         val = gate(XOR, ex(2), gate(AND, ex(7), flag, g='flag'), g='flag')
@@ -144,7 +159,21 @@ def chip(level=2):
 
     # ---- chase (level 3): which way is the player, one axis at a time ----
     chs = None
-    if chase:
+    if big:        # level 4: ext bit 5 (yf) picks which gap is closed first: X first as before, or Y first
+        def sidedness(a):
+            d = [('hit' + a, 17 + i) for i in range(6)]
+            return gate(NOT, tree(OR, d, 'chs'), g='chs'), d[5]
+        zxx, nx = sidedness('X'); zyy, ny = sidedness('Y')
+        notzx, notzy = gate(NOT, zxx, g='chs'), gate(NOT, zyy, g='chs')
+        yf = ex(5)
+        enH = gate(NOT, gate(AND, yf, notzy, g='chs'), g='chs')          # sideways only when not (Y first and not yet lined up in Y)
+        enV = gate(OR, yf, zxx, g='chs')                                  # vertical when Y first, or when lined up in X
+        hp = gate(AND, gate(AND, notzx, gate(NOT, nx, g='chs'), g='chs'), enH, g='chs'); hm = gate(AND, gate(AND, notzx, nx, g='chs'), enH, g='chs')
+        vp = gate(AND, gate(AND, notzy, gate(NOT, ny, g='chs'), g='chs'), enV, g='chs'); vm = gate(AND, gate(AND, notzy, ny, g='chs'), enV, g='chs')
+        cx_ = gate(OR, gate(AND, nsg, hp, g='chs'), gate(AND, sg, hm, g='chs'), g='chs')
+        cy_ = gate(OR, gate(AND, nsg, vp, g='chs'), gate(AND, sg, vm, g='chs'), g='chs')
+        chs = gate(OR, gate(AND, nax, cx_, g='chs'), gate(AND, ax, cy_, g='chs'), g='chs')
+    elif chase:
         def sidedness(a):
             d = [('hit' + a, 17 + i) for i in range(6)]
             same = gate(NOT, tree(OR, d, 'chs'), g='chs')                # 0: lined up on this axis
@@ -158,19 +187,39 @@ def chip(level=2):
         cy_ = gate(OR, gate(AND, nsg, pyp, g='chs'), gate(AND, sg, pym, g='chs'), g='chs')
         chs = gate(OR, gate(AND, nax, cx_, g='chs'), gate(AND, ax, cy_, g='chs'), g='chs')
 
+    # ---- level 4: NEAR (within 8 of the player on both axes), a random direction, and the frame counter ----
+    near = rnd = None
+    if big:
+        def eight(a):                       # |player - mob| < 8 on this axis: bits 5, 4, 3 of the difference all equal
+            d3 = [('hit' + a, 17 + i) for i in (3, 4, 5)]
+            return gate(OR, gate(NOT, tree(OR, d3, 'chs'), g='chs'), tree(AND, d3, 'chs'), g='chs')
+        near = gate(AND, eight('X'), eight('Y'), g='chs')
+        # eight flip-flops that shift once per frame (on LATCH); the feedback is an XNOR of bits 7, 5, 4, 3, so all zeros is not a dead state.
+        # The random direction is the two lowest bits: ext sign / axis say which of the four directions this instruction is for
+        for i in range(8): c.add('lf%d' % i, DFF, -850 + 80 * i, 1560)
+        lf = [('lf%d' % i, 2) for i in range(8)]
+        wire(gate(NOT, gate(XOR, gate(XOR, lf[7], lf[5], g='run'), gate(XOR, lf[4], lf[3], g='run'), g='run'), g='run'), ('lf0', 0))
+        for i in range(1, 8): wire(lf[i - 1], ('lf%d' % i, 0))
+        for i in range(8): wire(op(6), ('lf%d' % i, 1))
+        rnd = gate(AND, gate(NOT, gate(XOR, lf[0], sg, g='run'), g='run'), gate(NOT, gate(XOR, lf[1], ax, g='run'), g='run'), g='run')
+        # frame counter: counts LATCH (once per loop), and is reset by the player's flag 0 ('dead'), which the hit routine sets
+        c.add('tmr', CNT8, -1000, 1500, 16); c.add('hexT', HEXD, -1000, 1760, 16)
+        wire(op(6), ('tmr', 16)); wire(('dead', 2), ('tmr', 18))
+        for i in range(16): wire(('tmr', 19 + i), ('hexT', i))
+
     # ---- should this instruction run? ----
     lat = {n: ('l' + n, 2) for n in 'RLDU'}
     bx = gate(OR, gate(AND, nsg, lat['R'], g='run'), gate(AND, sg, lat['L'], g='run'), g='run')
     by = gate(OR, gate(AND, nsg, lat['D'], g='run'), gate(AND, sg, lat['U'], g='run'), g='run')
     btn = gate(OR, gate(AND, nax, bx, g='run'), gate(AND, ax, by, g='run'), g='run')
-    srcs = [btn, hit, flag, eq, feq] + ([chs] if chase else [])
+    srcs = [btn, hit, flag, eq, feq] + ([chs] if chase else []) + ([near, rnd] if big else [])
     conds = [gate(AND, cb(i), s_, g='run') for i, s_ in enumerate(srcs)]
     none = gate(NOT, tree(OR, [cb(i) for i in range(len(srcs))], 'run'), g='run')
     run = gate(XOR, gate(OR, none, tree(OR, conds, 'run'), g='run'), ex(3), g='run')
 
     # ---- what an instruction that runs does ----
     enX, enY = gate(AND, op(0), run, g='misc'), gate(AND, op(1), run, g='misc')
-    for e in range(4):
+    for e in range(NS):
         wire(gate(NAND, enX, dec[e], g='misc'), ('regX%d' % e, 9)); wire(gate(NAND, enY, dec[e], g='misc'), ('regY%d' % e, 9))
     wire(gate(AND, op(3), run, g='misc'), ('pc', 17))                        # JUMP
     wire(gate(NAND, op(7), run, g='misc'), ('selr', 9))                       # SEL
@@ -195,12 +244,15 @@ def chip(level=2):
     fy = lambda v: cy + v / s
     a, b = pack('gamecpu%d' % level)
     xa, _ = pack('X'); ya, _ = pack('Y')
-    spot_face = [(fw - 58, -fh + 16), (fw - 58, -fh + 101)]
+    spot_face = [(fw - 87, -fh + 24), (fw - 87, -fh + 151.5)]            # 1.5 times the first layout: the face was scaled by hand
     hx, hy = c.names['hexX'], c.names['hexY']
-    art_shapes = [[0, x0, y0, x1 - x0, y1 - y0, 0, 0, 3, 0, 0], [3, cx, fy(-fh + 11), 0, 0, a, b, 4, 0, 0],
-                  [3, fx(spot_face[0][0] - 24), fy(spot_face[0][1]), 0, 0, xa, 0, 5, 0, 0],
-                  [3, fx(spot_face[1][0] - 24), fy(spot_face[1][1]), 0, 0, ya, 0, 5, 0, 0]]
+    art_shapes = [[0, x0, y0, x1 - x0, y1 - y0, 0, 0, 3, 0, 0], [3, cx, fy(-fh + 16.5), 0, 0, a, b, 4, 0, 0],
+                  [3, fx(spot_face[0][0] - 36), fy(spot_face[0][1]), 0, 0, xa, 0, 5, 0, 0],
+                  [3, fx(spot_face[1][0] - 36), fy(spot_face[1][1]), 0, 0, ya, 0, 5, 0, 0]]
     spot_parts = [hx, hy]
+    if big:                                                               # the frame counter, as a third readout under X and Y
+        spot_face.append((fw - 87, -fh + 279)); spot_parts.append(c.names['hexT'])
+        art_shapes.append([3, fx(spot_face[2][0] - 36), fy(spot_face[2][1]), 0, 0, pack('T')[0], 0, 5, 0, 0])
     art = {'w': 44, 'h': 40, 'pins': [], 'shapes': art_shapes, 'spots': [[i, 0, 0] for i in spot_parts]}
     shapes = []
     for sh in art_shapes:
@@ -226,7 +278,7 @@ def example(level, hz=3000):
 
 if __name__ == '__main__':
     from program2 import asm_text, assemble
-    for level in (2, 3):
+    for level in (2, 3, 4):
         c, cb = chip(level)
         path = ROOT + '/chips/' + chipname(level) + '.chip'
         if '--chip' in sys.argv or not os.path.exists(path):   # the chip in the repo may have been edited in the app: only rewrite it when asked
@@ -234,7 +286,7 @@ if __name__ == '__main__':
         asm = asm_text(level)
         binary, labels, n = assemble(asm)
         assert max(labels.values()) < 256, 'a jump target does not fit in the argument byte'
-        json.dump(example(level), open(ROOT + '/examples/console%d.omni' % level, 'w'), separators=(',', ':'))
+        json.dump(example(level, 3000), open(ROOT + '/examples/console%d.omni' % level, 'w'), separators=(',', ':'))
         open(ROOT + '/examples/console%d.asm' % level, 'w').write(asm)
         open(ROOT + '/examples/console%d.bin' % level, 'wb').write(binary)
         print('console%d: ok' % level, len(c['parts']), 'parts', len(c['wires']), 'wires,', n, 'instructions', labels)

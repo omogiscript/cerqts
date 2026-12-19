@@ -16,7 +16,7 @@ Build and run `src/main.oms` with the Omogiscript engine, from the repository ro
 
 `console` is a small game computer: a CPU chip, a screen and four arrow keys, with a small diamond you move around. It also needs no sketch; see [examples/console.md](examples/console.md).
 
-`console2` is the next level: a bigger clone of the console chip with three mobs (two walk round a box, one bounces diagonally) that send you back to the start when they touch you; see [examples/console2.md](examples/console2.md). `console3` adds a mob that chases you; see [examples/console3.md](examples/console3.md).
+`console2` is the next level: a bigger clone of the console chip with three mobs (two walk round a box, one bounces diagonally) that send you back to the start when they touch you; see [examples/console2.md](examples/console2.md). `console3` adds a mob that chases you; see [examples/console3.md](examples/console3.md). `console4` has four chasers with different rules and a frame counter; see [examples/console4.md](examples/console4.md).
 
 ## What works
 

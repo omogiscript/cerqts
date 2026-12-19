@@ -15,32 +15,37 @@ SUFFIX = {   # cond bit, axis, sign, neg, takes a flag number
     '_HIT': (2, 0, 0, 0, 0),
     '_F':   (4, 0, 0, 0, 1), '_NF': (4, 0, 0, 1, 1),
     '_CR':  (32, 0, 0, 0, 0), '_CL': (32, 0, 1, 0, 0), '_CD': (32, 1, 0, 0, 0), '_CU': (32, 1, 1, 0, 0),
+    # level 4: the same chase, but vertical first (ext bit 5 set); NEAR / FAR (within 8 of the player on both axes); a random direction
+    '_YR':  (32, 0, 0, 0, 0), '_YL': (32, 0, 1, 0, 0), '_YD': (32, 1, 0, 0, 0), '_YU': (32, 1, 1, 0, 0),
+    '_NR':  (64, 0, 0, 0, 0), '_FR': (64, 0, 0, 1, 0),
+    '_RR':  (128, 0, 0, 0, 0), '_RL': (128, 0, 1, 0, 0), '_RD': (128, 1, 0, 0, 0), '_RU': (128, 1, 1, 0, 0),
 }
+YFIRST = ('_YR', '_YL', '_YD', '_YU')           # ext bit 5 (the IDX0 bit, unused by an add) says: close the Y gap first
 BASE = {'ADDX': 0x01, 'ADDY': 0x02, 'ADDXY': 0x03, 'LDX': 0x21, 'LDY': 0x22, 'LDXY': 0x23,
         'PUT': 0x04, 'PUTX': 0x05, 'PUTY': 0x06, 'PUTXY': 0x07, 'JUMP': 0x08}
 
 def b8(n): return format(n, '08b')
 def spec(name):
-    """-> opcode, cond, axis, sign/value, neg, toggle, has shade, has flag number, argument pattern"""
-    if name in ('SEL', 'LATCH'): return (0x80 if name == 'SEL' else 0x40, 0, 0, 0, 0, 0, 0, 0, 'n' * 8 if name == 'SEL' else '0' * 8)
-    if name == 'TOG': return (0x10, 0, 0, 1, 0, 1, 0, 1, '0' * 8)
+    """-> opcode, cond, axis, sign/value, neg, toggle, has shade, has flag number, argument pattern, extra ext bits"""
+    if name in ('SEL', 'LATCH'): return (0x80 if name == 'SEL' else 0x40, 0, 0, 0, 0, 0, 0, 0, 'n' * 8 if name == 'SEL' else '0' * 8, 0)
+    if name == 'TOG': return (0x10, 0, 0, 1, 0, 1, 0, 1, '0' * 8, 0)
     if name.startswith('SETF'):
         val = int(name[4]); rest = name[5:]
-        if rest == '': return (0x10, 0, 0, val, 0, 0, 0, 1, '0' * 8)
+        if rest == '': return (0x10, 0, 0, val, 0, 0, 0, 1, '0' * 8, 0)
         kind, axis = rest[1:-1], 'XY'.index(rest[-1])
-        if kind == 'EQ': return (0x10, 8, axis, val, 0, 0, 0, 1, '00nnnnnn')
-        if kind == 'FEQ': return (0x10, 16, axis, val, 0, 0, 0, 1, 'kknnnnnn')
+        if kind == 'EQ': return (0x10, 8, axis, val, 0, 0, 0, 1, '00nnnnnn', 0)
+        if kind == 'FEQ': return (0x10, 16, axis, val, 0, 0, 0, 1, 'kknnnnnn', 0)
     for sfx in sorted(SUFFIX, key=len, reverse=True):
         base = name[:-len(sfx)] if sfx else name
         if (sfx == '' or name.endswith(sfx)) and base in BASE:
             cond, axis, sign, neg, idx = SUFFIX[sfx]
             shade = base.startswith('PUT')
             step = base not in ('PUT',)
-            return (BASE[base], cond, axis, sign, neg, 0, int(shade), idx, 'n' * 8 if step else '0' * 8)
+            return (BASE[base], cond, axis, sign, neg, 0, int(shade), idx, 'n' * 8 if step else '0' * 8, 32 if sfx in YFIRST else 0)
     raise KeyError(name)
 def op_line(name):
-    opc, cond, axis, sv, neg, tog, shade, idx, argp = spec(name)
-    ext = str(tog) + ('ii' if idx else '00') + str(axis) + str(neg) + str(sv) + ('ss' if shade else '00')
+    opc, cond, axis, sv, neg, tog, shade, idx, argp, more = spec(name)
+    ext = str(tog) + ('ii' if idx else format(more >> 5 & 3, '02b')) + str(axis) + str(neg) + str(sv) + ('ss' if shade else '00')
     return '.op %-10s %s %s %s %s' % (name, ext, b8(opc), argp, b8(cond))
 
 # ---- sprites ---------------------------------------------------------------------------------------------------------
@@ -100,6 +105,15 @@ LEVELS = {
         dict(kind='diag', x=(4, 44), y=(18, 58), start=(10, 50), flags=(0,),  note='bounces diagonally')],
 }
 CHASE_PERIOD_FLAG = 0
+# level 4: four chasers, each with its own rule. prio: which gap it closes first; mode: chase always, chase only when far (and wander when
+# near), or chase only when near (and wander when far). shade: the two dark shades tell the pure chasers from the mixed ones.
+LEVELS[4] = [
+    dict(kind='ai', name='Blinky', start=(58, 6),  shade=3, prio='x', mode='chase', note='Blinky chases you along x first, every other frame'),
+    dict(kind='ai', name='Pinky',  start=(6, 58),  shade=3, prio='y', mode='chase', note='Pinky chases you along y first, every other frame'),
+    dict(kind='ai', name='Clyde',  start=(58, 58), shade=2, prio='x', mode='far',   note='Clyde chases you while you are far and wanders when you are near'),
+    dict(kind='ai', name='Guard',  start=(6, 6),   shade=2, prio='y', mode='near',  note='Guard wanders until you come near, then chases you'),
+]
+WANDER_STEPS = 2          # a wanderer takes this many steps in its random direction each frame
 
 def fmt(ins, note=''):
     name, *args = ins
@@ -120,6 +134,7 @@ def program(level):
     def I(t, note=''): P.append(('ins', t, note))
     def many(lst, note=''):
         for k, t in enumerate(lst): I(t, note if k == 0 else '')
+    if level == 4: return program4(mobs, P, T, L, I, many)
     chaser = [m for m, d in enumerate(mobs, 1) if d['kind'] == 'chase']
     T('; ---- start: place the player and the three mobs, draw them once, then run the loop ----')
     L('start:')
@@ -187,8 +202,67 @@ def program(level):
     I(('JUMP', 'loop'))
     return P
 
+def program4(mobs, P, T, L, I, many):
+    """console4: the program starts by jumping to the hit routine (it draws everything and restarts the frame counter), so every label
+    that a jump needs sits low in the program: a jump can only reach 0 to 255 (the argument byte)"""
+    T('; ---- start: the hit routine also draws everything for the first time (the screen starts blank, so rubbing out first does no harm) ----')
+    L('start:')
+    I(('JUMP', 'hit'))
+    T('')
+    T('; ---- the loop: buttons, then the player, then each chaser ----')
+    L('loop:')
+    I(('LATCH',), 'copy the four buttons (and count one frame, and step the random bits): every instruction below sees the same ones')
+    I(('SEL', 0))
+    I(('SETF0', 0), 'player flag 0 is the frame counter\'s reset: it was set by the hit routine and has just reset the counter')
+    for name, sfx, d in (('right', '_R', (1, 0)), ('left', '_L', (-1, 0)), ('down', '_D', (0, 1)), ('up', '_U', (0, -1))):
+        T('')
+        many(best(diamond_move(*d), (0, 0), d, sfx), 'player %s' % name)
+    for m, d in enumerate(mobs, 1):
+        T('')
+        sh = d['shade']
+        I(('SEL', m), 'mob %d: %s' % (m, d['note']))
+        I(('TOG', CHASE_PERIOD_FLAG), 'flag 0 flips every frame ...')
+        I(('JUMP_NF', CHASE_PERIOD_FLAG, 'skip%d' % m), '... and it only moves when the flag is set')
+        many(mob_draw(0), 'rub out the ring')
+        if d['mode'] == 'far': I(('JUMP_NR', 'wander%d' % m), 'the player is near: wander instead')
+        if d['mode'] == 'near': I(('JUMP_FR', 'wander%d' % m), 'the player is far: wander instead')
+        if d['prio'] == 'x':
+            I(('ADDY_CD', 1), 'player below and lined up in x: down'); I(('ADDY_CU', 255)); I(('ADDX_CR', 1), 'player to the right: right'); I(('ADDX_CL', 255))
+        else:
+            I(('ADDX_YR', 1), 'player to the right and lined up in y: right'); I(('ADDX_YL', 255)); I(('ADDY_YD', 1), 'player below: down'); I(('ADDY_YU', 255))
+        if d['mode'] != 'chase':
+            I(('JUMP', 'draw%d' % m))
+            L('wander%d:' % m)
+            for _ in range(WANDER_STEPS):
+                I(('ADDX_RR', 1), 'one of these four runs: the two random bits say which' if _ == 0 else ''); I(('ADDX_RL', 255)); I(('ADDY_RD', 1)); I(('ADDY_RU', 255))
+            L('draw%d:' % m)
+        many(mob_draw(sh), 'draw the ring')
+        L('skip%d:' % m)
+        I(('JUMP_HIT', 'hit'), 'touching the player? then start over')
+    I(('JUMP', 'loop'))
+    T('')
+    T('; ---- the player was hit (and the first time through): rub everything out, put everyone at their start, draw, restart the frame counter ----')
+    L('hit:')
+    I(('SEL', 0))
+    I(('SETF1', 0), 'player flag 0 resets the frame counter on the next LATCH')
+    many(best([(x, y, 0) for x, y, _ in DIAMOND], (0, 0), (0, 0)), 'rub out the diamond')
+    I(('LDXY', START[0]))
+    many(best(DIAMOND, (0, 0), (0, 0)), 'draw it at the start')
+    for m, d in enumerate(mobs, 1):
+        T('')
+        I(('SEL', m), '%s starts again in its corner' % d['name'])
+        many(mob_draw(0), 'rub out its ring')
+        I(('LDX', d['start'][0])); I(('LDY', d['start'][1]))
+        many(mob_draw(d['shade']), 'draw it at its start')
+    I(('JUMP', 'loop'))
+    return P
+
 def header(level, used):
-    return ['; console%d: level %d, %s. Built from console by gamecpu%d.' % (level, level, 'dodge' if level == 2 else 'chase', level),
+    extra = [] if level < 4 else [
+        ';   level 4 adds   _NR / _FR  the player is near (within 8 on both axes) / far     _RR _RL _RD _RU  this frame\'s random direction is right / left / down / up',
+        ';            _YR _YL _YD _YU  the chase, but the Y gap is closed first (the plain _CR _CL _CD _CU close X first)',
+        ';            SEL chooses sprite 0..4 (0 the player, 1..4 the chasers); player flag 0 restarts the frame counter (SETF1 0 in the hit routine)', '']
+    return ['; console%d: level %d, %s. Built from console by gamecpu%d.' % (level, level, {2: 'dodge', 3: 'chase', 4: 'four chasers'}[level], level),
             '; Edit, save, then Stop and Run.  Each instruction is 4 bytes: ext, opcode, argument, condition (see the .lanes line).',
             '.lanes 24576 0 8192 16384', '',
             ';   opcode   bit 0 ADDX   X = X + argument            bit 4 SETF  write a flag of the sprite (it has four, 0 to 3)',
@@ -202,7 +276,7 @@ def header(level, used):
             ';            _FEQX / _FEQY the same, but only when a second flag is set too (the argument\'s top two bits say which).',
             ';   PLOT draws at the place X,Y has NOW, then the adds happen. The shade is the first operand, the step the last.',
             ';   Numbers cannot be negative here: 255 is -1, 254 is -2.   Sprites: 0 the player, 1 to 3 the mobs.',
-            ''] + [op_line(n) for n in used]
+            ''] + extra + [op_line(n) for n in used]
 
 def asm_text(level):
     P = program(level)
@@ -250,6 +324,6 @@ def assemble(src):
     return bytes(out.get(i, 0) for i in range(top)), labels, pc
 
 if __name__ == '__main__':
-    for level in (2, 3):
+    for level in (2, 3, 4):
         t = asm_text(level); binary, labels, n = assemble(t)
         print(level, n, 'instructions', labels, 'ops', len([l for l in t.split('\n') if l.startswith('.op')]))
