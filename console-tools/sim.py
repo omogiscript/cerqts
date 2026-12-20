@@ -7,6 +7,7 @@ import json, os, glob
 ROOT = os.environ.get('CERQTS', '/home/claude/cerqts')
 NAND, AND, OR, NOR, XOR, NOT, TRI, DFF, CLK = 18, 19, 20, 21, 22, 23, 24, 25, 26
 REG8, ADD8, CNT8, MUX8, HEXD, ROM32, SCREEN, KEY, PIN, SUB = 30, 31, 32, 33, 34, 35, 37, 40, 16, 17
+RAM32 = 36                  # kept between runs: `kept` maps a part's label to its 32 KB, as the app keeps it in projects/<n>.<label>.sav
 GATES = (NAND, AND, OR, NOR, XOR, NOT)
 
 def nameHash(s):
@@ -18,7 +19,8 @@ def widthOf(kind, val):                      # Part.val holds the width of a reg
     return 16 if val == 16.0 else 32 if val == 32.0 else 8
 
 class Sim:
-    def __init__(self, omni, binfile):
+    def __init__(self, omni, binfile, kept=None):
+        self.kept = {} if kept is None else kept
         lib = {}
         for f in glob.glob(ROOT + '/chips/*.chip'):
             lib[nameHash(os.path.basename(f)[:-5])] = json.load(open(f))
@@ -66,11 +68,14 @@ class Sim:
             elif k == DFF: dffs.append(dict(n=n, q=0, last=0, d=net(n, 0), c=net(n, 1), o=net(n, 2)))
             elif k == CLK: clks.append(dict(n=n, o=net(n, 0), out=0, half=0.5 / p[4], acc=0.0))
             elif k == KEY: keys.append((net(n, 0), p[7]))
-            elif k in (REG8, CNT8, ADD8, MUX8, HEXD, ROM32, SCREEN):
+            elif k in (REG8, CNT8, ADD8, MUX8, HEXD, ROM32, SCREEN, RAM32):
                 w = widthOf(k, p[4]); b = dict(k=k, n=n, w=w, state=0, last=0)
                 if k == ROM32:
                     m = bytearray(32768); m[:len(self.bin)] = self.bin; b['mem'] = m
                 if k == SCREEN: b['mem'] = bytearray(4096)
+                if k == RAM32:
+                    b['lbl'] = (p[7], p[8]); b['mem'] = bytearray(32768)
+                    if b['lbl'] in self.kept: b['mem'][:] = self.kept[b['lbl']]
                 blocks.append(b)
         self.dffs, self.clks, self.keyNets, self.blocks = dffs, clks, keys, blocks
         self.byInst = {b['n']: b for b in blocks}
@@ -100,8 +105,8 @@ class Sim:
                 code = 's=(%s) if v[%d] else (%s)\n' % (bus(B_), sel, bus(A))
                 code += '\n'.join('v[%d]=(s>>%d)&1' % (x, i) for i, x in enumerate(Y))
                 nodes.append((Y, A + B_ + [sel], code))
-            elif k == ROM32:
-                A = N(n, range(0, 15)); Q = N(n, range(15, 23))
+            elif k in (ROM32, RAM32):
+                A = N(n, range(0, 15)); Q = N(n, range(15, 23) if k == ROM32 else range(23, 31))
                 code = 's=M%d[%s]\n' % (n, bus(A))
                 code += '\n'.join('v[%d]=(s>>%d)&1' % (x, i) for i, x in enumerate(Q))
                 nodes.append((Q, A, code))
@@ -113,6 +118,7 @@ class Sim:
             if k == CNT8: b['qn'] = N(n, range(w + 3, 2*w + 3)); b['clk'] = net(n, w); b['load'] = net(n, w + 1); b['rst'] = net(n, w + 2); b['dn'] = N(n, range(0, w))
             if k == SCREEN: b['clk'] = net(n, 14); b['xn'] = N(n, range(0, 6)); b['yn'] = N(n, range(6, 12)); b['sn'] = N(n, range(12, 14))
             if k == HEXD: b['dn'] = N(n, range(0, w))
+            if k == RAM32: b['clk'] = net(n, 31); b['an'] = N(n, range(0, 15)); b['dn'] = N(n, range(15, 23))
         # order: a node runs after the nodes that drive its inputs
         drv = {}
         for i, (outs, ins, code) in enumerate(nodes):
@@ -128,13 +134,13 @@ class Sim:
             state[i] = 2; order.append(i)
         import sys; sys.setrecursionlimit(10000)
         for i in range(len(nodes)): visit(i, [])
-        src = 'def comb(v, ' + ', '.join('M%d' % b['n'] for b in blocks if b['k'] == ROM32) + '):\n'
+        src = 'def comb(v, ' + ', '.join('M%d' % b['n'] for b in blocks if b['k'] in (ROM32, RAM32)) + '):\n'
         for i in order: src += ''.join('    ' + l + '\n' for l in nodes[i][2].split('\n'))
         src += '    return v\n'
         env = {}
         exec(src, env)
         self.combf = env['comb']
-        self.roms = [b['mem'] for b in blocks if b['k'] == ROM32]
+        self.roms = [b['mem'] for b in blocks if b['k'] in (ROM32, RAM32)]
         self.nnets = len(ids)
         self.v = [0] * (self.nnets + 1)
         self.net = net
@@ -175,6 +181,8 @@ class Sim:
                     b['next'] = (b['state'] + 1) & ((1 << w) - 1)
                     if v[b['load']]: b['next'] = self.rdbus(b['dn'])
                     if v[b['rst']]: b['next'] = 0
+                if k == RAM32:
+                    b['mem'][self.rdbus(b['an'])] = self.rdbus(b['dn']); b['dirty'] = True
                 if k == SCREEN:
                     b['mem'][self.rdbus(b['yn']) * 64 + self.rdbus(b['xn'])] = self.rdbus(b['sn']); self.writes += 1
             b['last'] = c
@@ -202,6 +210,9 @@ class Sim:
         c = self.clks[0]
         for _ in range(2 * n): c['out'] = 1 - c['out']; self.settle()
     # ---- looking at it ----
+    def keep(self):                           # what the app does after every run slice: write the RAM32 parts that changed to their files
+        for b in self.blocks:
+            if b['k'] == RAM32 and b.get('dirty'): self.kept[b['lbl']] = bytes(b['mem']); b['dirty'] = False
     def screen(self): return [b for b in self.blocks if b['k'] == SCREEN][0]['mem']
     def reg(self, which):                     # hex displays in chip order
         h = [b for b in self.blocks if b['k'] == HEXD]

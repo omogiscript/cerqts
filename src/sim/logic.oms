@@ -32,7 +32,7 @@ struct Gate {
 }
 
 // parts that load a program file when the circuit starts
-function isProgramMemory(k: int) => bool { return k == M.RAM || k == M.ROM32; }
+function isProgramMemory(k: int) => bool { return k == M.RAM || k == M.ROM32 || k == M.RAM32; }      // a RAM 32K with a program name is kept in a file (keepRam)
 
 // projects/<n>.bin, or projects/<n>.<program>.bin for a memory part with a program name. ext is "bin" or "asm"
 function programPath(rom: char*, lbl0: int, lbl1: int, ext: char*, out: char*) => void {
@@ -64,6 +64,7 @@ struct Block {
     next: int = 0;
     last: int = 0;              // clock or WE level last seen
     mem: u8*;                   // MEM_SIZE bytes: memory contents or screen pixels
+    dirty: bool = false;        // a RAM 32K that was written to since it was last saved
     g0: int = 0;                // its first output gate; they are consecutive
     gn: int = 0;                // how many output gates
 }
@@ -260,11 +261,31 @@ struct Logic {
         this.resolve(net);
     }
 
-    loadRom(mem: u8*, size: int, lbl0: int, lbl1: int) => void {
+    loadRom(mem: u8*, size: int, lbl0: int, lbl1: int) => void { this.loadFile(mem, size, lbl0, lbl1, "bin"); }
+
+    // projects/<n>.<program>.<ext> read into mem when it exists
+    loadFile(mem: u8*, size: int, lbl0: int, lbl1: int, ext: char*) => void {
         let path: char[128];
-        programPath(this.romPath, lbl0, lbl1, "bin", &path as char*);
+        programPath(this.romPath, lbl0, lbl1, ext, &path as char*);
         let f: void* = CIO.fopen(&path as char*, "rb");
         if (f != nullptr) { CIO.fread(mem as void*, 1, size as u64, f); CIO.fclose(f); }
+    }
+
+    // a RAM 32K with a program name is kept: when it has been written to it is saved as projects/<n>.<program>.sav, and power-on reads it back
+    keepRam() => void {
+        if (this.romPath[0] == 0 as char) { return; }
+        for (let r: int = 0; r < this.blockN; r = r + 1) {
+            let m: Block* = this.blocks.data[r];
+            if (m.kind == M.RAM32 && m.dirty) {
+                m.dirty = false;
+                if (m.lbl0 != 0) {
+                    let path: char[128];
+                    programPath(this.romPath, m.lbl0, m.lbl1, "sav", &path as char*);
+                    let f: void* = CIO.fopen(&path as char*, "wb");
+                    if (f != nullptr) { CIO.fwrite(m.mem as void*, 1, MEM_SIZE as u64, f); CIO.fclose(f); }
+                }
+            }
+        }
     }
 
     addBlock(kind: int, n: int, top: int) => void {
@@ -592,7 +613,7 @@ struct Logic {
                         if (this.read(m.p[m.w + 2]) == 1) { m.next = 0; }
                     }
                     if (k == M.RAM) { m.mem[this.bus(m, 0, 8)] = this.bus(m, 8, 8) as u8; any = true; this.touch(r); }
-                    if (k == M.RAM32) { m.mem[this.bus(m, 0, 15)] = this.bus(m, 15, 8) as u8; any = true; this.touch(r); }
+                    if (k == M.RAM32) { m.mem[this.bus(m, 0, 15)] = this.bus(m, 15, 8) as u8; m.dirty = true; any = true; this.touch(r); }
                     if (k == M.LCD) {
                         let px: int = this.bus(m, 0, 8);
                         let py: int = this.bus(m, 8, 8);
@@ -647,6 +668,7 @@ struct Logic {
             }
             if (more) { this.settle(parts); }
         }
+        this.keepRam();
     }
 
     // power-on: flip-flops at 0, RAM cleared then loaded from the project's ROM file if there is one
@@ -661,6 +683,7 @@ struct Logic {
             for (let a: int = 0; a < MEM_SIZE; a = a + 1) { m.mem[a] = 0 as u8; }
             if (m.kind == M.RAM) { this.loadRom(m.mem, 256, m.lbl0, m.lbl1); }
             if (m.kind == M.ROM32) { this.loadRom(m.mem, MEM_SIZE, m.lbl0, m.lbl1); }
+            if (m.kind == M.RAM32) { m.dirty = false; if (m.lbl0 != 0) { this.loadFile(m.mem, MEM_SIZE, m.lbl0, m.lbl1, "sav"); } }
         }
     }
 }

@@ -113,6 +113,7 @@ LEVELS[4] = [
     dict(kind='ai', name='Clyde',  start=(58, 58), shade=2, prio='x', mode='far',   note='Clyde chases you while you are far and wanders when you are near'),
     dict(kind='ai', name='Guard',  start=(6, 6),   shade=2, prio='y', mode='near',  note='Guard wanders until you come near, then chases you'),
 ]
+LEVELS[5] = LEVELS[4]
 WANDER_STEPS = 2          # a wanderer takes this many steps in its random direction each frame
 
 def fmt(ins, note=''):
@@ -134,7 +135,7 @@ def program(level):
     def I(t, note=''): P.append(('ins', t, note))
     def many(lst, note=''):
         for k, t in enumerate(lst): I(t, note if k == 0 else '')
-    if level == 4: return program4(mobs, P, T, L, I, many)
+    if level >= 4: return program4(level, mobs, P, T, L, I, many)
     chaser = [m for m, d in enumerate(mobs, 1) if d['kind'] == 'chase']
     T('; ---- start: place the player and the three mobs, draw them once, then run the loop ----')
     L('start:')
@@ -202,7 +203,7 @@ def program(level):
     I(('JUMP', 'loop'))
     return P
 
-def program4(mobs, P, T, L, I, many):
+def program4(level, mobs, P, T, L, I, many):
     """console4: the program starts by jumping to the hit routine (it draws everything and restarts the frame counter), so every label
     that a jump needs sits low in the program: a jump can only reach 0 to 255 (the argument byte)"""
     T('; ---- start: the hit routine also draws everything for the first time (the screen starts blank, so rubbing out first does no harm) ----')
@@ -214,6 +215,7 @@ def program4(mobs, P, T, L, I, many):
     I(('LATCH',), 'copy the four buttons (and count one frame, and step the random bits): every instruction below sees the same ones')
     I(('SEL', 0))
     I(('SETF0', 0), 'player flag 0 is the frame counter\'s reset: it was set by the hit routine and has just reset the counter')
+    if level >= 5: I(('SETF0', 1), 'player flag 1 starts the score table: the hit routine set it, the table is done long before this')
     for name, sfx, d in (('right', '_R', (1, 0)), ('left', '_L', (-1, 0)), ('down', '_D', (0, 1)), ('up', '_U', (0, -1))):
         T('')
         many(best(diamond_move(*d), (0, 0), d, sfx), 'player %s' % name)
@@ -245,6 +247,7 @@ def program4(mobs, P, T, L, I, many):
     L('hit:')
     I(('SEL', 0))
     I(('SETF1', 0), 'player flag 0 resets the frame counter on the next LATCH')
+    if level >= 5: I(('SETF1', 1), 'player flag 1 puts the counter\'s value into the score table (it takes about 25 clocks, the counter keeps its value until the LATCH)')
     many(best([(x, y, 0) for x, y, _ in DIAMOND], (0, 0), (0, 0)), 'rub out the diamond')
     I(('LDXY', START[0]))
     many(best(DIAMOND, (0, 0), (0, 0)), 'draw it at the start')
@@ -262,7 +265,7 @@ def header(level, used):
         ';   level 4 adds   _NR / _FR  the player is near (within 8 on both axes) / far     _RR _RL _RD _RU  this frame\'s random direction is right / left / down / up',
         ';            _YR _YL _YD _YU  the chase, but the Y gap is closed first (the plain _CR _CL _CD _CU close X first)',
         ';            SEL chooses sprite 0..4 (0 the player, 1..4 the chasers); player flag 0 restarts the frame counter (SETF1 0 in the hit routine)', '']
-    return ['; console%d: level %d, %s. Built from console by gamecpu%d.' % (level, level, {2: 'dodge', 3: 'chase', 4: 'four chasers'}[level], level),
+    return ['; console%d: level %d, %s. Built from console by gamecpu%d.' % (level, level, {2: 'dodge', 3: 'chase', 4: 'four chasers', 5: 'four chasers and a table of the ten longest runs'}[level], level),
             '; Edit, save, then Stop and Run.  Each instruction is 4 bytes: ext, opcode, argument, condition (see the .lanes line).',
             '.lanes 24576 0 8192 16384', '',
             ';   opcode   bit 0 ADDX   X = X + argument            bit 4 SETF  write a flag of the sprite (it has four, 0 to 3)',
@@ -324,6 +327,6 @@ def assemble(src):
     return bytes(out.get(i, 0) for i in range(top)), labels, pc
 
 if __name__ == '__main__':
-    for level in (2, 3, 4):
+    for level in (2, 3, 4, 5):
         t = asm_text(level); binary, labels, n = assemble(t)
         print(level, n, 'instructions', labels, 'ops', len([l for l in t.split('\n') if l.startswith('.op')]))

@@ -10,18 +10,31 @@ import json, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gen import B, pack, nameHash, ROOT, PIN, SUB, NAND, AND, OR, NOR, XOR, NOT, DFF, CLK, REG8, ADD8, CNT8, HEXD, ROM32, SCREEN, KEY
 MUX8 = 33
+RAM32 = 36
+q_is_pin = lambda q: q[0] == PIN
 def chipname(level): return 'console%d.gamecpu' % level
 
 def chip(level=2, counts=None):
     chase = level >= 3
+    sb = level >= 5                          # level 5: a table of the ten longest runs, kept in two RAM32 parts (a file each)
     big = level >= 4                         # level 4: five sprites (3-bit select), NEAR / RANDOM conditions, frame counter
     if big and counts is None:               # first pass: count the gates of each group; second pass: place the groups
         return chip(level, counts=chip(level, counts={})[1].counts)
     c = B()
-    grids = {}
-    GRID = {'run': (-1100, 1900, 10, 110, 90), 'dec': (100, 1900, 6, 110, 90), 'hit': (-1100, 2700, 10, 110, 90),
-            'flag': (100, 2700, 6, 110, 90), 'inv': (-1100, 3500, 10, 110, 90), 'misc': (1000, 1900, 6, 110, 90),
-            'chs': (-1100, 4100, 10, 110, 90)}
+    c.counts = {}
+    grids = c.counts
+    # Everything inside must stay within the face: x -1180..1830, y -440..1880 (checked at the end of chip()). A gate is 56 x 44,
+    # so a pitch of 80 x 60 leaves a lane for wires. Datapath on the left, logic to its right, flags along the bottom.
+    GRID = {'inv': (480, -400, 4, 80, 60), 'hit': (480, -130, 6, 80, 60), 'chs': (480, 130, 8, 80, 60),
+            'run': (480, 400, 8, 80, 60), 'misc': (480, 650, 8, 80, 60), 'dec': (480, 850, 8, 80, 60),
+            'flag': (-880, 1090, 16, 80, 60)}
+    CL, DXG, DYG, GAPG = (16, 70, 56, 30) if sb else (14, 80, 60, 40)     # level 5 has more gates: 70 x 56 apart (a gate is 56 x 44)
+    if big and counts:      # the right of the datapath, group under group (rows of 14 gates, 80 x 60 apart)
+        y = -400; GRID = {}
+        for g in ('inv', 'hit', 'chs', 'run', 'misc', 'dec', 'flag', 'sb'):
+            GRID[g] = (650, y, CL, DXG, DYG); y += DYG * ((counts.get(g, 0) + CL - 1) // CL) + GAPG
+        GY = y                                   # the first free y under the gate groups
+    elif big: GRID = {g: (0, 0, 1, 1, 1) for g in ('inv', 'hit', 'chs', 'run', 'misc', 'dec', 'flag', 'sb')}; GY = 0
     def spot(g):
         x0, y0, cols, dx, dy = GRID[g]; n = grids.get(g, 0); grids[g] = n + 1
         return x0 + dx * (n % cols), y0 + dy * (n // cols)
@@ -51,9 +64,9 @@ def chip(level=2, counts=None):
     CLKr = ('in_CLK', 0)
 
     # ---- fetch: 16-bit counter, four ROM lanes (13 address bits from the counter, 2 lane bits) ----
-    c.add('pc', CNT8, -900, -700, 16); c.add('hexPC', HEXD, -900, -250, 16)
-    for n, y in (('romE', -900), ('romO', -560), ('romA', -220), ('romC', 120)): c.add(n, ROM32, -500, y)
-    c.add('one', NOT, -900, 120)                         # unwired input: constant 1
+    c.add('pc', CNT8, -1000, -300, 16); c.add('hexPC', HEXD, -1000, -30, 16)
+    for n, y in (('romE', -330), ('romO', -100), ('romA', 130), ('romC', 360)): c.add(n, ROM32, -760, y)
+    c.add('one', NOT, -1000, 130)                         # unwired input: constant 1
     wire(CLKr, ('pc', 16))
     for i in range(16): wire(('pc', 19 + i), ('hexPC', i))
     for r in ('romE', 'romO', 'romA', 'romC'):
@@ -68,7 +81,7 @@ def chip(level=2, counts=None):
     nclk = gate(NOT, CLKr, g='misc')
 
     # ---- sprite select register and decoder ----
-    c.add('selr', REG8, -100, -900)
+    c.add('selr', REG8, -1000, 260)
     wire(CLKr, ('selr', 8))
     for i in range(8): wire(arg(i), ('selr', i))
     s0, s1 = ('selr', 10), ('selr', 11)
@@ -80,12 +93,19 @@ def chip(level=2, counts=None):
     sg = ex(2); nsg = gate(NOT, sg, g='dec')
 
     # ---- datapath: four X registers, four Y registers, one adder each ----
-    BY = 1000
+    BY = 850 if big else 700
+    NS = 5 if big else 4                     # sprite registers per axis
+    DX = 150 if big else 0                   # the blocks after the final mux sit one column further right on level 4
     for a, oy in (('X', 0), ('Y', BY)):
-        for e in range(4): c.add('reg%s%d' % (a, e), REG8, 300, -900 + oy + 340*e)
-        c.add('mx%s01' % a, MUX8, 700, -900 + oy); c.add('mx%s23' % a, MUX8, 700, -560 + oy); c.add('mx%s' % a, MUX8, 1050, -730 + oy)
-        c.add('mxL' + a, MUX8, 1350, -730 + oy); c.add('add' + a, ADD8, 1650, -730 + oy)
-        for e in range(4):
+        for e in range(NS): c.add('reg%s%d' % (a, e), REG8, -560, -350 + oy + 170*e)
+        c.add('mx%s01' % a, MUX8, -410, -265 + oy); c.add('mx%s23' % a, MUX8, -410, 75 + oy)
+        if big:
+            c.add('mxA' + a, MUX8, -260, -95 + oy); c.add('mx%s' % a, MUX8, -110, 85 + oy)
+            c.add('mxL' + a, MUX8, 40, 85 + oy); c.add('add' + a, ADD8, 190, 85 + oy)
+        else:
+            c.add('mx%s' % a, MUX8, -260, -95 + oy)
+            c.add('mxL' + a, MUX8, -110, -95 + oy); c.add('add' + a, ADD8, 40, -95 + oy)
+        for e in range(NS):
             wire(CLKr, ('reg%s%d' % (a, e), 8))
             for i in range(8): wire(('add' + a, 17 + i), ('reg%s%d' % (a, e), i))
         for i in range(8):
@@ -102,18 +122,19 @@ def chip(level=2, counts=None):
         if big: wire(s1, ('mxA' + a, 16)); wire(s2, ('mx%s' % a, 16))
         else: wire(s1, ('mx%s' % a, 16))
         wire(op(5), ('mxL' + a, 16))
-    c.add('hexX', HEXD, 1650, -300); c.add('hexY', HEXD, 1650, -300 + BY)
+    HY = 85 if big else -95
+    c.add('hexX', HEXD, 190 + DX, HY); c.add('hexY', HEXD, 190 + DX, HY + BY)
     for i in range(8): wire(('regX0', 10 + i), ('hexX', i)); wire(('regY0', 10 + i), ('hexY', i))
     for i in range(6): wire(('mxX', 17 + i), ('out_X%d' % i, 0)); wire(('mxY', 17 + i), ('out_Y%d' % i, 0))
     wire(ex(0), ('out_C0', 0)); wire(ex(1), ('out_C1', 0))
 
     # ---- button latches (copied once per loop, when a LATCH instruction is reached) ----
     for i, n in enumerate('RLDU'):
-        c.add('l' + n, DFF, -1000 + 110*i, 1500)
+        c.add('l' + n, DFF, -1000, 444 + 256*i)
         wire(('in_' + n, 0), ('l' + n, 0)); wire(op(6), ('l' + n, 1))
 
     # ---- hit detector: |player - selected| <= 2 on both axes (mod 64) ----
-    c.add('hitX', ADD8, 300, 2100); c.add('hitY', ADD8, 700, 2100)
+    c.add('hitX', ADD8, 340 + DX, HY); c.add('hitY', ADD8, 340 + DX, HY + BY)
     hit_in = []
     for a, own, mx in (('X', 'regX0', 'mxX'), ('Y', 'regY0', 'mxY')):
         for i in range(8):
@@ -145,11 +166,12 @@ def chip(level=2, counts=None):
     for m in MOBS:
         for k in range(4):
             flags[(m, k)] = 'f%d%d' % (m, k)
-            c.add(flags[(m, k)], DFF, 100 + 110 * (4 * (m - 1) + k), 3300)
+            c.add(flags[(m, k)], DFF, -880 + 80 * (4 * (m - 1) + k), 1330 if big else 1000)
     flag = tree(OR, [gate(AND, gate(AND, dec[m], cdec[k], g='flag'), (flags[(m, k)], 2), g='flag')
                      for m in MOBS for k in range(4)], 'flag')
     if big:         # the player's flag 0 is not a direction flag: it restarts the frame counter (see below)
         flags[(0, 0)] = 'dead'; c.add('dead', DFF, 400, 1330)
+        if sb: flags[(0, 1)] = 'go'; c.add('go', DFF, 480, 1330)      # player flag 1 starts the table insert (the hit routine sets it, the loop clears it)
     feq = gate(AND, flag, eq, g='flag')
     if chase:      # toggle: write the opposite of the flag that is tested (the same one, since this is not FEQ)
         val = gate(XOR, ex(2), gate(AND, ex(7), flag, g='flag'), g='flag')
@@ -207,6 +229,62 @@ def chip(level=2, counts=None):
         wire(op(6), ('tmr', 16)); wire(('dead', 2), ('tmr', 18))
         for i in range(16): wire(('tmr', 19 + i), ('hexT', i))
 
+
+    # ---- level 5: the table of the ten longest runs ----
+    # Two RAM32 parts (high and low byte of each score, entries at addresses 1..10, best first) that the simulator keeps in files.
+    # When the player's flag 1 ('go') is set, the frame counter's value is put into the register S and a small sequencer walks the
+    # table: for every entry T, if S > T then T and S swap. Each entry takes two clocks: first T is read into a register, then
+    # (while the clock is low) S is written to the entry if S > T, and at the next edge S takes T's old value. So S ends as the
+    # score that fell off the end. While nothing is being inserted the address counts 1..10 slowly, and the face shows rank and score.
+    if sb:
+        yr = GY + 210
+        c.add('sbH', RAM32, 700, yr, 0, 0, *pack('scorehi')); c.add('sbL', RAM32, 840, yr, 0, 0, *pack('scorelo'))
+        c.add('dmux', MUX8, 980, yr, 16); c.add('cmp', ADD8, 1120, yr, 16)
+        c.add('sreg', REG8, 1260, yr, 16); c.add('told', REG8, 1400, yr, 16)
+        for k, (n, kind, v) in enumerate((('amx', MUX8, 0), ('slowA', CNT8, 0), ('slowB', CNT8, 0), ('rank', CNT8, 0), ('hexR', HEXD, 0), ('hexS', HEXD, 16))):
+            c.add(n, kind, -850 + 150 * k, 1760, v)
+        for k, n in enumerate(('si0', 'si1', 'si2', 'si3', 'ph')): c.add(n, DFF, -200 + 80 * k, 1600)
+        go = ('go', 2); ph = ('ph', 2); si = [('si%d' % k, 2) for k in range(4)]
+        sg_ = lambda *a: gate(*a, g='sb')
+        ngo = sg_(NOT, go)
+        done = sg_(AND, sg_(AND, si[0], si[1]), sg_(AND, sg_(NOT, si[2]), si[3]))              # i = 11: the last entry (10) is finished
+        busy = sg_(AND, go, sg_(NOT, done))
+        bph = sg_(AND, busy, ph)                                                              # the second clock of an entry
+        nph = sg_(NOT, ph)
+        wire(sg_(AND, nph, busy), ('ph', 0)); wire(CLKr, ('ph', 1))                            # ph toggles while busy
+        inc = bph                                                                             # i counts up at the end of that second clock
+        cy = inc; nxt = []
+        for k in range(4):
+            nxt.append(sg_(XOR, si[k], cy)); cy = sg_(AND, si[k], cy)
+        wire(sg_(OR, ngo, nxt[0]), ('si0', 0))
+        for k in (1, 2, 3): wire(sg_(AND, go, nxt[k]), ('si%d' % k, 0))
+        for k in range(4): wire(CLKr, ('si%d' % k, 1))
+        # address: the entry being worked on, or the one on show
+        for k in range(4):
+            wire(('rank', 11 + k), ('amx', k)); wire(si[k], ('amx', 8 + k))
+            for r in ('sbH', 'sbL'): wire(('amx', 17 + k), (r, k))
+        wire(busy, ('amx', 16))
+        # T (the entry just read) and S (the score being inserted)
+        for i in range(8): wire(('sbL', 23 + i), ('told', i)); wire(('sbH', 23 + i), ('told', 8 + i))
+        wire(CLKr, ('told', 16))
+        for i in range(16):
+            wire(('tmr', 19 + i), ('dmux', i)); wire(('told', 18 + i), ('dmux', 16 + i)); wire(('dmux', 33 + i), ('sreg', i))
+            wire(('told', 18 + i), ('cmp', i)); wire(sg_(NOT, ('sreg', 18 + i)), ('cmp', 16 + i))
+        wire(go, ('dmux', 32)); wire(one, ('cmp', 32))
+        gt = sg_(NOT, ('cmp', 49))                                                             # T + not S + 1 has no carry out exactly when S > T
+        sw = sg_(AND, bph, gt)
+        wire(CLKr, ('sreg', 16)); wire(sg_(NOT, sg_(OR, ngo, sw)), ('sreg', 17))               # S follows the counter until 'go', then only swaps
+        we = sg_(AND, sw, nclk)
+        for r in ('sbH', 'sbL'): wire(we, (r, 31))
+        for i in range(8): wire(('sreg', 18 + i), ('sbL', 15 + i)); wire(('sreg', 26 + i), ('sbH', 15 + i))
+        # what is on show: rank and score
+        for i in range(8): wire(('sbL', 23 + i), ('hexS', i)); wire(('sbH', 23 + i), ('hexS', 8 + i)); wire(('amx', 17 + i), ('hexR', i))
+        # the slow clock for the rank counter: about 1.4 s at 3000 Hz
+        wire(CLKr, ('slowA', 8)); wire(('slowA', 18), ('slowB', 8)); wire(('slowB', 14), ('rank', 8))
+        wire(one, ('rank', 0))
+        b = [('rank', 11 + k) for k in range(4)]
+        wire(sg_(AND, sg_(AND, sg_(NOT, b[0]), b[1]), sg_(AND, sg_(NOT, b[2]), b[3])), ('rank', 9))   # after 10 comes 1
+
     # ---- should this instruction run? ----
     lat = {n: ('l' + n, 2) for n in 'RLDU'}
     bx = gate(OR, gate(AND, nsg, lat['R'], g='run'), gate(AND, sg, lat['L'], g='run'), g='run')
@@ -231,13 +309,31 @@ def chip(level=2, counts=None):
     c.refs = {'hit': hit, 'eq': eq, 'flag': flag, 'run': run}
     if chase: c.refs['chase'] = chs
 
+    # ---- fit check: every part inside the face, no two parts touching (sizes as in src/board/widgets.oms baseHalfW / baseHalfH) ----
+    def half(q):
+        k = q[0]
+        if k == PIN: return 14, 14
+        if k < REG8 or k > SCREEN: return 28, 22                       # gates, DFF
+        w = 16 if q[4] == 16 else 32 if q[4] == 32 else 8
+        rows = {REG8: w + 2, ADD8: 2 * w + 1, CNT8: w + 3, MUX8: 2 * w + 1, HEXD: w, ROM32: 15, SCREEN: 15, RAM32: 24}[k]
+        return 44, max(10 + 6 * rows, 100 if k == SCREEN else 0)
+    FX0, FX1, FY0, FY1 = -1180, 1830, -440, 1880
+    boxes = [(q[1] - half(q)[0], q[1] + half(q)[0], q[2] - half(q)[1], q[2] + half(q)[1]) for q in c.parts]
+    for i, (l, r, t, b) in enumerate(boxes):
+        if big and not counts: break          # first pass: every gate is at one spot, nothing to check
+        if q_is_pin(c.parts[i]): continue
+        assert FX0 <= l and r <= FX1 and FY0 <= t and b <= FY1, 'part %d (kind %d) is outside the face: %s' % (i, c.parts[i][0], boxes[i])
+        for j in range(i):
+            if q_is_pin(c.parts[j]): continue
+            m = boxes[j]
+            assert r + 6 <= m[0] or m[1] + 6 <= l or b + 6 <= m[2] or m[3] + 6 <= t, 'parts %d and %d touch' % (j, i)
     # ---- face: pins on the left and right edges, outline round the pins (the circuit itself is much bigger) ----
     pinp = [q for q in c.parts if q[0] == PIN]
     x0, x1 = min(q[1] for q in pinp), max(q[1] for q in pinp)
     y0, y1 = min(q[2] for q in pinp) - 160, max(q[2] for q in pinp) + 160
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
     near2 = min((p[1]-q[1])**2 + (p[2]-q[2])**2 for i, p in enumerate(pinp) for q in pinp[i+1:])
-    s = 16.0 / near2 ** 0.5 if near2 > 256 else 1.0
+    s = 24.0 / near2 ** 0.5 if near2 > 256 else 1.0                          # closest pins 24 apart on the face (160 inside)
     fw, fh = (x1 - x0) / 2 * s, (y1 - y0) / 2 * s                          # half size of the face
     # face coordinates of the title, the two number displays and their labels; the art keeps the same things in circuit units
     fx = lambda v: cx + v / s
@@ -253,6 +349,10 @@ def chip(level=2, counts=None):
     if big:                                                               # the frame counter, as a third readout under X and Y
         spot_face.append((fw - 87, -fh + 279)); spot_parts.append(c.names['hexT'])
         art_shapes.append([3, fx(spot_face[2][0] - 36), fy(spot_face[2][1]), 0, 0, pack('T')[0], 0, 5, 0, 0])
+    if sb:                                                                # the table on show: its rank (R) and score (S), side by side under T
+        for nm, lab, px in (('hexR', 'R', 30), ('hexS', 'S', 149.25)):
+            spot_face.append((px, 160)); spot_parts.append(c.names[nm])
+            art_shapes.append([3, fx(px - 36), fy(160), 0, 0, pack(lab)[0], 0, 5, 0, 0])
     art = {'w': 44, 'h': 40, 'pins': [], 'shapes': art_shapes, 'spots': [[i, 0, 0] for i in spot_parts]}
     shapes = []
     for sh in art_shapes:
@@ -278,10 +378,12 @@ def example(level, hz=3000):
 
 if __name__ == '__main__':
     from program2 import asm_text, assemble
-    for level in (2, 3, 4):
+    for level in (2, 3, 4, 5):
         c, cb = chip(level)
         path = ROOT + '/chips/' + chipname(level) + '.chip'
         if '--chip' in sys.argv or not os.path.exists(path):   # the chip in the repo may have been edited in the app: only rewrite it when asked
+            if os.path.exists(path) and level < 4:          # keep the face and its art as they are in the repo (they were scaled and adjusted by hand); only the circuit is laid out again
+                old = json.load(open(path)); c['face'] = old['face']; c['art'] = old['art']
             json.dump(c, open(path, 'w'), separators=(',', ':'))
         asm = asm_text(level)
         binary, labels, n = assemble(asm)
