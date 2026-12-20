@@ -5,7 +5,6 @@
 
     openHelp() => void {
         this.helpOpen = true;
-        this.helpNew = true;
         this.helpKind = -1;
         if (this.sel >= 0) { this.helpKind = this.parts.data[this.sel].kind; }
         this.drag = false; this.panning = false; this.wireFrom = -1;
@@ -54,12 +53,7 @@
                 if (turn > 0.0) { this.scrollSram(win, this.sramRow - 3); }
                 else { this.scrollSram(win, this.sramRow + 3); }
             }
-        } else if (turn != 0.0 && mx < 130.0 && my > 48.0) {
-            let most: float = this.palBottom + 8.0 - (win.height() as float);
-            this.palScroll = this.palScroll - turn * 32.0;
-            if (this.palScroll > most) { this.palScroll = most; }
-            if (this.palScroll < 0.0) { this.palScroll = 0.0; }
-        } else if (turn != 0.0) {
+        } else if (turn != 0.0 && !this.uiMouse) {      // over the Ui (the palette list scrolls there) the wheel does not zoom
             let f: float = 1.1;
             if (turn < 0.0) { f = 1.0 / 1.1; }
             let z: float = this.zoom * f;
@@ -75,7 +69,7 @@
             if (!win.mousePressed()) { this.typeInput(win); return; }
             this.typing = TYPE_NONE;                                 // a click cancels, then acts as usual
         }
-        if (win.mousePressed() && mx > 130.0 && my > 48.0 && !(my >= 72.0 && my < 98.0) && !this.overInspect(mx, my, win.width() as float)) {
+        if (win.mousePressed() && mx > 130.0 && my > 48.0 && !this.uiMouse && !this.overInspect(mx, my, win.width() as float)) {
             this.busClick = win.ctrlDown();
             let taken: bool = false;
             if (this.drawMode && !this.probeMode) { taken = this.artPress(mx, my); }

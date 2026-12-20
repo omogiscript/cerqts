@@ -1,0 +1,607 @@
+// src/app/work.oms -- the workspace and the Code view as one Ui screen (standard/1/Ui).
+// Owns: the title bar (and, inside it, the tool buttons), the second tool row, the sub-project tabs and the leave dialog.
+// The board and the editor stay canvas. Order each frame: canvas first, then run(): the Ui is drawn on top of it.
+// The Ui is built on the first run() and destroyed with close() when the workspace is left.
+// Nodes are changed only when what they show changed (setText / setAttr / setStyle restyle the whole tree).
+// No `return` inside loop bodies (compiler quirk).
+module C = import "standard/1/Canvas.oms";
+module UI = import "standard/1/Ui.oms";
+module B = import "board/board.oms";
+module Th = import "app/theme.oms";
+module Pal = import "board/palette.oms";
+module Help = import "design/help.oms";
+module CStr = import "standard/1/c/string.oms";
+
+const MODE_CIRCUIT: int = 0;
+const MODE_INSIDE: int = 1;         // looking inside a placed chip
+const MODE_CODE: int = 2;           // the Code view
+
+// what run() reports; board-level buttons (Run, Undo, ...) are done by Work itself
+const W_NONE: int = 0;
+const W_HOME: int = 1;              // "< Home" or "< Circuit"
+const W_CODE: int = 2;
+const W_MAKE: int = 3;
+const W_TAB: int = 4;               // see Work.pick
+const W_SAVE: int = 5;              // leave dialog
+const W_DISCARD: int = 6;
+const W_CANCEL: int = 7;            // Cancel, or Esc
+const W_CLOSE: int = 8;             // the window's close button
+const W_RELOAD: int = 9;            // Code view
+const W_EDITOR: int = 10;
+const W_BUILD: int = 11;
+const W_FILE: int = 12;             // Code view file list; see Work.pick (index in the list)
+
+const TABS: int = 16;               // sub-project tabs shown (besides Main)
+const TAB_LEN: int = 40;
+
+// indexes into Work.shown
+const V_UNSAVED: int = 0;
+const V_INFO: int = 1;
+const V_BACK: int = 2;
+const V_RUN: int = 3;
+const V_UNDO: int = 4;
+const V_REDO: int = 5;
+const V_PROBE: int = 6;
+const V_HELP: int = 7;
+const V_PAUSE: int = 8;
+const V_STEP: int = 9;
+const V_CLOCK: int = 10;
+const V_NOTE: int = 11;
+const V_RELOAD: int = 12;
+const V_EDITOR: int = 13;
+const V_BUILD: int = 14;
+const V_ROW2: int = 15;
+const V_CODE: int = 16;
+const V_TABROW: int = 17;
+const V_PALETTE: int = 18;
+const V_PALNONE: int = 19;
+const V_TAB0: int = 20;             // V_TAB0 + k for the sub tabs
+const V_PAL0: int = 36;             // V_PAL0 + i for the palette buttons
+const V_HPART: int = 132;
+const V_HBRIEF: int = 133;
+const V_FILES: int = 134;
+const V_OUT: int = 135;
+const V_FILE0: int = 136;           // V_FILE0 + i for the Code view's file buttons
+const V_OUTL0: int = 160;           // V_OUTL0 + r for the output lines
+const FILES_MAX: int = 24;
+const FILE_LEN: int = 32;
+const OUT_ROWS: int = 8;
+const OUT_LEN: int = 160;
+const PAL_MAX: int = 96;            // palette buttons (a longer chip library is cut off)
+const PAL_LEN: int = 48;
+
+// what the app tells Work each frame (filled in app/actions.oms)
+struct View {
+    mode: int = 0;
+    name: char* = nullptr;           // open project
+    dirty: bool = false;
+    onSub: bool = false;             // a sub-project tab is open (no Code button)
+    leaving: int = 0;                // 0 none, 1 going Home, 2 closing the window: show the Save / Don't save / Cancel question
+    tabN: int = 0;                   // sub-project tabs, in order
+    mainOn: bool = true;             // the Main tab is the open one
+    tabLabel: char*[16];
+    tabOn: int[16];
+    tabLib: int[16];                 // library index of the tab's chip
+    editorBtn: bool = false;         // Code view: "Open in editor" is available
+    buildLabel: char* = nullptr;     // Code view: label of the blue button, "" = none
+    note: char* = nullptr;           // Code view: text shown instead of the blue button
+    info: char* = nullptr;           // Code view: which sketch, or why the file is not loaded
+    infoBad: bool = false;
+    fileN: int = 0;                  // Code view: the project's code files, top to bottom
+    fileLabel: char*[24];
+    fileOn: int[24];                 // 1 = the file the editor is on
+    outLine: char*[8];               // Code view: build output, one string per row ("" = empty)
+    outBad: bool = false;            // the output is an error
+}
+
+struct Work {
+    ui: UI.Ui;
+    bar: UI.TitleBar;
+    live: bool = false;
+    pick: int = 0;                   // W_TAB: -2 Main, -3 new tab, else the library index of the chip
+    cur: UI.Node* = nullptr;         // the dialog we opened (leave, make chip or help), nullptr = none
+    hoverKind: int = -1;             // palette part under the mouse (after run()), else -1
+    hoverChip: int = -1;             // palette chip under the mouse, else -1
+    // title bar content
+    home: UI.Node*; name: UI.Node*; unsaved: UI.Node*; back: UI.Node*;
+    run: UI.Node*; undo: UI.Node*; redo: UI.Node*; probe: UI.Node*; help: UI.Node*;
+    pause: UI.Node*; step: UI.Node*; clock: UI.Node*;
+    gap: UI.Node*; info: UI.Node*; note: UI.Node*; reload: UI.Node*; editor: UI.Node*; build: UI.Node*;
+    // Code view: file list (left) and build output (bottom)
+    files: UI.Node*; fileBtn: UI.Node*[24]; out: UI.Node*; outL: UI.Node*[8];
+    // second row (top right)
+    row2: UI.Node*; bCode: UI.Node*; bMake: UI.Node*; bDraw: UI.Node*; bInspect: UI.Node*;
+    // tab strip
+    tabRow: UI.Node*; tMain: UI.Node*; tabs: UI.Node*[16]; tPlus: UI.Node*;
+    // palette
+    pal: UI.Node*; cats: UI.Node*[4]; list: UI.Node*; palNone: UI.Node*; palBtn: UI.Node*[96];
+    palN: int = 0;
+    // make chip and help dialogs
+    dMake: UI.Node*; mBoard: UI.Node*; mChip: UI.Node*; mCancel: UI.Node*;
+    dHelp: UI.Node*; hTop: UI.Node*[5]; hClose: UI.Node*; hPart: UI.Node*; hBrief: UI.Node*; hLine: UI.Node*[9];
+    // leave dialog
+    dlg: UI.Node*; dName: UI.Node*; dSave: UI.Node*; dDiscard: UI.Node*; dCancel: UI.Node*;
+    // what the nodes show now (0 = not set yet)
+    shown: int[170];
+    sHome: int = 0; sRun: int = 0; sProbe: int = 0; sPause: int = 0; sInfoBad: int = 0; sMainOn: int = 0;
+    sTabOn: int[16];
+    sName: char[48];
+    sInfo: char[64];
+    sNote: char[96];
+    sBuild: char[40];
+    sTab: char[640];                 // TABS * TAB_LEN
+    sFile: char[768];                // FILES_MAX * FILE_LEN
+    sFileOn: int[24];
+    sOut: char[1280];                // OUT_ROWS * OUT_LEN
+    sOutBad: int = 0;
+    sPal: char[4608];                // PAL_MAX * PAL_LEN
+    sCat: int = -1;
+    sHelpTopic: int = -1; sHelpKind: int = -2;
+
+    // ---- helpers ----
+    btn(parent: UI.Node*, label: char*, cls: char*) => UI.Node* {
+        let n: UI.Node* = parent.button(label);
+        n.setAttr("class", cls);
+        return n;
+    }
+
+    copy(dst: char*, s: char*, cap: int) => void {
+        let i: int = 0;
+        while (s[i] != 0 as char && i < cap - 1) { dst[i] = s[i]; i = i + 1; }
+        dst[i] = 0 as char;
+    }
+
+    // show or hide a node whose inline style is empty
+    vis(i: int, n: UI.Node*, on: bool) => void {
+        let want: int = 2;
+        if (on) { want = 1; }
+        if (this.shown[i] != want) {
+            this.shown[i] = want;
+            if (on) { n.setStyle(""); } else { n.setStyle("display: none;"); }
+        }
+    }
+
+    // same, for a fixed-position row (its inline style is the layout)
+    visRow(i: int, n: UI.Node*, base: char*, on: bool) => void {
+        let want: int = 2;
+        if (on) { want = 1; }
+        if (this.shown[i] != want) {
+            this.shown[i] = want;
+            if (on) { n.setStyle(base); }
+            else {
+                n.setStyle("display: none;");
+            }
+        }
+    }
+
+    // set a node's text when it differs from the cached copy
+    text(n: UI.Node*, cache: char*, cap: int, s: char*) => void {
+        if (CStr.strcmp(cache, s) != 0) { this.copy(cache, s, cap); n.setText(s); }
+    }
+
+    // ---- build ----
+    build(win: C.Win*) => void {
+        let fresh: UI.Ui;
+        this.ui = fresh;
+        this.ui.init(win);
+        this.ui.setTheme(0xE8ECF8FF, 0x00000000);      // transparent root: the board shows through
+        let root: UI.Node* = this.ui.root();
+        this.bar.init(&this.ui, win, root, "cerqts");  // before every other child of root
+        this.bar.guardClose = true;                    // the close button asks the app first
+        this.bar.minW = 720; this.bar.minH = 480;
+        Th.apply(&this.ui);
+
+        let c: UI.Node* = this.bar.content;
+        c.style("flex-wrap: nowrap;");                 // the tools must not wrap onto a second line and get clipped
+        this.home = this.btn(c, "< Home", "tbb");
+        this.name = c.label("");
+        this.name.setAttr("class", "pname");
+        this.unsaved = c.label("unsaved");
+        this.unsaved.setAttr("class", "warn");
+        this.back = this.btn(c, "Back", "tbb");
+        this.run = this.btn(c, "Run", "tbb run");
+        this.undo = this.btn(c, "Undo", "tbb");
+        this.redo = this.btn(c, "Redo", "tbb");
+        this.probe = this.btn(c, "Probe", "tbb");
+        this.help = this.btn(c, "Help", "tbb");
+        this.pause = this.btn(c, "Pause", "tbb");
+        this.step = this.btn(c, "Step", "tbb");
+        this.clock = this.btn(c, "Clock", "tbb");
+        this.gap = c.spacer(1.0);
+        this.info = c.label("");
+        this.info.setAttr("class", "warn");
+        this.note = c.label("");
+        this.note.setAttr("class", "warn");
+        this.reload = this.btn(c, "Reload", "tbb");
+        this.editor = this.btn(c, "Open in editor", "tbb");
+        this.build = this.btn(c, "Build", "tbb accent");
+
+        // second row, top right. Fixed, as small as its buttons, so the empty part of the board still gets the mouse
+        this.row2 = root.row();
+        this.row2.setStyle("display: flex; flex-direction: row; position: fixed; top: 56px; right: 8px;");
+        this.row2.gap = 8.0;
+        this.bCode = this.btn(this.row2, "Code", "btn");
+        this.bMake = this.btn(this.row2, "Make chip", "btn");
+        this.bDraw = this.btn(this.row2, "Draw", "btn");
+        this.bInspect = this.btn(this.row2, "Inspect", "btn");
+
+        // tabs
+        this.tabRow = root.row();
+        this.tabRow.setStyle("display: flex; flex-direction: row; position: fixed; top: 72px; left: 140px;");
+        this.tabRow.gap = 4.0;
+        this.tMain = this.btn(this.tabRow, "Main", "tab on");
+        for (let k: int = 0; k < TABS; k = k + 1) {
+            this.tabs[k] = this.btn(this.tabRow, "", "tab");
+            this.tabs[k].setStyle("display: none;");
+            this.shown[V_TAB0 + k] = 2;
+        }
+        this.tPlus = this.btn(this.tabRow, "+", "tab");
+
+        // palette: fixed on the left. Category buttons, then a scrolling list of pooled buttons
+        this.pal = root.column();
+        this.pal.setAttr("class", "palette");
+        let cr: UI.Node* = this.pal.row();
+        cr.style("flex-wrap: wrap;");
+        cr.gap = 4.0;
+        cr.width = 118.0;
+        this.cats[0] = this.btn(cr, "Parts", "cat");
+        this.cats[1] = this.btn(cr, "Gates", "cat");
+        this.cats[2] = this.btn(cr, "Chips", "cat");
+        this.cats[3] = this.btn(cr, "Blocks", "cat");
+        this.list = this.pal.column();
+        this.list.style("flex-grow: 1; min-height: 0; overflow: auto; margin: 10px 0px 0px 4px;");
+        this.list.gap = 2.0;
+        this.palNone = this.list.label("No chips yet");
+        this.palNone.setAttr("class", "dim");
+        for (let i: int = 0; i < PAL_MAX; i = i + 1) {
+            this.palBtn[i] = this.btn(this.list, "", "btn pal");
+            this.palBtn[i].setStyle("display: none;");
+            this.shown[V_PAL0 + i] = 2;
+        }
+
+        // Code view: the project's code files down the left side, the build output along the bottom
+        this.files = root.column();
+        this.files.setAttr("class", "files");
+        this.files.gap = 8.0;
+        for (let i: int = 0; i < FILES_MAX; i = i + 1) {
+            this.fileBtn[i] = this.btn(this.files, "", "btn file");
+            this.fileBtn[i].setStyle("display: none;");
+            this.shown[V_FILE0 + i] = 2;
+        }
+        this.out = root.column();
+        this.out.setAttr("class", "out");
+        for (let r: int = 0; r < OUT_ROWS; r = r + 1) {
+            this.outL[r] = this.out.paragraph("");
+            this.outL[r].setAttr("class", "ol dim");
+        }
+
+        // make chip question
+        this.dMake = root.dialog();
+        this.dMake.setAttr("class", "dlg");
+        let mt: UI.Node* = this.dMake.paragraph("Make this a board or a chip?");
+        mt.setAttr("class", "gold");
+        let mx: UI.Node* = this.dMake.paragraph("Board: sized by the parts on it.  Chip: a DIP package.");
+        mx.setAttr("class", "dim");
+        let mr: UI.Node* = this.dMake.row();
+        mr.gap = 16.0;
+        mr.style("margin-top: 24px;");
+        this.mBoard = this.btn(mr, "Board", "btn accent");
+        this.mChip = this.btn(mr, "Chip", "btn");
+        this.mCancel = this.btn(mr, "Cancel", "btn");
+        this.ui.addModal(this.dMake);
+
+        // help window
+        this.dHelp = root.dialog();
+        this.dHelp.setAttr("class", "dlg help");
+        let hr: UI.Node* = this.dHelp.row();
+        hr.gap = 6.0;
+        for (let t: int = 0; t < Help.TOPICS; t = t + 1) { this.hTop[t] = this.btn(hr, Help.topicName(t), "btn"); }
+        let hs: UI.Node* = hr.spacer(1.0);
+        this.hClose = this.btn(hr, "Close", "btn");
+        this.hPart = this.dHelp.paragraph("");
+        this.hPart.setAttr("class", "gold");
+        this.hBrief = this.dHelp.paragraph("");
+        this.hBrief.setAttr("class", "txt");
+        for (let n: int = 0; n < 9; n = n + 1) {
+            this.hLine[n] = this.dHelp.paragraph("");
+            this.hLine[n].setAttr("class", "hl");
+        }
+        this.ui.addModal(this.dHelp);
+
+        // leave dialog (a direct child of root)
+        this.dlg = root.dialog();
+        this.dlg.setAttr("class", "dlg");
+        let t: UI.Node* = this.dlg.paragraph("Unsaved changes");
+        t.setAttr("class", "dtitle");
+        this.dName = this.dlg.paragraph("");
+        this.dName.setAttr("class", "warn");
+        let rw: UI.Node* = this.dlg.row();
+        rw.gap = 16.0;
+        rw.style("margin-top: 24px;");
+        this.dSave = this.btn(rw, "Save", "btn accent");
+        this.dDiscard = this.btn(rw, "Don't save", "btn");
+        this.dCancel = this.btn(rw, "Cancel", "btn");
+        this.ui.addModal(this.dlg);
+
+        // start from "nothing shown yet" so the first sync writes everything
+        for (let i: int = 0; i < V_TAB0; i = i + 1) { this.shown[i] = 0; }
+        for (let i: int = V_HPART; i <= V_HBRIEF; i = i + 1) { this.shown[i] = 0; }
+        this.shown[V_FILES] = 0; this.shown[V_OUT] = 0;
+        for (let i: int = 0; i < FILES_MAX; i = i + 1) { this.sFile[i * FILE_LEN] = 0 as char; this.sFileOn[i] = 0; }
+        for (let r: int = 0; r < OUT_ROWS; r = r + 1) { this.sOut[r * OUT_LEN] = 0 as char; }
+        this.sOutBad = 0;
+        this.sName[0] = 0 as char; this.sInfo[0] = 0 as char; this.sNote[0] = 0 as char; this.sBuild[0] = 0 as char;
+        for (let k: int = 0; k < TABS; k = k + 1) { this.sTab[k * TAB_LEN] = 0 as char; this.sTabOn[k] = 0; }
+        this.sHome = 0; this.sRun = 0; this.sProbe = 0; this.sPause = 0; this.sInfoBad = 0; this.sMainOn = 0;
+        this.sCat = -1; this.sHelpTopic = -1; this.sHelpKind = -2;
+        for (let i: int = 0; i < PAL_MAX; i = i + 1) { this.sPal[i * PAL_LEN] = 0 as char; }
+        this.cur = nullptr;
+        this.live = true;
+    }
+
+    // push the state into the nodes, only where it changed
+    sync(v: View*, b: B.Board*) => void {
+        let circuit: bool = v.mode == MODE_CIRCUIT;
+        let inside: bool = v.mode == MODE_INSIDE;
+        let code: bool = v.mode == MODE_CODE;
+        let on: bool = b.rig.running();
+
+        let hs: int = 1;
+        if (code) { hs = 2; }
+        if (this.sHome != hs) {
+            this.sHome = hs;
+            if (code) { this.home.setText("< Circuit"); } else { this.home.setText("< Home"); }
+        }
+        this.text(this.name, &this.sName as char*, 48, v.name);
+        this.vis(V_UNSAVED, this.unsaved, v.dirty);
+
+        // circuit and inside view tools
+        this.vis(V_BACK, this.back, inside);
+        this.vis(V_RUN, this.run, circuit || inside);
+        this.vis(V_UNDO, this.undo, circuit);
+        this.vis(V_REDO, this.redo, circuit);
+        this.vis(V_PROBE, this.probe, circuit);
+        this.vis(V_HELP, this.help, circuit);
+        this.vis(V_PAUSE, this.pause, (circuit || inside) && on);
+        this.vis(V_STEP, this.step, (circuit || inside) && on);
+        this.vis(V_CLOCK, this.clock, (circuit || inside) && on);
+
+        let rs: int = 1;
+        if (on) { rs = 2; }
+        if (this.sRun != rs) {
+            this.sRun = rs;
+            if (on) { this.run.setText("Stop"); this.run.setAttr("class", "tbb stop"); }
+            else { this.run.setText("Run"); this.run.setAttr("class", "tbb run"); }
+        }
+        let ps: int = 1;
+        if (b.probeMode) { ps = 2; }
+        if (this.sProbe != ps) {
+            this.sProbe = ps;
+            if (b.probeMode) { this.probe.setText("Pick a pin"); } else { this.probe.setText("Probe"); }
+        }
+        let pz: int = 1;
+        if (b.rig.paused) { pz = 2; }
+        if (this.sPause != pz) {
+            this.sPause = pz;
+            if (b.rig.paused) { this.pause.setText("Resume"); } else { this.pause.setText("Pause"); }
+        }
+
+        // Code view tools
+        let hasInfo: bool = code && v.info[0] != 0 as char;
+        this.vis(V_INFO, this.info, hasInfo);
+        if (hasInfo) { this.text(this.info, &this.sInfo as char*, 64, v.info); }
+        let ib: int = 1;
+        if (v.infoBad) { ib = 2; }
+        if (this.sInfoBad != ib) {
+            this.sInfoBad = ib;
+            if (v.infoBad) { this.info.setAttr("class", "bad"); } else { this.info.setAttr("class", "warn"); }
+        }
+        let hasNote: bool = code && v.note[0] != 0 as char;
+        this.vis(V_NOTE, this.note, hasNote);
+        if (hasNote) { this.text(this.note, &this.sNote as char*, 96, v.note); }
+        this.vis(V_RELOAD, this.reload, code);
+        this.vis(V_EDITOR, this.editor, code && v.editorBtn);
+        let hasBuild: bool = code && v.buildLabel[0] != 0 as char;
+        this.vis(V_BUILD, this.build, hasBuild);
+        if (hasBuild) { this.text(this.build, &this.sBuild as char*, 40, v.buildLabel); }
+
+        // second row: circuit view only; Code is not offered inside a sub-project tab
+        this.visRow(V_ROW2, this.row2, "display: flex; flex-direction: row; position: fixed; top: 56px; right: 8px;", circuit);
+        this.vis(V_CODE, this.bCode, !v.onSub);
+
+        // tabs
+        this.visRow(V_TABROW, this.tabRow, "display: flex; flex-direction: row; position: fixed; top: 72px; left: 140px;", circuit);
+        let mo: int = 1;
+        if (v.mainOn) { mo = 2; }
+        if (this.sMainOn != mo) {
+            this.sMainOn = mo;
+            if (v.mainOn) { this.tMain.setAttr("class", "tab on"); } else { this.tMain.setAttr("class", "tab"); }
+        }
+        for (let k: int = 0; k < TABS; k = k + 1) {
+            let used: bool = k < v.tabN;
+            this.vis(V_TAB0 + k, this.tabs[k], used);
+            if (used) {
+                let cache: char* = (&this.sTab as char*) + k * TAB_LEN;
+                this.text(this.tabs[k], cache, TAB_LEN, v.tabLabel[k]);
+                let want: int = 1;
+                if (v.tabOn[k] != 0) { want = 2; }
+                if (this.sTabOn[k] != want) {
+                    this.sTabOn[k] = want;
+                    if (want == 2) { this.tabs[k].setAttr("class", "tab on"); } else { this.tabs[k].setAttr("class", "tab"); }
+                }
+            }
+        }
+
+        // palette: circuit view only; draw mode has its own (canvas) palette until phase 4
+        this.visRow(V_PALETTE, this.pal, "display: flex; flex-direction: column;", circuit && !b.drawMode);
+        let tab: int = b.tab;
+        let n: int = Pal.count(tab);
+        if (tab == Pal.TAB_CHIPS) { n = b.lib.count; }
+        if (n > PAL_MAX) { n = PAL_MAX; }
+        this.palN = n;
+        if (this.sCat != tab) {
+            this.sCat = tab;
+            for (let t: int = 0; t < 4; t = t + 1) {
+                if (t == tab) { this.cats[t].setAttr("class", "cat on"); } else { this.cats[t].setAttr("class", "cat"); }
+            }
+            this.list.scrollTo(0.0, 0.0);
+        }
+        this.vis(V_PALNONE, this.palNone, tab == Pal.TAB_CHIPS && b.lib.count == 0);
+        for (let i: int = 0; i < PAL_MAX; i = i + 1) {
+            let used: bool = i < n;
+            this.vis(V_PAL0 + i, this.palBtn[i], used);
+            if (used) {
+                let cache: char* = (&this.sPal as char*) + i * PAL_LEN;
+                if (tab == Pal.TAB_CHIPS) { this.text(this.palBtn[i], cache, PAL_LEN, &b.lib.chips.data[i].name as char*); }
+                else { this.text(this.palBtn[i], cache, PAL_LEN, Pal.label(tab, i)); }
+            }
+        }
+
+        // Code view: file list and build output
+        this.visRow(V_FILES, this.files, "display: flex; flex-direction: column;", code);
+        this.visRow(V_OUT, this.out, "display: flex; flex-direction: column;", code);
+        if (code) {
+            for (let i: int = 0; i < FILES_MAX; i = i + 1) {
+                let used: bool = i < v.fileN;
+                this.vis(V_FILE0 + i, this.fileBtn[i], used);
+                if (used) {
+                    this.text(this.fileBtn[i], (&this.sFile as char*) + i * FILE_LEN, FILE_LEN, v.fileLabel[i]);
+                    let want: int = 1;
+                    if (v.fileOn[i] != 0) { want = 2; }
+                    if (this.sFileOn[i] != want) {
+                        this.sFileOn[i] = want;
+                        if (want == 2) { this.fileBtn[i].setAttr("class", "btn file accent"); } else { this.fileBtn[i].setAttr("class", "btn file"); }
+                    }
+                }
+            }
+            let ob: int = 1;
+            if (v.outBad) { ob = 2; }
+            if (this.sOutBad != ob) {
+                this.sOutBad = ob;
+                for (let r: int = 0; r < OUT_ROWS; r = r + 1) {
+                    if (v.outBad) { this.outL[r].setAttr("class", "ol bad"); } else { this.outL[r].setAttr("class", "ol dim"); }
+                }
+            }
+            for (let r: int = 0; r < OUT_ROWS; r = r + 1) {
+                this.text(this.outL[r], (&this.sOut as char*) + r * OUT_LEN, OUT_LEN, v.outLine[r]);
+            }
+        }
+
+        // help window contents
+        if (b.helpOpen) {
+            if (this.sHelpTopic != b.helpTopic) {
+                this.sHelpTopic = b.helpTopic;
+                for (let t: int = 0; t < Help.TOPICS; t = t + 1) {
+                    if (t == b.helpTopic) { this.hTop[t].setAttr("class", "btn accent"); } else { this.hTop[t].setAttr("class", "btn"); }
+                }
+                for (let k: int = 0; k < 9; k = k + 1) { this.hLine[k].setText(Help.topicLine(b.helpTopic, k)); }
+            }
+            if (this.sHelpKind != b.helpKind) {
+                this.sHelpKind = b.helpKind;
+                if (b.helpKind >= 0) {
+                    this.hPart.setText(Help.partName(b.helpKind));
+                    this.hBrief.setText(Help.brief(b.helpKind));
+                }
+            }
+            this.vis(V_HPART, this.hPart, b.helpKind >= 0);
+            this.vis(V_HBRIEF, this.hBrief, b.helpKind >= 0);
+        } else { this.sHelpTopic = -1; this.sHelpKind = -2; }
+
+        // the modal dialog: leave question, then make chip, then help
+        let want: UI.Node* = nullptr;
+        if (v.leaving != 0) { want = this.dlg; }
+        else if (b.askMake) { want = this.dMake; }
+        else if (b.helpOpen) { want = this.dHelp; }
+        if (want != this.cur) {
+            if (want == nullptr) { this.ui.closeModal(); }
+            else {
+                if (want == this.dlg) { this.dName.setText(v.name); }
+                this.ui.showModal(want);
+            }
+            this.cur = want;
+        }
+    }
+
+    // one frame of the Ui, on top of what is already drawn. Does the board-level buttons itself and returns an app-level
+    // request (W_*), W_NONE when there is none.
+    run(win: C.Win*, v: View*, b: B.Board*) => int {
+        if (!this.live) { this.build(win); }
+        this.sync(v, b);
+        let turn: float = win.wheelY();
+        if (turn != 0.0 && this.ui.wantsMouse()) { this.ui.wheel(0.0 - turn * 32.0); }    // scrolls the palette list under the mouse
+        this.ui.frame();
+        this.bar.update();
+        // a clicked button keeps focus, and Space / Enter would click it again: Space is the board's Run key
+        if (this.ui.focused() != nullptr) { this.ui.ev.setFocus(nullptr); }
+
+        let act: int = W_NONE;
+        this.pick = 0;
+        if (this.home.pressed) { act = W_HOME; }
+        if (this.back.pressed) { b.insideBack(); }
+        if (this.run.pressed) { b.toggle(); }
+        if (this.undo.pressed) { b.undo(); }
+        if (this.redo.pressed) { b.redo(); }
+        if (this.probe.pressed) { b.probeMode = !b.probeMode; }
+        if (this.help.pressed) { if (b.helpOpen) { b.helpOpen = false; } else { b.openHelp(); } }
+        if (this.pause.pressed) { b.togglePause(); }
+        if (this.step.pressed) { b.step(false); }
+        if (this.clock.pressed) { b.step(true); }
+        if (this.bCode.pressed) { act = W_CODE; }
+        if (this.bMake.pressed) { act = W_MAKE; }
+        if (this.bDraw.pressed) { b.toggleDraw(); }
+        if (this.bInspect.pressed) { b.inspecting = !b.inspecting; }
+        if (this.reload.pressed) { act = W_RELOAD; }
+        if (this.editor.pressed) { act = W_EDITOR; }
+        if (this.build.pressed) { act = W_BUILD; }
+        for (let t: int = 0; t < 4; t = t + 1) { if (this.cats[t].pressed) { b.tab = t; } }
+        for (let i: int = 0; i < this.palN; i = i + 1) {
+            if (this.palBtn[i].pressed) {
+                if (b.tab == Pal.TAB_CHIPS) { b.addChip(b.lib.chips.data[i].hash, win); }
+                else { b.add(Pal.kind(b.tab, i), win); }
+            }
+        }
+        for (let t: int = 0; t < Help.TOPICS; t = t + 1) { if (this.hTop[t].pressed) { b.helpTopic = t; } }
+        if (this.hClose.pressed) { b.helpOpen = false; }
+        if (this.mBoard.pressed) { b.finishChip(true); }
+        if (this.mChip.pressed) { b.finishChip(false); }
+        if (this.mCancel.pressed) { b.askMake = false; }
+        if (this.tMain.pressed) { act = W_TAB; this.pick = -2; }
+        if (this.tPlus.pressed) { act = W_TAB; this.pick = -3; }
+        for (let k: int = 0; k < TABS; k = k + 1) {
+            if (this.tabs[k].pressed) { act = W_TAB; this.pick = this.tabLibOf(v, k); }
+        }
+        for (let i: int = 0; i < FILES_MAX; i = i + 1) {
+            if (this.fileBtn[i].pressed && i < v.fileN) { act = W_FILE; this.pick = i; }
+        }
+        if (this.dSave.pressed) { act = W_SAVE; }
+        if (this.dDiscard.pressed) { act = W_DISCARD; }
+        if (this.dCancel.pressed) { act = W_CANCEL; }
+        if (this.cur != nullptr && !this.ui.modalOpen()) {          // Esc closed the dialog: clear what asked for it
+            if (this.cur == this.dlg) { if (act == W_NONE) { act = W_CANCEL; } }
+            else if (this.cur == this.dMake) { b.askMake = false; }
+            else if (this.cur == this.dHelp) { b.helpOpen = false; }
+            this.cur = nullptr;
+        }
+        // the palette button under the mouse, for the tip the app draws on top
+        this.hoverKind = -1;
+        this.hoverChip = -1;
+        if (v.mode == MODE_CIRCUIT && !b.drawMode && !this.ui.modalOpen()) {
+            for (let i: int = 0; i < this.palN; i = i + 1) {
+                if (this.palBtn[i].hover) {
+                    if (b.tab == Pal.TAB_CHIPS) { this.hoverChip = i; } else { this.hoverKind = Pal.kind(b.tab, i); }
+                }
+            }
+        }
+        if (this.bar.closeAsked) { this.bar.closeAsked = false; act = W_CLOSE; }
+        return act;
+    }
+
+    tabLibOf(v: View*, k: int) => int { return v.tabLib[k]; }
+
+    // true while Ui wants the mouse (valid after run()): the board must not act on that click
+    wantsMouse() => bool { return this.live && this.ui.wantsMouse(); }
+
+    close() => void {
+        if (this.live) { this.ui.destroy(); this.live = false; this.cur = nullptr; }
+    }
+}

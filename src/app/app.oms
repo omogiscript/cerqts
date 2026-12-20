@@ -14,19 +14,13 @@ module Lg = import "sim/logic.oms";
 module Ch = import "design/chips.oms";
 module M = import "design/model.oms";
 module Hm = import "app/home.oms";
+module Wk = import "app/work.oms";
 module Proc = import "standard/1/Process.oms";
 module Time = import "standard/1/Time.oms";
 
 
 const MAX_PROJECTS: int = 64;
 const NAME_LEN: int = 48;
-
-// width a button needs so its label is not clipped
-function fitW(pen: C.Pen2D*, label: char*, min: float) => float {
-    let w: float = pen.textWidth(label, 1.0) + 24.0;
-    if (w < min) { w = min; }
-    return w;
-}
 
 struct App {
     names: char[3072];           // MAX_PROJECTS * NAME_LEN
@@ -52,13 +46,10 @@ struct App {
     leaving: int = 0;            // a Save / Don't save / Cancel question is showing: 1 = going Home, 2 = closing the window
     discard: bool = false;       // closing without saving what is open
     lastAuto: u64 = 0;           // monotonic ms of the last autosave
-    moving: bool = false;        // custom title bar: window being dragged
-    edges: int = 0;              // custom title bar: edges being resized (1 left, 2 right, 4 top, 8 bottom)
-    grabX: int = 0; grabY: int = 0;
-    startX: int = 0; startY: int = 0; startW: int = 0; startH: int = 0; startCX: int = 0; startCY: int = 0;
-    dragH: float = 30.0;         // height of the strip that drags the window
-    dragL: float = 0.0;          // left edge of the drag strip (buttons sit left of it)
-    dragR: float = 0.0;          // space on the right, before the window buttons, taken by buttons
+    work: Wk.Work;               // the workspace / Code view Ui (title bar, tool buttons, tabs, leave question)
+    infoBuf: char[48];           // text for the Code view's title bar
+    fileBuf: char[768];          // the Code view's file list labels (Wk.FILES_MAX * Wk.FILE_LEN)
+    outBuf: char[1280];          // the Code view's build output rows (Wk.OUT_ROWS * Wk.OUT_LEN)
     coding: bool = false;        // the sketch editor is showing instead of the circuit
     asmFile: bool = false;       // the Code view is on projects/<name>.asm, not on a sketch
     asmPath: char[128];
@@ -75,10 +66,8 @@ struct App {
     include "code_view.oms"
     include "tabs.oms"
     include "leave.oms"
+    include "actions.oms"
     workspace(win: C.Win*, pen: C.Pen2D*) => void {
-        this.dragH = 48.0;
-        this.dragL = 700.0;
-        if (this.board.rig.running()) { this.dragL = 932.0; }     // Pause and Step buttons sit on the title bar
         this.setup.poll();
         if (this.setup.finished) {
             this.toolsOk = Hs.cliFound();
@@ -92,37 +81,25 @@ struct App {
             else if (this.build.errorLine > 0 && !this.asmFile) { this.editor.goTo(this.build.errorLine); }
             this.build.finished = false;
         }
-        if (this.coding) { this.code(win, pen); }
-        else {
-            this.board.frame(win, pen);
-            if (!this.board.insideOpen) {
-                if (!this.onSub && this.button(win, pen, (win.width() as float) - 104.0, 56.0, 96.0, "Code")) { this.openCode(); }
-                if (this.button(win, pen, (win.width() as float) - 216.0, 56.0, 104.0, "Make chip")) { this.board.askChip(&this.doc as char*); }
-                if (this.button(win, pen, (win.width() as float) - 312.0, 56.0, 88.0, "Draw")) { this.board.toggleDraw(); }
-                if (this.button(win, pen, (win.width() as float) - 416.0, 56.0, 96.0, "Inspect")) { this.board.inspecting = !this.board.inspecting; }
+        // canvas first; the leave question takes over the window, so nothing under it reacts
+        if (this.leaving == 0) {
+            if (this.coding) { this.code(win, pen); }
+            else { this.board.frame(win, pen); }
+            if (!this.coding && !this.board.insideOpen && this.board.newTab) { this.addTab(); }
+        }
+        // then the Ui on top
+        let v: Wk.View;
+        this.fillView(&v);
+        let act: int = this.work.run(win, &v, &this.board);
+        this.board.uiMouse = this.work.wantsMouse();         // read by the board on the next frame
+        if (!this.coding && this.leaving == 0) { this.board.paletteTip(win, pen, this.work.hoverKind, this.work.hoverChip); }
+        this.doAct(act, win);
+        if (this.leaving == 0) {
+            this.autosave();
+            if (win.ctrlDown() && win.keyPressed(83)) {
+                this.save();
+                if (this.coding) { this.editor.save(this.src()); }
             }
-        }
-        if (!this.coding && !this.board.insideOpen) { this.tabs(win, pen); }
-        let nameW: float = pen.textWidth(&this.current as char*, 1.0);
-        pen.text(120.0, 17.0, &this.current as char*, 0xE8ECF8FF);
-        if (this.board.dirty || (this.coding && this.editor.isDirty())) {
-            pen.circle(120.0 + nameW + 16.0, 24.0, 3.5, 0xFFB74DFF);
-            pen.text(120.0 + nameW + 26.0, 17.0, "unsaved", 0xFFB74DFF);
-        }
-        this.autosave();
-        let back: char* = "< Home";
-        if (this.coding) { back = "< Circuit"; }
-        if (this.button(win, pen, 8.0, 8.0, 100.0, back)) {
-            if (this.coding) {
-                if (this.editor.save(this.src())) { this.coding = false; }
-            }
-            else if (this.build.busy) { this.board.note = "Wait for the build to finish"; }
-            else if (this.unsaved()) { this.leaving = 1; }
-            else if (this.save()) { this.isOpen = false; this.message = ""; this.refresh(); }
-        }
-        if (win.ctrlDown() && win.keyPressed(83)) {
-            this.save();
-            if (this.coding) { this.editor.save(this.src()); }
         }
     }
 }
@@ -143,17 +120,15 @@ function run() => int {
     while (canvas.frame()) {
         if (win.isOpen) {
             pen.fillRect(0.0, 0.0, win.width() as float, win.height() as float, 0x0E1016FF);
-            app.dragH = 30.0; app.dragL = 0.0; app.dragR = 0.0;
-            if (app.isOpen && app.leaving != 0) { app.leavePrompt(win, pen); }
-            else if (app.isOpen) { app.workspace(win, pen); }
+            if (app.isOpen) { app.workspace(win, pen); }
             else { app.home(win); }
-            app.chrome(win, pen);
         }
         canvas.present();
     }
     if (app.coding && !app.discard) { app.editor.save(app.src()); }
     if (app.isOpen && !app.discard) { app.save(); }
     app.menu.close();
+    app.work.close();
     canvas.quit();
     return 0;
 }

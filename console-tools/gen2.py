@@ -11,15 +11,18 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gen import B, pack, nameHash, ROOT, PIN, SUB, NAND, AND, OR, NOR, XOR, NOT, DFF, CLK, REG8, ADD8, CNT8, HEXD, ROM32, SCREEN, KEY
 MUX8 = 33
 RAM32 = 36
+HZ = 3000                  # the clock of the examples: level 6 counts tenths of a second as HZ / 10 clocks
 q_is_pin = lambda q: q[0] == PIN
 def chipname(level): return 'console%d.gamecpu' % level
 
-def chip(level=2, counts=None):
+def chip(level=2, counts=None, probe=None):
     chase = level >= 3
+    hud = level >= 6                         # level 6: the time and a menu drawn on the screen by the chip itself
     sb = level >= 5                          # level 5: a table of the ten longest runs, kept in two RAM32 parts (a file each)
     big = level >= 4                         # level 4: five sprites (3-bit select), NEAR / RANDOM conditions, frame counter
     if big and counts is None:               # first pass: count the gates of each group; second pass: place the groups
-        return chip(level, counts=chip(level, counts={})[1].counts)
+        first = chip(level, counts={})[1]
+        return chip(level, counts=first.counts, probe=first)
     c = B()
     c.counts = {}
     grids = c.counts
@@ -29,14 +32,42 @@ def chip(level=2, counts=None):
             'run': (480, 400, 8, 80, 60), 'misc': (480, 650, 8, 80, 60), 'dec': (480, 850, 8, 80, 60),
             'flag': (-880, 1090, 16, 80, 60)}
     CL, DXG, DYG, GAPG = (16, 70, 56, 30) if sb else (14, 80, 60, 40)     # level 5 has more gates: 70 x 56 apart (a gate is 56 x 44)
-    if big and counts:      # the right of the datapath, group under group (rows of 14 gates, 80 x 60 apart)
+    if hud: pass
+    elif big and counts:      # the right of the datapath, group under group (rows of 14 gates, 80 x 60 apart)
         y = -400; GRID = {}
         for g in ('inv', 'hit', 'chs', 'run', 'misc', 'dec', 'flag', 'sb'):
             GRID[g] = (650, y, CL, DXG, DYG); y += DYG * ((counts.get(g, 0) + CL - 1) // CL) + GAPG
         GY = y                                   # the first free y under the gate groups
     elif big: GRID = {g: (0, 0, 1, 1, 1) for g in ('inv', 'hit', 'chs', 'run', 'misc', 'dec', 'flag', 'sb')}; GY = 0
+    PACK = None
+    if hud and counts:                       # level 6: every free cell of a 64 x 52 grid, the right side first, group after group
+        CW, CH, OX, OY = 64, 52, -1180, -440
+        def hb(q):
+            if q[0] == PIN: return None
+            if q[0] < REG8 or q[0] > SCREEN:  # gates and flip-flops: 56 x 44, kind 26 (a clock) is not used here
+                return (q[1] - 28, q[1] + 28, q[2] - 22, q[2] + 22)
+            w_ = 16 if q[4] == 16 else 32 if q[4] == 32 else 8
+            rows_ = {REG8: w_ + 2, ADD8: 2 * w_ + 1, CNT8: w_ + 3, MUX8: 2 * w_ + 1, HEXD: w_, ROM32: 15, SCREEN: 15, RAM32: 24}[q[0]]
+            return (q[1] - 44, q[1] + 44, q[2] - max(10 + 6 * rows_, 100 if q[0] == SCREEN else 0), q[2] + max(10 + 6 * rows_, 100 if q[0] == SCREEN else 0))
+        fixed = [hb(q) for q in probe.parts if hb(q) and (q[1], q[2]) != (0, 0)]         # (0, 0): a gate or flip-flop that the packer places
+        cells = []
+        for j in range(44):
+            for i in range(47):
+                cx, cy = OX + 32 + CW * i, OY + 26 + CH * j
+                if cy + 22 > 1880: continue
+                if any(cx - 28 - 8 < b[1] and b[0] < cx + 28 + 8 and cy - 22 - 8 < b[3] and b[2] < cy + 22 + 8 for b in fixed): continue
+                cells.append((0 if cx >= 600 else 1, j, i, cx, cy))
+        cells.sort(); cells = [(x, y) for _, _, _, x, y in cells]
+        PACK = {}; at = 0
+        for g in ('inv', 'hit', 'chs', 'run', 'misc', 'dec', 'flag', 'sb', 'bcd', 'bl'):
+            n = counts.get(g, 0); PACK[g] = cells[at:at + n]; at += n
+            assert len(PACK[g]) == n, 'no room for the gates of group %s' % g
+        for g in PACK: PACK[g].reverse()
     def spot(g):
-        x0, y0, cols, dx, dy = GRID[g]; n = grids.get(g, 0); grids[g] = n + 1
+        n = grids.get(g, 0); grids[g] = n + 1
+        if PACK is not None: return PACK[g].pop()
+        if g not in GRID: return 0, 0
+        x0, y0, cols, dx, dy = GRID[g]
         return x0 + dx * (n % cols), y0 + dy * (n // cols)
     def wire(src, dst): c.w(src[0], src[1], dst[0], dst[1])
     def gate(kind, *ins, g='run'):
@@ -88,7 +119,9 @@ def chip(level=2, counts=None):
     dec = dec4(s0, s1, 'dec')
     if big:                                  # slots 0..3 need the third select bit low, slot 4 needs it high
         s2 = ('selr', 12); ns2 = gate(NOT, s2, g='dec')
-        dec = [gate(AND, d_, ns2, g='dec') for d_ in dec] + [gate(AND, dec[0], s2, g='dec')]
+        d4 = dec
+        dec = [gate(AND, d_, ns2, g='dec') for d_ in d4] + [gate(AND, d4[0], s2, g='dec')]
+        if hud: dec.append(gate(AND, d4[1], s2, g='dec'))      # sprite 5 has no registers: its flags read signals (see below)
     ax = ex(4); nax = gate(NOT, ax, g='dec')
     sg = ex(2); nsg = gate(NOT, sg, g='dec')
 
@@ -125,8 +158,9 @@ def chip(level=2, counts=None):
     HY = 85 if big else -95
     c.add('hexX', HEXD, 190 + DX, HY); c.add('hexY', HEXD, 190 + DX, HY + BY)
     for i in range(8): wire(('regX0', 10 + i), ('hexX', i)); wire(('regY0', 10 + i), ('hexY', i))
-    for i in range(6): wire(('mxX', 17 + i), ('out_X%d' % i, 0)); wire(('mxY', 17 + i), ('out_Y%d' % i, 0))
-    wire(ex(0), ('out_C0', 0)); wire(ex(1), ('out_C1', 0))
+    if not hud:
+        for i in range(6): wire(('mxX', 17 + i), ('out_X%d' % i, 0)); wire(('mxY', 17 + i), ('out_Y%d' % i, 0))
+        wire(ex(0), ('out_C0', 0)); wire(ex(1), ('out_C1', 0))
 
     # ---- button latches (copied once per loop, when a LATCH instruction is reached) ----
     for i, n in enumerate('RLDU'):
@@ -167,11 +201,16 @@ def chip(level=2, counts=None):
         for k in range(4):
             flags[(m, k)] = 'f%d%d' % (m, k)
             c.add(flags[(m, k)], DFF, -880 + 80 * (4 * (m - 1) + k), 1330 if big else 1000)
+    if hud: c.add('mt', CNT8, 380, 1740, 0); c.add('pdone', DFF, 720, 1260)          # signals that sprite 5's flags read
     flag = tree(OR, [gate(AND, gate(AND, dec[m], cdec[k], g='flag'), (flags[(m, k)], 2), g='flag')
-                     for m in MOBS for k in range(4)], 'flag')
+                     for m in MOBS for k in range(4)]
+                    + ([gate(AND, gate(AND, dec[5], cdec[0], g='flag'), ('mt', 16), g='flag'),         # sprite 5, flag 0: the menu time is up
+                        gate(AND, gate(AND, dec[5], cdec[1], g='flag'), ('pdone', 2), g='flag')] if hud else []), 'flag')
     if big:         # the player's flag 0 is not a direction flag: it restarts the frame counter (see below)
         flags[(0, 0)] = 'dead'; c.add('dead', DFF, 400, 1330)
         if sb: flags[(0, 1)] = 'go'; c.add('go', DFF, 480, 1330)      # player flag 1 starts the table insert (the hit routine sets it, the loop clears it)
+        if hud:        # player flags 2 and 3: the menu is on, and the table cells are being wiped
+            flags[(0, 2)] = 'menu'; c.add('menu', DFF, 560, 1260); flags[(0, 3)] = 'wipe'; c.add('wipe', DFF, 640, 1260)
     feq = gate(AND, flag, eq, g='flag')
     if chase:      # toggle: write the opposite of the flag that is tested (the same one, since this is not FEQ)
         val = gate(XOR, ex(2), gate(AND, ex(7), flag, g='flag'), g='flag')
@@ -225,9 +264,11 @@ def chip(level=2, counts=None):
         for i in range(8): wire(op(6), ('lf%d' % i, 1))
         rnd = gate(AND, gate(NOT, gate(XOR, lf[0], sg, g='run'), g='run'), gate(NOT, gate(XOR, lf[1], ax, g='run'), g='run'), g='run')
         # frame counter: counts LATCH (once per loop), and is reset by the player's flag 0 ('dead'), which the hit routine sets
-        c.add('tmr', CNT8, -1000, 1500, 16); c.add('hexT', HEXD, -1000, 1760, 16)
-        wire(op(6), ('tmr', 16)); wire(('dead', 2), ('tmr', 18))
-        for i in range(16): wire(('tmr', 19 + i), ('hexT', i))
+        if not hud: c.add('tmr', CNT8, -1000, 1500, 16)
+        c.add('hexT', HEXD, -1000, 1760, 16)
+        if not hud:
+            wire(op(6), ('tmr', 16)); wire(('dead', 2), ('tmr', 18))
+            for i in range(16): wire(('tmr', 19 + i), ('hexT', i))
 
 
     # ---- level 5: the table of the ten longest runs ----
@@ -236,7 +277,7 @@ def chip(level=2, counts=None):
     # table: for every entry T, if S > T then T and S swap. Each entry takes two clocks: first T is read into a register, then
     # (while the clock is low) S is written to the entry if S > T, and at the next edge S takes T's old value. So S ends as the
     # score that fell off the end. While nothing is being inserted the address counts 1..10 slowly, and the face shows rank and score.
-    if sb:
+    if sb and not hud:
         yr = GY + 210
         c.add('sbH', RAM32, 700, yr, 0, 0, *pack('scorehi')); c.add('sbL', RAM32, 840, yr, 0, 0, *pack('scorelo'))
         c.add('dmux', MUX8, 980, yr, 16); c.add('cmp', ADD8, 1120, yr, 16)
@@ -302,7 +343,130 @@ def chip(level=2, counts=None):
     wire(gate(AND, op(3), run, g='misc'), ('pc', 17))                        # JUMP
     wire(gate(NAND, op(7), run, g='misc'), ('selr', 9))                       # SEL
     pl = gate(AND, op(2), run, g='misc')                                      # PLOT: pixel written while the clock is low
-    wire(gate(AND, nclk, pl, g='misc'), ('out_WE', 0))
+    if hud:
+        # ================= level 6: the time and the table drawn on the screen by the chip itself =================
+        dead_q, menu_q, wipe_q, go, ph, pdone_q = ('dead', 2), ('menu', 2), ('wipe', 2), ('go', 2), ('ph', 2), ('pdone', 2)
+        def dff(name, g):
+            x, y = spot(g); c.add(name, DFF, x, y)
+        # ---- the time: tenths of a second as four decimal digits (BCD). A divider counts HZ / 10 clocks; frozen while the menu is up, zero while 'dead' ----
+        TK = HZ // 10
+        c.add('div', CNT8, 230, 1740, 16)
+        wire(CLKr, ('div', 16))
+        lit_t = [('div', 19 + i) if (TK - 1) >> i & 1 else gate(NOT, ('div', 19 + i), g='bcd') for i in range(max(1, (TK - 1).bit_length()))]
+        tick = tree(AND, lit_t, 'bcd')                                       # high during the last clock of a tenth
+        wire(gate(OR, tick, dead_q, g='bcd'), ('div', 18))
+        nmenu, rstn = gate(NOT, menu_q, g='bcd'), gate(NOT, dead_q, g='bcd')
+        for d in range(4):
+            for b in range(4): dff('bd%d%d' % (d, b), 'bcd')
+        bq = lambda d, b: ('bd%d%d' % (d, b), 2)
+        cin = gate(AND, tick, nmenu, g='bcd')
+        for d in range(4):
+            co = gate(AND, cin, gate(AND, bq(d, 0), bq(d, 3), g='bcd'), g='bcd')     # a digit is 9 and gets a carry: back to 0
+            keep = gate(AND, gate(NOT, co, g='bcd'), rstn, g='bcd')
+            carry = cin
+            for b in range(4):
+                wire(gate(AND, keep, gate(XOR, bq(d, b), carry, g='bcd'), g='bcd'), ('bd%d%d' % (d, b), 0)); wire(CLKr, ('bd%d%d' % (d, b), 1))
+                if b < 3: carry = gate(AND, bq(d, b), carry, g='bcd')
+            cin = co
+        bcd = [bq(d, b) for d in range(4) for b in range(4)]
+        for i in range(16): wire(bcd[i], ('hexT', i))
+        # the menu lasts about 3 seconds: a counter of tenths that is held at 0 while there is no menu
+        wire(tick, ('mt', 8)); wire(gate(NOT, menu_q, g='bcd'), ('mt', 10))
+        # ---- the table (as in level 5, but the score is the time) ----
+        c.add('sbH', RAM32, 700, 1500, 0, 0, *pack('timehi')); c.add('sbL', RAM32, 840, 1500, 0, 0, *pack('timelo'))      # own files: console5's are in frames
+        c.add('dmux', MUX8, 980, 1500, 16); c.add('cmp', ADD8, 1120, 1500, 16); c.add('sreg', REG8, 1260, 1500, 16); c.add('told', REG8, 1400, 1500, 16)
+        c.add('amx', MUX8, -400, 1765, 0)
+        for k, n in enumerate(('si0', 'si1', 'si2', 'si3', 'ph')): c.add(n, DFF, -200 + 80 * k, 1600)
+        si = [('si%d' % k, 2) for k in range(4)]
+        sg_ = lambda *a: gate(*a, g='sb')
+        ngo = sg_(NOT, go)
+        done = sg_(AND, sg_(AND, si[0], si[1]), sg_(AND, sg_(NOT, si[2]), si[3]))
+        busy = sg_(AND, go, sg_(NOT, done)); bph = sg_(AND, busy, ph)
+        wire(sg_(AND, sg_(NOT, ph), busy), ('ph', 0)); wire(CLKr, ('ph', 1))
+        cy = bph; nxt = []
+        for k in range(4):
+            nxt.append(sg_(XOR, si[k], cy)); cy = sg_(AND, si[k], cy)
+        wire(sg_(OR, ngo, nxt[0]), ('si0', 0))
+        for k in (1, 2, 3): wire(sg_(AND, go, nxt[k]), ('si%d' % k, 0))
+        for k in range(4): wire(CLKr, ('si%d' % k, 1))
+        for i in range(8): wire(('sbL', 23 + i), ('told', i)); wire(('sbH', 23 + i), ('told', 8 + i))
+        wire(CLKr, ('told', 16))
+        for i in range(16):
+            wire(bcd[i], ('dmux', i)); wire(('told', 18 + i), ('dmux', 16 + i)); wire(('dmux', 33 + i), ('sreg', i))
+            wire(('told', 18 + i), ('cmp', i)); wire(sg_(NOT, ('sreg', 18 + i)), ('cmp', 16 + i))
+        wire(go, ('dmux', 32)); wire(one, ('cmp', 32))
+        sw = sg_(AND, bph, sg_(NOT, ('cmp', 49)))
+        wire(CLKr, ('sreg', 16)); wire(sg_(NOT, sg_(OR, ngo, sw)), ('sreg', 17))
+        we = sg_(AND, sw, nclk)
+        for r in ('sbH', 'sbL'): wire(we, (r, 31))
+        for i in range(8): wire(('sreg', 18 + i), ('sbL', 15 + i)); wire(('sreg', 26 + i), ('sbH', 15 + i))
+        # ---- the blitter: draws 4 x 8 pixel cells, one pixel in every clock that the program is not plotting ----
+        from program2 import HUD_BASE, FONT_BASE, HUD_CELLS
+        for i in range(5): dff('bp%d' % i, 'bl')
+        for i in range(7): dff('bk%d' % i, 'bl')
+        pq = [('bp%d' % i, 2) for i in range(5)]; kq = [('bk%d' % i, 2) for i in range(7)]
+        bl = lambda *a: gate(*a, g='bl')
+        bdo = bl(NOT, pl)                                                      # the program is not plotting: the blitter may
+        cy = bdo; pn = []
+        for i in range(5):
+            pn.append(bl(XOR, pq[i], cy)); cy = bl(AND, pq[i], cy)
+        nk = [bl(NOT, k) for k in kq]
+        lim_all = bl(OR, menu_q, wipe_q)                                       # menu or wipe: all cells; otherwise only the live time (cells 0 to 4)
+        eqn = lambda n: tree(AND, [kq[i] if n >> i & 1 else nk[i] for i in range(7)], 'bl')
+        klast = bl(OR, bl(AND, lim_all, eqn(HUD_CELLS - 1)), bl(AND, bl(NOT, lim_all), eqn(4)))
+        wrapk = bl(AND, cy, klast)
+        nwrap = bl(NOT, wrapk); kc = cy; kn = []
+        for i in range(7):
+            kn.append(bl(XOR, kq[i], kc))
+            if i < 6: kc = bl(AND, kq[i], kc)
+        for i in range(5): wire(pn[i], ('bp%d' % i, 0)); wire(CLKr, ('bp%d' % i, 1))
+        for i in range(7): wire(bl(AND, nwrap, kn[i]), ('bk%d' % i, 0)); wire(CLKr, ('bk%d' % i, 1))
+        dff('w1', 'bl'); w1 = ('w1', 2)                                                 # the pass that was running when the wipe began ends ...
+        wire(bl(AND, wipe_q, bl(OR, w1, wrapk)), ('w1', 0)); wire(CLKr, ('w1', 1))
+        wire(bl(AND, wipe_q, bl(OR, pdone_q, bl(AND, w1, wrapk))), ('pdone', 0)); wire(CLKr, ('pdone', 1))   # ... and then one whole pass of wiping
+        # the cell: position and source from the layout, the glyph from the font
+        c.add('rlp', ROM32, -850, 1765); c.add('rls', ROM32, -700, 1765); c.add('rfn', ROM32, -550, 1765)
+        for i in range(7): wire(kq[i], ('rlp', 2 + i)); wire(kq[i], ('rls', 2 + i))
+        wire(one, ('rlp', 9)); wire(one, ('rls', 9)); wire(one, ('rls', 0))              # HUD_BASE = 512, the source byte is the second of the 4
+        assert HUD_BASE == 512 and FONT_BASE == 1024
+        pos = [('rlp', 15 + i) for i in range(8)]; src = [('rls', 15 + i) for i in range(8)]
+        # the table: which entry is wanted, and which byte / nibble of it
+        for k in range(4): wire(src[2 + k], ('amx', k)); wire(si[k], ('amx', 8 + k)); [wire(('amx', 17 + k), (r, k)) for r in ('sbH', 'sbL')]
+        wire(busy, ('amx', 16))
+        c.add('tbm', MUX8, -100, 1765); c.add('dtm', MUX8, -250, 1765)
+        for i in range(8):
+            wire(('sbL', 23 + i), ('tbm', i)); wire(('sbH', 23 + i), ('tbm', 8 + i)); wire(bcd[i], ('dtm', i)); wire(bcd[8 + i], ('dtm', 8 + i))
+        wire(src[1], ('tbm', 16)); wire(src[1], ('dtm', 16))
+        nj0 = bl(NOT, src[0])
+        nibble = lambda m: [bl(OR, bl(AND, (m, 17 + k), nj0), bl(AND, (m, 21 + k), src[0])) for k in range(4)]
+        tnib, dnib = nibble('tbm'), nibble('dtm')
+        nks = [bl(NOT, x) for x in (src[6], src[7])]
+        is_const, is_time, is_tab = bl(AND, nks[0], nks[1]), bl(AND, nks[1], src[6]), bl(AND, src[7], nks[0])
+        const = [bl(NOT, src[0]), bl(NOT, src[1]), src[2], bl(NOT, src[3])]               # a constant is stored xor 11 (a record of zeros is a blank)
+        raw = [bl(OR, bl(OR, bl(AND, is_const, const[k]), bl(AND, is_time, dnib[k])), bl(AND, is_tab, tnib[k])) for k in range(4)]
+        kge5 = bl(OR, bl(OR, bl(OR, kq[3], kq[4]), bl(OR, kq[5], kq[6])), bl(AND, kq[2], bl(OR, kq[1], kq[0])))
+        blank = bl(AND, kge5, bl(NOT, menu_q))                                             # not the menu: the table cells are blank
+        nblank = bl(NOT, blank)
+        code = [bl(OR, blank, bl(AND, nblank, raw[0])), bl(OR, blank, bl(AND, nblank, raw[1])), bl(AND, nblank, raw[2]), bl(OR, blank, bl(AND, nblank, raw[3]))]
+        for i in range(3): wire(pq[2 + i], ('rfn', i))
+        for k in range(4): wire(code[k], ('rfn', 3 + k))
+        wire(one, ('rfn', 10))
+        q3 = [('rfn', 15 + k) for k in range(3)]
+        nc0, nc1 = bl(NOT, pq[0]), bl(NOT, pq[1])
+        lit = bl(OR, bl(OR, bl(AND, q3[0], bl(AND, nc0, nc1)), bl(AND, q3[1], bl(AND, pq[0], nc1))), bl(AND, q3[2], bl(AND, nc0, pq[1])))
+        # ---- the pins: the program's pixel, or the blitter's, and a write in every clock ----
+        c.add('omux', MUX8, 1560, 1400, 16)
+        for i in range(6): wire(('mxX', 17 + i), ('omux', i)); wire(('mxY', 17 + i), ('omux', 6 + i))
+        wire(ex(0), ('omux', 12)); wire(ex(1), ('omux', 13))
+        blitpix = [pq[0], pq[1], pos[0], pos[1], pos[2], pos[3], pq[2], pq[3], pq[4], pos[4], pos[5], pos[6], lit, lit]
+        for i, sgn in enumerate(blitpix): wire(sgn, ('omux', 16 + i))
+        wire(bdo, ('omux', 32))
+        for i, nm in enumerate(['X%d' % i for i in range(6)] + ['Y%d' % i for i in range(6)] + ['C0', 'C1']): wire(('omux', 33 + i), ('out_' + nm, 0))
+        # only the glyph's own 3 x 5 pixels are written: the blank column and rows of a cell are left alone (a ring that passes under the time is not wiped)
+        skip = bl(OR, bl(AND, pq[0], pq[1]), bl(AND, pq[4], bl(OR, pq[2], pq[3])))
+        wire(bl(AND, nclk, bl(NOT, bl(AND, bdo, skip))), ('out_WE', 0))
+    else:
+        wire(gate(AND, nclk, pl, g='misc'), ('out_WE', 0))
     wbase = gate(AND, nclk, gate(AND, op(4), run, g='misc'), g='misc')        # SETF: a flag is written while the clock is low
     for (m, k), f in flags.items():
         wire(gate(AND, wbase, gate(AND, dec[m], wdec[k], g='flag'), g='flag'), (f, 1))
@@ -349,7 +513,7 @@ def chip(level=2, counts=None):
     if big:                                                               # the frame counter, as a third readout under X and Y
         spot_face.append((fw - 87, -fh + 279)); spot_parts.append(c.names['hexT'])
         art_shapes.append([3, fx(spot_face[2][0] - 36), fy(spot_face[2][1]), 0, 0, pack('T')[0], 0, 5, 0, 0])
-    if sb:                                                                # the table on show: its rank (R) and score (S), side by side under T
+    if sb and not hud:                                                    # the table on show: its rank (R) and score (S), side by side under T
         for nm, lab, px in (('hexR', 'R', 30), ('hexS', 'S', 149.25)):
             spot_face.append((px, 160)); spot_parts.append(c.names[nm])
             art_shapes.append([3, fx(px - 36), fy(160), 0, 0, pack(lab)[0], 0, 5, 0, 0])
@@ -378,7 +542,7 @@ def example(level, hz=3000):
 
 if __name__ == '__main__':
     from program2 import asm_text, assemble
-    for level in (2, 3, 4, 5):
+    for level in (2, 3, 4, 5, 6):
         c, cb = chip(level)
         path = ROOT + '/chips/' + chipname(level) + '.chip'
         if '--chip' in sys.argv or not os.path.exists(path):   # the chip in the repo may have been edited in the app: only rewrite it when asked

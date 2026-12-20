@@ -93,41 +93,6 @@
         }
     }
 
-    // the project's code files down the left side. They cannot be switched while a sketch is building
-    fileList(win: C.Win*, pen: C.Pen2D*) => void {
-        let y: float = 56.0;
-        let chips: int = this.chipCount();
-        for (let n: int = 1; n <= chips; n = n + 1) {
-            let kind: char* = "Uno";
-            for (let i: int = 0; i < (this.board.parts.len as int); i = i + 1) {
-                if (this.board.numberOf(i) == n && this.board.parts.data[i].kind == M.ATMEGA) { kind = "ATmega"; }
-            }
-            let label: char[32];
-            Io.snprintf(&label as char*, 32, "Chip %d (%s)", n, kind);
-            if (!this.asmFile && this.build.chip == n) {
-                this.accent(win, pen, 8.0, y, 140.0, &label as char*);
-            } else if (this.button(win, pen, 8.0, y, 140.0, &label as char*)) {
-                if (!this.build.busy) { this.showSketch(n); }
-            }
-            y = y + 40.0;
-        }
-        for (let p: int = 0; p < this.progN; p = p + 1) {
-            let label: char[32];
-            if (this.prog0[p] == 0) { Io.snprintf(&label as char*, 32, "%s", "Memory program"); }
-            else {
-                let name: char[12];
-                Ch.unpackLabel(this.prog0[p], this.prog1[p], 0, &name as char*);
-                Io.snprintf(&label as char*, 32, "Mem: %s", &name as char*);
-            }
-            if (this.asmFile && this.asmL0 == this.prog0[p] && this.asmL1 == this.prog1[p]) {
-                this.accent(win, pen, 8.0, y, 140.0, &label as char*);
-            } else if (this.button(win, pen, 8.0, y, 140.0, &label as char*)) {
-                if (!this.build.busy && this.editor.save(this.src())) { this.showProgram(this.prog0[p], this.prog1[p]); }
-            }
-            y = y + 40.0;
-        }
-    }
-
     // saves edits, or picks up changes made outside, then compiles
     compile() => void {
         if (!this.build.busy) {
@@ -141,85 +106,9 @@
     code(win: C.Win*, pen: C.Pen2D*) => void {
         let W: float = win.width() as float;
         let H: float = win.height() as float;
-        pen.fillRect(0.0, 0.0, W, 48.0, 0x161923FF);
-        pen.fillRect(0.0, 47.0, W, 1.0, 0x262B3CFF);
         let mark: int = this.build.errorLine;
         if (this.asmFile) { mark = this.asmLine; }
         this.editor.frame(win, pen, 156, 52, (W as int) - 164, (H as int) - 52 - 150, mark);
-        this.fileList(win, pen);
-
-        // output of the build, or of the installer while it runs or just ran
-        let top: float = H - 142.0;
-        pen.fillRect(0.0, top - 4.0, W, 146.0, 0x1B1D26FF);
-        let text: char* = &this.build.report as char*;
-        let failed: bool = this.build.failed;
-        if (this.setup.shown) { text = &this.setup.report as char*; failed = this.setup.failed; }
-        if (this.asmFile && !this.setup.shown) { text = &this.asmReport as char*; failed = this.asmFailed; }
-        let color: u32 = 0x9A9AB0FF;
-        if (failed) { color = 0xFF8A80FF; }
-        let i: int = 0;
-        for (let row: int = 0; row < 8 && text[i] != 0 as char; row = row + 1) {
-            let line: char[160];
-            let m: int = 0;
-            while (text[i] != 0 as char && text[i] != '\n') {
-                if (m < 159) { line[m] = text[i]; m = m + 1; }
-                i = i + 1;
-            }
-            if (text[i] == '\n') { i = i + 1; }
-            line[m] = 0 as char;
-            pen.text(16.0, top + (row as float) * 16.0, &line as char*, color);
-        }
-
-        if (!this.asmFile && this.build.chip > 1) {
-            let which: char[32];
-            Io.snprintf(&which as char*, 32, "Sketch for chip %d", this.build.chip);
-            pen.text(300.0, 30.0, &which as char*, 0xFFD54FFF);
-        }
-        if (!this.editor.ok) { pen.text(300.0, 8.0, "File not loaded. Use Open in editor.", 0xFF8A80FF); }
-
-        // right-hand buttons are laid out from the right edge, left of the window buttons, each as wide as its label
-        let right: float = W - 146.0;
-        let rw: float = fitW(pen, "Reload", 96.0);
-        right = right - rw;
-        if (this.button(win, pen, right, 8.0, rw, "Reload")) { this.editor.load(this.src()); }
-        right = right - 8.0;
-        let editorCmd: char[320];
-        Hs.editorCommand(&editorCmd as char*, 320, this.src());
-        if (editorCmd[0] != 0 as char) {
-            let ew: float = fitW(pen, "Open in editor", 100.0);
-            right = right - ew;
-            if (this.button(win, pen, right, 8.0, ew, "Open in editor")) {
-                this.editor.save(this.src());
-                let child: Proc.Child;
-                if (Proc.spawn(&editorCmd as char*, 0, &child)) { child.close(); }
-            }
-            right = right - 8.0;
-        }
-        if (this.asmFile) {
-            let bw: float = fitW(pen, "Build", 100.0);
-            right = right - bw;
-            if (this.accent(win, pen, right, 8.0, bw, "Build") || (win.ctrlDown() && win.keyPressed(66))) { this.assemble(); }
-            right = right - 8.0;
-        } else if (!this.canBuild) {
-            pen.text(right - 500.0, 17.0, "Cannot compile on this device. Compile elsewhere, then copy the .hex to projects.", 0xFFB74DFF);
-        } else if (!this.toolsOk) {
-            let label: char* = "Install Arduino tools";
-            if (this.setup.busy) { label = "Installing..."; }
-            let iw: float = fitW(pen, label, 172.0);
-            right = right - iw;
-            if (this.accent(win, pen, right, 8.0, iw, label) && !this.setup.busy) { this.setup.start(); }
-            right = right - 8.0;
-        } else {
-            let label: char* = "Build";
-            if (this.build.busy) { label = "Building"; }
-            let bw: float = fitW(pen, label, 100.0);
-            right = right - bw;
-            if (this.accent(win, pen, right, 8.0, bw, label) || (win.ctrlDown() && win.keyPressed(66))) {
-                this.setup.shown = false;
-                this.compile();
-            }
-            right = right - 8.0;
-        }
-        this.dragR = (W - 146.0) - right;
+        // the file list, the build output, the toolbar and the sketch / file notes are Ui (work.oms; actions.oms fills them)
+        if (win.ctrlDown() && win.keyPressed(66)) { this.buildNow(true); }
     }
-

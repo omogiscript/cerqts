@@ -1,0 +1,15 @@
+Notes for CERQUTS_HANDOFF.txt and GAPS.md about console6 (paste them in; a separate file so that the patch does not clash with your own edits). Needs the console5 patch first.
+
+== CERQUTS_HANDOFF.txt (the Console section) ==
+  console6       chips/console6.gamecpu.chip, examples/console6.{omni,asm,bin,md} (new; console2 to console5 unchanged): console5 with the time and the table drawn ON THE SCREEN, decimal seconds.
+                Time: divider HZ/10 clocks (HZ = 3000 in gen2.py) and four BCD digits (16 DFFs), reset by the player's flag 0 ('dead'), frozen by flag 2 ('menu'); the table compares the BCD time (packed
+                BCD orders like binary). Blitter: counters bp (pixel 5 bits: column, row) and bk (cell 7 bits), draws a 3x5 glyph in a 4x8 cell in every clock the program is not plotting (bdo = not pl); omux (MUX8 w=16)
+                gives the pins to the program or the blitter, WE = nclk except that the blank margin of a cell is not written. Data: three unlabelled ROM32 (rlp, rls, rfn) read the .bin: layout at 512 (4 bytes per cell:
+                position yline<<4|xcell, source, 2 spare; source kind in bits 7:6: 0 constant stored xor 11, 1 time digit, 2 table digit (entry << 2 | digit)), font at 1024 (8 bytes per glyph, code 0..9 digits, 10 point,
+                11 blank, 12 dash). The data is `.byte` lines at the end of console6.asm (program2.hud_cells() and GLYPHS), flat addresses after the program: the in-app assembler puts .byte at the instruction counter,
+                and program2.assemble() does the same. Cells 0-4 are the live time (top middle) and are drawn always, all 75 only with flag 2 (menu) or flag 3 (wipe, the table cells as blanks); flag 3 ends when w1/pdone
+                say one whole pass was made. Sprite 5 has no registers: its flags read mt[5] (the menu has been up about 3.2 s) and pdone. Player flags: 0 restart time, 1 table insert (go), 2 menu, 3 wipe.
+                Table files timehi / timelo (labels), not console5's (frames). Gates are placed by a free-cell packer (gen2.py, level 6 only): chip() runs twice, the first pass counts the gates per group.
+                Checked on sim.py only: menu and wipe sequence, time counting, table after two deaths, 700 frames of random keys (90 percent of frames have all 37 pixels).
+== GAPS.md ==
+- Console6: not run in the app. Check that the text is readable and that the speed is fine (the write line is the clock; a menu takes about 0.8 s to appear). HZ in gen2.py must match the clock part. Decimal time wraps at 999.9 s.

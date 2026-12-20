@@ -109,9 +109,7 @@ struct Board {
     rcPts: L.List<float>;        // the route, 12 floats a slot
     rcStamp: float = -1.0;       // layout the cache is valid for
     helpTopic: int = 0;
-    helpNew: bool = false;       // opened this frame: ignore that click inside it
     helpKind: int = -1;          // part the help window describes, -1 = none
-    hoverKind: int = -1;         // palette button under the mouse
     mark: L.List<int>;           // 1 for each part in a multi-selection (may be shorter than parts)
     clipP: L.List<M.Part>;       // copied parts and the wires between them; kept across projects
     clipW: L.List<M.Wire>;
@@ -119,8 +117,6 @@ struct Board {
     boxing: bool = false;        // Ctrl+drag on empty space: selecting an area
     boxX: float = 0.0;
     boxY: float = 0.0;
-    palScroll: float = 0.0;      // how far the palette is scrolled
-    palBottom: float = 0.0;      // lowest button of the open tab, before scrolling
     face: F.Face;                // this project's look when used as a chip
     art: F.Face;                 // the outline drawn on the workspace (and which parts show on the face)
     drawMode: bool = false;      // the palette holds the drawing tools
@@ -160,6 +156,7 @@ struct Board {
     inHoverP: int = -1;
     inUnder: int = -1;
     inspecting: bool = false;    // the inspector panel is showing
+    uiMouse: bool = false;       // the Ui (title bar, tool rows, tabs, dialogs) had the mouse last frame: the board ignores clicks and wheel
     prevRegs: int[32];           // registers before the last step, to highlight what changed
     prevRam: u8[2048];           // the same for SRAM (0x100-0x8FF)
     sramOpen: bool = false;      // the inspector shows SRAM instead of the CPU

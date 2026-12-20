@@ -1,12 +1,8 @@
 // palette, tooltips, help window, side panels
-    // a palette button; hovering it describes the part
-    tool(win: C.Win*, pen: C.Pen2D*, y: float, label: char*, kind: int) => void {
-        if (y + 32.0 > this.palBottom) { this.palBottom = y + 32.0; }
-        let top: float = y - this.palScroll;
-        if (top >= 122.0) {                                  // scrolled-off buttons are not drawn
-            if (win.mx >= 10.0 && win.mx < 120.0 && win.my >= top && win.my < top + 32.0) { this.hoverKind = kind; }
-            if (button(win, pen, 10.0, top, 110.0, label) && !this.helpOpen) { this.add(kind, win); }
-        }
+    // the tip for the palette button under the mouse; the app draws it after the Ui so it lies on top of the palette
+    paletteTip(win: C.Win*, pen: C.Pen2D*, kind: int, chip: int) => void {
+        if (kind >= 0) { this.tip(win, pen, Help.partName(kind), Help.brief(kind)); }
+        else if (chip >= 0) { this.tip(win, pen, &this.lib.chips.data[chip].name as char*, "A chip from your library"); }
     }
 
     tip(win: C.Win*, pen: C.Pen2D*, title: char*, text: char*) => void {
@@ -24,8 +20,7 @@
     }
 
     hover(win: C.Win*, pen: C.Pen2D*) => void {
-        if (this.hoverKind >= 0) { this.tip(win, pen, Help.partName(this.hoverKind), Help.brief(this.hoverKind)); }
-        else if (win.mx > 130.0 && win.my > 48.0 && !win.mouseDown() && this.wireFrom < 0 && this.typing == TYPE_NONE) {
+        if (win.mx > 130.0 && win.my > 48.0 && !this.uiMouse && !win.mouseDown() && this.wireFrom < 0 && this.typing == TYPE_NONE) {
             let part: int = -1;
             for (let i: int = 0; i < (this.parts.len as int); i = i + 1) {
                 let dx: float = win.mx - this.sx(this.parts.data[i].x);
@@ -41,129 +36,13 @@
         }
     }
 
-    helpWindow(win: C.Win*, pen: C.Pen2D*) => void {
-        let x: float = 150.0;
-        let y: float = 104.0;
-        pen.fillRoundRect(x, y, 540.0, 320.0, 8.0, 0x161923FF);
-        pen.strokeRoundRect(x, y, 540.0, 320.0, 8.0, 1.0, 0x343A52FF);
-        for (let t: int = 0; t < Help.TOPICS; t = t + 1) {
-            let base: u32 = 0x1E2230FF;
-            if (this.helpTopic == t) { base = 0x3563D9FF; }
-            if (buttonC(win, pen, x + 12.0 + (t as float) * 84.0, y + 12.0, 78.0, Help.topicName(t), base, 0x4B7BF2FF)) { if (!this.helpNew) { this.helpTopic = t; } }
-        }
-        if (button(win, pen, x + 458.0, y + 12.0, 70.0, "Close") && !this.helpNew) { this.helpOpen = false; }
-        let ty: float = y + 60.0;
-        if (this.helpKind >= 0) {
-            pen.text(x + 16.0, ty, Help.partName(this.helpKind), 0xFFD54FFF);
-            pen.text(x + 16.0, ty + 18.0, Help.brief(this.helpKind), 0xE8ECF8FF);
-            ty = ty + 52.0;
-        }
-        for (let n: int = 0; n < 9; n = n + 1) { pen.text(x + 16.0, ty + (n as float) * 20.0, Help.topicLine(this.helpTopic, n), 0xB0B4C8FF); }
-        this.helpNew = false;
-    }
-
     panels(win: C.Win*, pen: C.Pen2D*) => void {
         let W: float = win.width() as float;
         let H: float = win.height() as float;
-        pen.fillRect(0.0, 0.0, W, 48.0, 0x161923FF);
-        pen.fillRect(0.0, 47.0, W, 1.0, 0x262B3CFF);
         pen.fillRect(0.0, 48.0, 130.0, H - 48.0, 0x12141CFF);
         pen.fillRect(129.0, 48.0, 1.0, H - 48.0, 0x262B3CFF);
-        // palette tabs, two by two so the names fit
-        this.hoverKind = -1;
-        if (this.drawMode) { this.artPalette(win, pen); }
-        else {
-        for (let t: int = 0; t < 4; t = t + 1) {
-            let name: char* = "Parts";
-            if (t == 1) { name = "Gates"; } if (t == 2) { name = "Chips"; } if (t == 3) { name = "Blocks"; }
-            let tx: float = 6.0 + ((t % 2) as float) * 60.0;
-            let ty: float = 56.0 + ((t / 2) as float) * 32.0;
-            let on: u32 = 0x1E2230FF;
-            if (this.tab == t) { on = 0x3563D9FF; }
-            pen.fillRoundRect(tx, ty, 58.0, 28.0, 5.0, on);
-            pen.text(tx + (58.0 - pen.textWidth(name, 1.0)) / 2.0, ty + 6.0, name, 0xE8ECF8FF);
-            if (win.mousePressed() && win.mx >= tx && win.mx < tx + 58.0 && win.my >= ty && win.my < ty + 28.0) { this.tab = t; this.palScroll = 0.0; }
-        }
-        this.palBottom = 0.0;
-        if (this.tab == 0) {
-            this.tool(win, pen, 126.0, "LED", M.LED);
-            this.tool(win, pen, 158.0, "Resistor", M.RES);
-            this.tool(win, pen, 190.0, "Capacitor", M.CAP);
-            this.tool(win, pen, 222.0, "Button", M.BTN);
-            this.tool(win, pen, 254.0, "Dial (pot)", M.POT);
-            this.tool(win, pen, 286.0, "Ground", M.GND);
-            this.tool(win, pen, 318.0, "Servo", M.SERVO);
-            this.tool(win, pen, 350.0, "Buzzer", M.BUZZ);
-            this.tool(win, pen, 382.0, "7-segment", M.SEG7);
-            this.tool(win, pen, 414.0, "OLED", M.OLED);
-            this.tool(win, pen, 446.0, "LED strip", M.STRIP);
-            this.tool(win, pen, 478.0, "74HC595", M.HC595);
-            this.tool(win, pen, 510.0, "ATmega328P", M.ATMEGA);
-            this.tool(win, pen, 542.0, "Crystal", M.XTAL);
-            this.tool(win, pen, 574.0, "5V regulator", M.REG);
-            this.tool(win, pen, 606.0, "Joystick", M.JOY);
-            this.tool(win, pen, 638.0, "Power supply", M.SUPPLY);
-            this.tool(win, pen, 670.0, "Diode", M.DIODE);
-            this.tool(win, pen, 702.0, "USB power", M.USB);
-            this.tool(win, pen, 734.0, "Robot car", M.ROBOT);
-            this.tool(win, pen, 766.0, "Wheel", M.WHEEL);
-        } else if (this.tab == 1) {
-            this.tool(win, pen, 126.0, "Switch", M.SW);
-            this.tool(win, pen, 158.0, "Lamp", M.LAMP);
-            this.tool(win, pen, 190.0, "Clock", M.CLK);
-            this.tool(win, pen, 222.0, "NAND", M.NAND);
-            this.tool(win, pen, 254.0, "AND", M.AND);
-            this.tool(win, pen, 286.0, "OR", M.OR);
-            this.tool(win, pen, 318.0, "NOR", M.NOR);
-            this.tool(win, pen, 350.0, "XOR", M.XOR);
-            this.tool(win, pen, 382.0, "NOT", M.NOT);
-            this.tool(win, pen, 414.0, "Tri-state", M.TRI);
-            this.tool(win, pen, 446.0, "D flip-flop", M.DFF);
-            this.tool(win, pen, 478.0, "RAM / ROM", M.RAM);
-            this.tool(win, pen, 510.0, "Chip pin", M.PIN);
-        } else if (this.tab == 3) {
-            this.tool(win, pen, 126.0, "Register", M.REG8);
-            this.tool(win, pen, 158.0, "Adder", M.ADD8);
-            this.tool(win, pen, 190.0, "Counter 8", M.CNT8);
-            this.tool(win, pen, 222.0, "Mux 8", M.MUX8);
-            this.tool(win, pen, 254.0, "Hex display", M.HEXD);
-            this.tool(win, pen, 286.0, "ROM 32K", M.ROM32);
-            this.tool(win, pen, 318.0, "RAM 32K", M.RAM32);
-            this.tool(win, pen, 350.0, "Screen 64", M.SCREEN);
-            this.tool(win, pen, 382.0, "Screen GB", M.LCD);
-        } else {
-            if (this.lib.count == 0) { pen.text(10.0, 132.0, "No chips yet", 0x666A7AFF); }
-            let pick: int = -1;
-            for (let c: int = 0; c < this.lib.count; c = c + 1) {
-                let y: float = 126.0 + (c as float) * 32.0;
-                if (y + 32.0 > this.palBottom) { this.palBottom = y + 32.0; }
-                if (y - this.palScroll >= 122.0) {
-                    if (button(win, pen, 10.0, y - this.palScroll, 110.0, &this.lib.chips.data[c].name as char*)) { pick = c; }
-                }
-            }
-            if (pick >= 0) { this.addChip(this.lib.chips.data[pick].hash, win); }
-        }
-        }
-        let run: char* = "Run";
-        if (this.rig.running()) { run = "Stop"; }
-        let runBase: u32 = 0x2E7D4FFF;
-        let runHov: u32 = 0x3A9962FF;
-        if (this.rig.running()) { runBase = 0xB23B3BFF; runHov = 0xCC4A4AFF; }
-        if (buttonC(win, pen, 280.0, 8.0, 80.0, run, runBase, runHov)) { this.toggle(); }
-        if (button(win, pen, 368.0, 8.0, 70.0, "Undo")) { this.undo(); }
-        if (button(win, pen, 446.0, 8.0, 70.0, "Redo")) { this.redo(); }
-        let probe: char* = "Probe";
-        if (this.probeMode) { probe = "Pick a pin"; }
-        if (button(win, pen, 524.0, 8.0, 90.0, probe)) { this.probeMode = !this.probeMode; }
-        if (button(win, pen, 622.0, 8.0, 70.0, "Help")) { if (this.helpOpen) { this.helpOpen = false; } else { this.openHelp(); } }
-
-        if (this.rig.running()) {
-            let pause: char* = "Pause";
-            if (this.rig.paused) { pause = "Resume"; }
-            if (button(win, pen, 700.0, 8.0, 84.0, pause)) { this.togglePause(); }
-            if (button(win, pen, 792.0, 8.0, 60.0, "Step")) { this.step(false); }
-            if (button(win, pen, 860.0, 8.0, 64.0, "Clock")) { this.step(true); }
-        }
+        if (this.drawMode) { this.artPalette(win, pen); }        // the part palette is Ui (app/work.oms); draw mode keeps this one until phase 4
+        // Run, Undo, Redo, Probe, Help, Pause, Step and Clock are title bar buttons now (app/work.oms)
         if (this.rig.running() && this.rig.paused) {
             let t: char[160];
             Io.snprintf(&t as char*, 160, "Paused   PC 0x%04X   cycle %lld   time %.6f s     K: resume   N: instruction   M: clock edge",
@@ -256,18 +135,11 @@
             let w: float = this.realMm(this.sel, false);
             if (w > 0.0) { Io.snprintf(&t as char*, 64, "Real size: %.1f x %.1f mm", w as double, this.realMm(this.sel, true) as double); }
             else { Io.snprintf(&t as char*, 64, "Real size: none"); }
-            pen.text(140.0, 74.0, &t as char*, 0x9A9AB0FF);
+            pen.text(140.0 + pen.textWidth(&status as char*, 1.0) + 24.0, 56.0, &t as char*, 0x9A9AB0FF);     // beside the Firmware line, clear of the tab strip
         }
-        if (this.askMake) {
-            pen.fillRoundRect(150.0, 140.0, 440.0, 120.0, 8.0, 0x161923FF);
-            pen.strokeRoundRect(150.0, 140.0, 440.0, 120.0, 8.0, 1.0, 0x343A52FF);
-            pen.text(166.0, 154.0, "Make this a board or a chip?", 0xFFD54FFF);
-            pen.text(166.0, 176.0, "Board: sized by the parts on it.  Chip: a DIP package.", 0xB0B4C8FF);
-            if (button(win, pen, 166.0, 212.0, 100.0, "Board")) { this.finishChip(true); }
-            if (button(win, pen, 276.0, 212.0, 100.0, "Chip")) { this.finishChip(false); }
-            if (button(win, pen, 386.0, 212.0, 100.0, "Cancel")) { this.askMake = false; }
+        // the make-chip question and the help window are Ui dialogs (app/work.oms)
+        if (!this.helpOpen && !this.askMake) {
+            if (this.seeHoverPin >= 0) { this.pinTip(win, pen, this.seeHoverInst, this.seeHoverPin, this.seeHoverAnalog, &this.seeHoverName as char*); }
+            else { this.hover(win, pen); }
         }
-        if (this.helpOpen) { this.helpWindow(win, pen); }
-        else if (this.seeHoverPin >= 0) { this.pinTip(win, pen, this.seeHoverInst, this.seeHoverPin, this.seeHoverAnalog, &this.seeHoverName as char*); }
-        else { this.hover(win, pen); }
     }

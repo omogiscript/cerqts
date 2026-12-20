@@ -1,0 +1,187 @@
+// app.oms: what the workspace Ui shows (fillView) and what its buttons ask for (doAct)
+    // tell work.oms what to show this frame
+    fillView(v: Wk.View*) => void {
+        v.mode = Wk.MODE_CIRCUIT;
+        if (this.board.insideOpen) { v.mode = Wk.MODE_INSIDE; }
+        if (this.coding) { v.mode = Wk.MODE_CODE; }
+        v.name = &this.current as char*;
+        v.dirty = this.board.dirty || (this.coding && this.editor.isDirty());
+        v.onSub = this.onSub;
+        v.leaving = this.leaving;
+        v.tabN = 0;
+        v.mainOn = !this.onSub;
+        v.editorBtn = false;
+        v.buildLabel = "";
+        v.note = "";
+        v.info = "";
+        v.infoBad = false;
+        v.fileN = 0;
+        v.outBad = false;
+        for (let r: int = 0; r < Wk.OUT_ROWS; r = r + 1) { v.outLine[r] = ""; }
+
+        if (v.mode == Wk.MODE_CIRCUIT) {
+            let n: int = 0;
+            while (this.current[n] != 0 as char) { n = n + 1; }
+            for (let c: int = 0; c < this.board.lib.count; c = c + 1) {
+                let name: char* = &this.board.lib.chips.data[c].name as char*;
+                if (this.isSub(name) && v.tabN < Wk.TABS) {
+                    v.tabLabel[v.tabN] = name + n + 1;
+                    v.tabLib[v.tabN] = c;
+                    v.tabOn[v.tabN] = 0;
+                    if (this.onSub && this.board.lib.chips.data[c].hash == this.board.selfHash) { v.tabOn[v.tabN] = 1; }
+                    v.tabN = v.tabN + 1;
+                }
+            }
+        }
+
+        if (v.mode == Wk.MODE_CODE) {
+            let cmd: char[320];
+            Hs.editorCommand(&cmd as char*, 320, this.src());
+            v.editorBtn = cmd[0] != 0 as char;
+            if (this.asmFile) { v.buildLabel = "Build"; }
+            else if (!this.canBuild) { v.note = "Cannot compile on this device. Compile elsewhere, then copy the .hex to projects."; }
+            else if (!this.toolsOk) {
+                v.buildLabel = "Install Arduino tools";
+                if (this.setup.busy) { v.buildLabel = "Installing..."; }
+            } else {
+                v.buildLabel = "Build";
+                if (this.build.busy) { v.buildLabel = "Building"; }
+            }
+            if (!this.asmFile && this.build.chip > 1) {
+                Io.snprintf(&this.infoBuf as char*, 48, "Sketch for chip %d", this.build.chip);
+                v.info = &this.infoBuf as char*;
+            }
+            if (!this.editor.ok) { v.info = "File not loaded. Use Open in editor."; v.infoBad = true; }
+
+            // the project's code files: one per chip's sketch, then the memory programs
+            let chips: int = this.chipCount();
+            if (chips > 16) { chips = 16; }
+            for (let n: int = 1; n <= chips; n = n + 1) {
+                let kind: char* = "Uno";
+                for (let i: int = 0; i < (this.board.parts.len as int); i = i + 1) {
+                    if (this.board.numberOf(i) == n && this.board.parts.data[i].kind == M.ATMEGA) { kind = "ATmega"; }
+                }
+                let slot: int = v.fileN;
+                Io.snprintf((&this.fileBuf as char*) + slot * Wk.FILE_LEN, Wk.FILE_LEN, "Chip %d (%s)", n, kind);
+                v.fileLabel[slot] = (&this.fileBuf as char*) + slot * Wk.FILE_LEN;
+                v.fileOn[slot] = 0;
+                if (!this.asmFile && this.build.chip == n) { v.fileOn[slot] = 1; }
+                v.fileN = slot + 1;
+            }
+            for (let p: int = 0; p < this.progN && v.fileN < Wk.FILES_MAX; p = p + 1) {
+                let slot: int = v.fileN;
+                let at: char* = (&this.fileBuf as char*) + slot * Wk.FILE_LEN;
+                if (this.prog0[p] == 0) { Io.snprintf(at, Wk.FILE_LEN, "%s", "Memory program"); }
+                else {
+                    let name: char[12];
+                    Ch.unpackLabel(this.prog0[p], this.prog1[p], 0, &name as char*);
+                    Io.snprintf(at, Wk.FILE_LEN, "Mem: %s", &name as char*);
+                }
+                v.fileLabel[slot] = at;
+                v.fileOn[slot] = 0;
+                if (this.asmFile && this.asmL0 == this.prog0[p] && this.asmL1 == this.prog1[p]) { v.fileOn[slot] = 1; }
+                v.fileN = slot + 1;
+            }
+
+            // output of the build, or of the installer while it runs or just ran: the last eight lines of 160 characters
+            let text: char* = &this.build.report as char*;
+            let failed: bool = this.build.failed;
+            if (this.setup.shown) { text = &this.setup.report as char*; failed = this.setup.failed; }
+            if (this.asmFile && !this.setup.shown) { text = &this.asmReport as char*; failed = this.asmFailed; }
+            v.outBad = failed;
+            let at: int = 0;
+            for (let row: int = 0; row < Wk.OUT_ROWS && text[at] != 0 as char; row = row + 1) {
+                let dst: char* = (&this.outBuf as char*) + row * Wk.OUT_LEN;
+                let m: int = 0;
+                while (text[at] != 0 as char && text[at] != '\n') {
+                    if (m < Wk.OUT_LEN - 1) { dst[m] = text[at]; m = m + 1; }
+                    at = at + 1;
+                }
+                if (text[at] == '\n') { at = at + 1; }
+                dst[m] = 0 as char;
+                v.outLine[row] = dst;
+            }
+        }
+    }
+
+    // a click on a file in the Code view: chips first (index n-1), then the memory programs
+    fileAct(i: int) => void {
+        let chips: int = this.chipCount();
+        if (chips > 16) { chips = 16; }
+        if (i < chips) {
+            if (!this.build.busy && (this.asmFile || this.build.chip != i + 1)) { this.showSketch(i + 1); }
+        } else {
+            let p: int = i - chips;
+            if (p < this.progN && !this.build.busy) {
+                let open: bool = this.asmFile && this.asmL0 == this.prog0[p] && this.asmL1 == this.prog1[p];
+                if (!open && this.editor.save(this.src())) { this.showProgram(this.prog0[p], this.prog1[p]); }
+            }
+        }
+    }
+
+    // a click on a tab: pick = -2 Main, -3 new tab, else the library index of the chip
+    tabAct(pick: int) => void {
+        if (pick == -2 && this.onSub) { this.openTab(nullptr); }
+        if (pick == -3) {
+            this.board.typing = B.TYPE_TAB;
+            this.board.textLen = 0;
+            this.board.text[0] = 0 as char;
+        }
+        if (pick >= 0 && this.board.lib.chips.data[pick].hash != this.board.selfHash) {
+            let full: char[48];      // the library reloads on save, so copy the name first
+            Io.snprintf(&full as char*, NAME_LEN, "%s", &this.board.lib.chips.data[pick].name as char*);
+            this.openTab(&full as char*);
+        }
+    }
+
+    // Build (also Ctrl+B in the Code view). key = it came from the keyboard
+    buildNow(key: bool) => void {
+        if (this.asmFile) { this.assemble(); }
+        else if (this.canBuild && this.toolsOk) { this.setup.shown = false; this.compile(); }
+        else if (this.canBuild && !key && !this.setup.busy) { this.setup.start(); }
+    }
+
+    // what a Ui button asked for (see Wk.W_*)
+    doAct(act: int, win: C.Win*) => void {
+        if (act == Wk.W_HOME) {
+            if (this.coding) {
+                if (this.editor.save(this.src())) { this.coding = false; }
+            }
+            else if (this.build.busy) { this.board.note = "Wait for the build to finish"; }
+            else if (this.unsaved()) { this.leaving = 1; }
+            else if (this.save()) { this.isOpen = false; this.message = ""; this.refresh(); }
+        }
+        else if (act == Wk.W_CODE) { this.openCode(); }
+        else if (act == Wk.W_MAKE) { this.board.askChip(&this.doc as char*); }
+        else if (act == Wk.W_TAB) { this.tabAct(this.work.pick); }
+        else if (act == Wk.W_SAVE) {
+            let ok: bool = this.save();
+            if (this.coding) { ok = this.editor.save(this.src()) && ok; }
+            if (!ok) { this.leaving = 0; this.board.note = "Could not save, so nothing was closed"; }
+            else { this.finishLeave(win); }
+        }
+        else if (act == Wk.W_DISCARD) {
+            this.dropRecovery();
+            this.board.dirty = false;
+            this.discard = true;
+            this.finishLeave(win);
+        }
+        else if (act == Wk.W_CANCEL) { this.leaving = 0; }
+        else if (act == Wk.W_CLOSE) {
+            if (this.leaving != 0) { this.leaving = 0; }          // the question is open: the cross cancels it
+            else if (this.unsaved()) { this.leaving = 2; }
+            else { win.close(); }
+        }
+        else if (act == Wk.W_RELOAD) { this.editor.load(this.src()); }
+        else if (act == Wk.W_EDITOR) {
+            this.editor.save(this.src());
+            let cmd: char[320];
+            Hs.editorCommand(&cmd as char*, 320, this.src());
+            if (cmd[0] != 0 as char) {
+                let child: Proc.Child;
+                if (Proc.spawn(&cmd as char*, 0, &child)) { child.close(); }
+            }
+        }
+        else if (act == Wk.W_BUILD) { this.buildNow(false); }
+        else if (act == Wk.W_FILE) { this.fileAct(this.work.pick); }
+    }

@@ -301,19 +301,7 @@
         let hoverP: int = this.inHoverP;
         let under: int = this.inUnder;
 
-        // toolbar
-        pen.fillRect(0.0, 0.0, win.width() as float, 48.0, 0x161923FF);
-        let back: bool = button(win, pen, 280.0, 8.0, 80.0, "Back");
-        let run: char* = "Run";
-        if (on) { run = "Stop"; }
-        if (button(win, pen, 368.0, 8.0, 70.0, run)) { this.toggle(); }
-        if (on) {
-            let pause: char* = "Pause";
-            if (this.rig.paused) { pause = "Resume"; }
-            if (button(win, pen, 700.0, 8.0, 84.0, pause)) { this.togglePause(); }
-            if (button(win, pen, 792.0, 8.0, 60.0, "Step")) { this.step(false); }
-            if (button(win, pen, 860.0, 8.0, 64.0, "Clock")) { this.step(true); }
-        }
+        // Back, Run, Pause, Step and Clock are title bar buttons (app/work.oms)
         let title: char[128];
         Io.snprintf(&title as char*, 128, "Inside %s   (level %d)", &d.name as char*, this.insideDepth);
         pen.text(20.0, 60.0, &title as char*, 0xFFD54FFF);
@@ -328,8 +316,8 @@
         if (this.hit(win, 78)) { this.step(false); }
         if (this.hit(win, 77)) { this.step(true); }
         if (this.hit(win, 70)) { this.inFit = true; }
-        if (back || win.keyPressed(256) || win.backspace()) { this.insideBack(); }
-        else if (win.mousePressed() && my > 96.0) {
+        if (win.keyPressed(256) || win.backspace()) { this.insideBack(); }
+        else if (win.mousePressed() && my > 96.0 && !this.uiMouse) {
             if (under >= 0 && d.parts.data[under].kind == M.SUB) {
                 this.insidePath.len = this.insideDepth as u64;
                 this.insidePath.push(under);

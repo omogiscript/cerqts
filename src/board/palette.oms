@@ -1,0 +1,66 @@
+// src/board/palette.oms -- what the built-in palette tabs list. The Chips tab (2) is the chip library, so it is not here.
+// The palette itself is Ui (app/work.oms); it reads this table.
+module M = import "design/model.oms";
+
+const TAB_PARTS: int = 0;
+const TAB_GATES: int = 1;
+const TAB_CHIPS: int = 2;
+const TAB_BLOCKS: int = 3;
+
+// entries in a built-in tab; 0 for Chips
+function count(tab: int) => int {
+    let n: int = 0;
+    if (tab == TAB_PARTS) { n = 21; }
+    if (tab == TAB_GATES) { n = 13; }
+    if (tab == TAB_BLOCKS) { n = 9; }
+    return n;
+}
+
+function label(tab: int, i: int) => char* {
+    let s: char* = "";
+    if (tab == TAB_PARTS) {
+        if (i == 0) { s = "LED"; } if (i == 1) { s = "Resistor"; } if (i == 2) { s = "Capacitor"; } if (i == 3) { s = "Button"; }
+        if (i == 4) { s = "Dial (pot)"; } if (i == 5) { s = "Ground"; } if (i == 6) { s = "Servo"; } if (i == 7) { s = "Buzzer"; }
+        if (i == 8) { s = "7-segment"; } if (i == 9) { s = "OLED"; } if (i == 10) { s = "LED strip"; } if (i == 11) { s = "74HC595"; }
+        if (i == 12) { s = "ATmega328P"; } if (i == 13) { s = "Crystal"; } if (i == 14) { s = "5V regulator"; } if (i == 15) { s = "Joystick"; }
+        if (i == 16) { s = "Power supply"; } if (i == 17) { s = "Diode"; } if (i == 18) { s = "USB power"; } if (i == 19) { s = "Robot car"; }
+        if (i == 20) { s = "Wheel"; }
+    }
+    if (tab == TAB_GATES) {
+        if (i == 0) { s = "Switch"; } if (i == 1) { s = "Lamp"; } if (i == 2) { s = "Clock"; } if (i == 3) { s = "NAND"; }
+        if (i == 4) { s = "AND"; } if (i == 5) { s = "OR"; } if (i == 6) { s = "NOR"; } if (i == 7) { s = "XOR"; }
+        if (i == 8) { s = "NOT"; } if (i == 9) { s = "Tri-state"; } if (i == 10) { s = "D flip-flop"; } if (i == 11) { s = "RAM / ROM"; }
+        if (i == 12) { s = "Chip pin"; }
+    }
+    if (tab == TAB_BLOCKS) {
+        if (i == 0) { s = "Register"; } if (i == 1) { s = "Adder"; } if (i == 2) { s = "Counter 8"; } if (i == 3) { s = "Mux 8"; }
+        if (i == 4) { s = "Hex display"; } if (i == 5) { s = "ROM 32K"; } if (i == 6) { s = "RAM 32K"; } if (i == 7) { s = "Screen 64"; }
+        if (i == 8) { s = "Screen GB"; }
+    }
+    return s;
+}
+
+// the part kind (M.*) of entry i
+function kind(tab: int, i: int) => int {
+    let k: int = 0;
+    if (tab == TAB_PARTS) {
+        if (i == 0) { k = M.LED; } if (i == 1) { k = M.RES; } if (i == 2) { k = M.CAP; } if (i == 3) { k = M.BTN; }
+        if (i == 4) { k = M.POT; } if (i == 5) { k = M.GND; } if (i == 6) { k = M.SERVO; } if (i == 7) { k = M.BUZZ; }
+        if (i == 8) { k = M.SEG7; } if (i == 9) { k = M.OLED; } if (i == 10) { k = M.STRIP; } if (i == 11) { k = M.HC595; }
+        if (i == 12) { k = M.ATMEGA; } if (i == 13) { k = M.XTAL; } if (i == 14) { k = M.REG; } if (i == 15) { k = M.JOY; }
+        if (i == 16) { k = M.SUPPLY; } if (i == 17) { k = M.DIODE; } if (i == 18) { k = M.USB; } if (i == 19) { k = M.ROBOT; }
+        if (i == 20) { k = M.WHEEL; }
+    }
+    if (tab == TAB_GATES) {
+        if (i == 0) { k = M.SW; } if (i == 1) { k = M.LAMP; } if (i == 2) { k = M.CLK; } if (i == 3) { k = M.NAND; }
+        if (i == 4) { k = M.AND; } if (i == 5) { k = M.OR; } if (i == 6) { k = M.NOR; } if (i == 7) { k = M.XOR; }
+        if (i == 8) { k = M.NOT; } if (i == 9) { k = M.TRI; } if (i == 10) { k = M.DFF; } if (i == 11) { k = M.RAM; }
+        if (i == 12) { k = M.PIN; }
+    }
+    if (tab == TAB_BLOCKS) {
+        if (i == 0) { k = M.REG8; } if (i == 1) { k = M.ADD8; } if (i == 2) { k = M.CNT8; } if (i == 3) { k = M.MUX8; }
+        if (i == 4) { k = M.HEXD; } if (i == 5) { k = M.ROM32; } if (i == 6) { k = M.RAM32; } if (i == 7) { k = M.SCREEN; }
+        if (i == 8) { k = M.LCD; }
+    }
+    return k;
+}

@@ -2,6 +2,7 @@
 // No `return` inside loop bodies (compiler quirk).
 module C = import "standard/1/Canvas.oms";
 module UI = import "standard/1/Ui.oms";
+module Th = import "app/theme.oms";
 
 const ROWS: int = 64;      // same as MAX_PROJECTS in app.oms
 const NAMES: int = 48;     // same as NAME_LEN
@@ -14,6 +15,7 @@ const H_COPY: int = 4;
 
 struct Home {
     ui: UI.Ui;
+    bar: UI.TitleBar;
     live: bool = false;
     stale: bool = true;          // labels need refreshing
     name: UI.Node*;
@@ -31,7 +33,9 @@ struct Home {
         this.ui = fresh;
         this.ui.init(win);
         this.ui.setTheme(0xE8ECF8FF, 0x0E1016FF);
-        this.ui.addCss(".page { height: 100vh; overflow: auto; padding: 40px; box-sizing: border-box; }");
+        this.bar.init(&this.ui, win, this.ui.root(), "cerqts");       // before the page, so it stays on top
+        Th.apply(&this.ui);
+        this.ui.addCss(".page { height: calc(100vh - 48px); overflow: auto; padding: 40px; box-sizing: border-box; }");
         this.ui.addCss(".title { font-size: 32px; }");
         this.ui.addCss(".dim { color: #9A9AB0; margin-bottom: 8px; }");
         this.ui.addCss(".error { color: #FF8A80; height: 20px; margin: 10px 0px; }");
@@ -114,6 +118,7 @@ struct Home {
         let wy: float = win.wheelY();
         if (wy != 0.0) { let moved: bool = this.ui.wheel(0.0 - wy * 60.0); }
         this.ui.frame();
+        this.bar.update();
         let act: int = H_NONE;
         if (this.create.pressed || this.name.submitted) { act = H_CREATE; }
         for (let k: int = 0; k < ROWS; k = k + 1) {

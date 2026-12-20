@@ -114,6 +114,37 @@ LEVELS[4] = [
     dict(kind='ai', name='Guard',  start=(6, 6),   shade=2, prio='y', mode='near',  note='Guard wanders until you come near, then chases you'),
 ]
 LEVELS[5] = LEVELS[4]
+LEVELS[6] = LEVELS[4]
+
+# ---- level 6: text on the screen. The chip draws 4 x 8 pixel cells (a 3 x 5 glyph and a blank column and rows) from data kept after the
+# program in the .bin: a layout (4 bytes per cell: position, source, 2 spare) at HUD_BASE and a font (8 bytes per glyph) at FONT_BASE ----
+HUD_BASE, FONT_BASE = 512, 1024
+GLYPHS = {      # code: five rows of three pixels, left to right; codes 0..9 are the digits, 10 a point, 11 blank, 12 a dash
+    0: ('###', '#.#', '#.#', '#.#', '###'), 1: ('.#.', '##.', '.#.', '.#.', '###'), 2: ('###', '..#', '###', '#..', '###'),
+    3: ('###', '..#', '###', '..#', '###'), 4: ('#.#', '#.#', '###', '..#', '..#'), 5: ('###', '#..', '###', '..#', '###'),
+    6: ('###', '#..', '###', '#.#', '###'), 7: ('###', '..#', '..#', '.#.', '.#.'), 8: ('###', '#.#', '###', '#.#', '###'),
+    9: ('###', '#.#', '###', '..#', '###'), 10: ('...', '...', '...', '...', '.#.'), 11: ('...',) * 5, 12: ('...', '...', '###', '...', '...')}
+POINT, BLANK = 10, 11
+def const_src(code): return code ^ 0b1011            # a constant character is stored xor 11, so that a record of zeros is a blank
+def timer_src(j): return 0x40 | j                    # digit j (0 = tenths) of the run time
+def table_src(e, j): return 0x80 | (e << 2) | j      # digit j of entry e of the table
+def hud_cells():
+    """-> [(x cell 0..15, line 0..7, source byte)]: the live time at the top middle (cells 0 to 4), then the table in two columns"""
+    cells = [(6, 0, timer_src(3)), (7, 0, timer_src(2)), (8, 0, timer_src(1)), (9, 0, const_src(POINT)), (10, 0, timer_src(0))]      # top middle: no corner is there
+    for e in range(1, 11):
+        x, line = 8 * ((e - 1) // 5), 2 + (e - 1) % 5
+        cells += [(x, line, const_src(1 if e == 10 else BLANK)), (x + 1, line, const_src(e % 10))]
+        cells += [(x + 3, line, table_src(e, 3)), (x + 4, line, table_src(e, 2)), (x + 5, line, table_src(e, 1)),
+                  (x + 6, line, const_src(POINT)), (x + 7, line, table_src(e, 0))]
+    return cells
+HUD_CELLS = len(hud_cells())
+def hud_bytes():
+    """-> {flat address: byte}"""
+    d = {}
+    for k, (x, line, src) in enumerate(hud_cells()): d[HUD_BASE + 4 * k] = (line << 4) | x; d[HUD_BASE + 4 * k + 1] = src
+    for code, rows in GLYPHS.items():
+        for r, row in enumerate(rows): d[FONT_BASE + code * 8 + r] = sum(1 << c for c, ch in enumerate(row) if ch == '#')
+    return d
 WANDER_STEPS = 2          # a wanderer takes this many steps in its random direction each frame
 
 def fmt(ins, note=''):
@@ -215,7 +246,7 @@ def program4(level, mobs, P, T, L, I, many):
     I(('LATCH',), 'copy the four buttons (and count one frame, and step the random bits): every instruction below sees the same ones')
     I(('SEL', 0))
     I(('SETF0', 0), 'player flag 0 is the frame counter\'s reset: it was set by the hit routine and has just reset the counter')
-    if level >= 5: I(('SETF0', 1), 'player flag 1 starts the score table: the hit routine set it, the table is done long before this')
+    if level == 5: I(('SETF0', 1), 'player flag 1 starts the score table: the hit routine set it, the table is done long before this')
     for name, sfx, d in (('right', '_R', (1, 0)), ('left', '_L', (-1, 0)), ('down', '_D', (0, 1)), ('up', '_U', (0, -1))):
         T('')
         many(best(diamond_move(*d), (0, 0), d, sfx), 'player %s' % name)
@@ -243,6 +274,7 @@ def program4(level, mobs, P, T, L, I, many):
         I(('JUMP_HIT', 'hit'), 'touching the player? then start over')
     I(('JUMP', 'loop'))
     T('')
+    if level >= 6: return hit6(mobs, P, T, L, I, many)
     T('; ---- the player was hit (and the first time through): rub everything out, put everyone at their start, draw, restart the frame counter ----')
     L('hit:')
     I(('SEL', 0))
@@ -260,12 +292,44 @@ def program4(level, mobs, P, T, L, I, many):
     I(('JUMP', 'loop'))
     return P
 
+def hit6(mobs, P, T, L, I, many):
+    T('; ---- the player was hit (and the first time through): rub everyone out, show the table, then put everyone at their start and go on ----')
+    L('hit:')
+    I(('SEL', 0))
+    many(best([(x, y, 0) for x, y, _ in DIAMOND], (0, 0), (0, 0)), 'rub out the diamond')
+    for m, d in enumerate(mobs, 1):
+        I(('SEL', m)); many(mob_draw(0), 'rub out ring %d' % m)
+    I(('SEL', 0))
+    I(('SETF1', 1), 'player flag 1: put this run into the table (the time stops while the menu flag is set)')
+    I(('SETF1', 2), 'player flag 2: the menu: the screen shows the table until about 3 seconds have passed')
+    I(('SEL', 5), 'sprite 5 has no registers: its flags are signals: flag 0 = the menu time is up, flag 1 = the screen has been wiped')
+    L('menuwait:')
+    I(('JUMP_NF', 0, 'menuwait'))
+    I(('SEL', 0))
+    I(('SETF0', 2), 'menu off ...')
+    I(('SETF1', 3), '... and wipe: the chip blanks the table cells once')
+    I(('SEL', 5))
+    L('wipewait:')
+    I(('JUMP_NF', 1, 'wipewait'))
+    I(('SEL', 0))
+    I(('SETF0', 3)); I(('SETF0', 1))
+    I(('LDXY', START[0]))
+    many(best(DIAMOND, (0, 0), (0, 0)), 'draw the player at the start')
+    for m, d in enumerate(mobs, 1):
+        I(('SEL', m), '%s starts again in its corner' % d['name'])
+        I(('LDX', d['start'][0])); I(('LDY', d['start'][1]))
+        many(mob_draw(d['shade']), 'draw it at its start')
+    I(('SEL', 0))
+    I(('SETF1', 0), 'player flag 0 restarts the time (it is cleared again at the top of the loop)')
+    I(('JUMP', 'loop'))
+    return P
+
 def header(level, used):
     extra = [] if level < 4 else [
         ';   level 4 adds   _NR / _FR  the player is near (within 8 on both axes) / far     _RR _RL _RD _RU  this frame\'s random direction is right / left / down / up',
         ';            _YR _YL _YD _YU  the chase, but the Y gap is closed first (the plain _CR _CL _CD _CU close X first)',
         ';            SEL chooses sprite 0..4 (0 the player, 1..4 the chasers); player flag 0 restarts the frame counter (SETF1 0 in the hit routine)', '']
-    return ['; console%d: level %d, %s. Built from console by gamecpu%d.' % (level, level, {2: 'dodge', 3: 'chase', 4: 'four chasers', 5: 'four chasers and a table of the ten longest runs'}[level], level),
+    return ['; console%d: level %d, %s. Built from console by gamecpu%d.' % (level, level, {2: 'dodge', 3: 'chase', 4: 'four chasers', 5: 'four chasers and a table of the ten longest runs', 6: 'four chasers, the time on the screen and a menu with the table'}[level], level),
             '; Edit, save, then Stop and Run.  Each instruction is 4 bytes: ext, opcode, argument, condition (see the .lanes line).',
             '.lanes 24576 0 8192 16384', '',
             ';   opcode   bit 0 ADDX   X = X + argument            bit 4 SETF  write a flag of the sprite (it has four, 0 to 3)',
@@ -290,11 +354,17 @@ def asm_text(level):
     out = header(level, used) + ['']
     for p in P:
         out.append(fmt(p[1], p[2]) if p[0] == 'ins' else p[1])
+    if level >= 6:                       # the layout and the font: raw bytes after the last instruction (they go to the flat addresses)
+        n = sum(1 for p in P if p[0] == 'ins'); data = hud_bytes(); top = max(data) + 1
+        out += ['', '; ---- data after the program (flat addresses): the cells of the text on the screen at %d (4 bytes each: position, source) and the font at %d ----' % (HUD_BASE, FONT_BASE)]
+        assert n <= HUD_BASE
+        vals = [data.get(a, 0) for a in range(n, top)]
+        for i in range(0, len(vals), 16): out.append('.byte ' + ', '.join(str(v) for v in vals[i:i + 16]))
     return '\n'.join(out) + '\n'
 
 # ---- assembler: the same rules as src/code/asm.oms ------------------------------------------------------------------
 def assemble(src):
-    ops, lanes, labels, items = {}, [], {}, []
+    ops, lanes, labels, items, raw_bytes = {}, [], {}, [], {}
     pc = 0
     for raw in src.split('\n'):
         line = raw.split(';')[0].replace(',', ' ').split()
@@ -302,6 +372,9 @@ def assemble(src):
         if line[0].endswith(':'): labels[line[0][:-1]] = pc; line = line[1:]
         if not line: continue
         if line[0] == '.lanes': lanes = [int(t) for t in line[1:]]; continue
+        if line[0] == '.byte':                      # raw data at the flat address pc, one byte each (as src/code/asm.oms does)
+            for t in line[1:]: raw_bytes[pc] = int(t, 0); pc += 1
+            continue
         if line[0] == '.op':
             bits = ''.join(line[2:]); assert len(bits) % 8 == 0 and len(ops) < 64; ops[line[1]] = bits; continue
         items.append((pc, line)); pc += 1
@@ -323,10 +396,11 @@ def assemble(src):
                 else: seen = bits[:b * 8 + k].count(ch); bit = (vals[ch] >> (bits.count(ch) - 1 - seen)) & 1
                 v = v * 2 + bit
             out[lanes[b] + pc] = v
+    out.update(raw_bytes)
     top = max(out) + 1
     return bytes(out.get(i, 0) for i in range(top)), labels, pc
 
 if __name__ == '__main__':
-    for level in (2, 3, 4, 5):
+    for level in (2, 3, 4, 5, 6):
         t = asm_text(level); binary, labels, n = assemble(t)
         print(level, n, 'instructions', labels, 'ops', len([l for l in t.split('\n') if l.startswith('.op')]))
