@@ -43,6 +43,21 @@ function unpackLabel(lbl0: int, lbl1: int, number: int, out: char*) => void {
     if (n == 0) { Io.snprintf(out, 12, "%d", number); }
 }
 
+// The fields a chip offers to the circuit it is placed in, in a fixed order (see Library.exposed).
+struct Exposed {
+    n: int = 0;
+    names: char[640];    // M.EXP_NAME characters per entry: "<part name> <field>", nested ones "<part name> <inner name>"
+    fields: int[16];     // which M.PH_* field each entry is: it decides the unit and whether a negative value is allowed
+    vals: float[16];     // the value when the placed copy sets nothing
+}
+
+// the name an author gave a part (up to 8 characters), else "wheel3" / "chip3" from its place in the project
+function partLabel(kind: int, lbl0: int, lbl1: int, j: int, out: char*) => void {
+    if (lbl0 != 0 || lbl1 != 0) { unpackLabel(lbl0, lbl1, 0, out); return; }
+    if (kind == M.WHEEL) { Io.snprintf(out, 16, "wheel%d", j + 1); }
+    else { Io.snprintf(out, 16, "chip%d", j + 1); }
+}
+
 struct Library {
     chips: L.List<ChipDef*>;
     count: int = 0;
@@ -68,6 +83,48 @@ struct Library {
             }
         }
         return hit;
+    }
+
+    // Fills `e` with what chip `hash` exposes: its own physical parts' marked fields in part order, then (in the same part order) the entries
+    // a placed chip inside it re-exposes. Names join the part's name and the entry's name, so they read "front left grip" at any depth.
+    exposed(hash: int, e: Exposed*, depth: int) => void {
+        e.n = 0;
+        let d: ChipDef* = this.find(hash);
+        if (d == nullptr || depth > 8) { return; }
+        for (let j: int = 0; j < (d.parts.len as int); j = j + 1) {
+            let k: int = d.parts.data[j].kind;
+            let bits: int = d.parts.data[j].phExp;
+            if (bits != 0 && M.canExpose(k)) {
+                let own: char[16];
+                partLabel(k, d.parts.data[j].lbl0, d.parts.data[j].lbl1, j, &own as char*);
+                if (M.isPhysical(k)) {
+                    for (let f: int = 0; f < M.PH_N; f = f + 1) {
+                        if ((bits & (1 << f)) != 0 && e.n < M.EXP_MAX) {
+                            let dst: char* = (&e.names as char*) + e.n * M.EXP_NAME;
+                            Io.snprintf(dst, M.EXP_NAME, "%s %s", &own as char*, M.physName(f));
+                            e.fields[e.n] = f;
+                            e.vals[e.n] = M.physNowOf(&d.parts.data[j], f);
+                            e.n = e.n + 1;
+                        }
+                    }
+                } else {
+                    let sub: Exposed;
+                    this.exposed(d.parts.data[j].cid, &sub, depth + 1);
+                    for (let q: int = 0; q < sub.n; q = q + 1) {
+                        if ((bits & (1 << q)) != 0 && e.n < M.EXP_MAX) {
+                            let dst: char* = (&e.names as char*) + e.n * M.EXP_NAME;
+                            let inner: char* = (&sub.names as char*) + q * M.EXP_NAME;
+                            Io.snprintf(dst, M.EXP_NAME, "%s %s", &own as char*, inner);
+                            e.fields[e.n] = sub.fields[q];
+                            let v: float = d.parts.data[j].exv[q];
+                            if (v == 0.0) { v = sub.vals[q]; }
+                            e.vals[e.n] = v;
+                            e.n = e.n + 1;
+                        }
+                    }
+                }
+            }
+        }
     }
 
     loadOne(file: char*, len: int) => void {

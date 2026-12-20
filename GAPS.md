@@ -75,4 +75,7 @@
 
 ## Robot car
 - The Robot car part (kind 46) is a temporary built-in stand-in. The intended design is a composite chip (chips/robot_car.chip) built from basic physical parts (motor + wheel, chassis, encoder, range sensor, motor driver) that all share one physics world. Not started.
+- Exposed physical fields (step 2, not compiled): a Wheel's fields can be offered to its chip with typed names; a placed chip's copy holds its own values (by position in the chip's exposed list, so changing what a chip exposes shifts values on copies already placed). Nothing reads them yet. At most 16 per chip.
+- Wheel part (kind 47) and the Inspector's Props tab: first step, compiled. The wheel has no behaviour; its six fields (mass, offset x / y, radius, grip, drive) are saved as an 11th element of the part's array, so a project that changes one does not load in older builds.
+- Physics design agreed, rest not built: world tabs (a sub-project kind that holds shapes and placed chips, run on its own), physical fields on parts with exposed fields on chips, a Properties tab, and independent circuits per placed chip (today the rig runs one AVR chip's state, devices read the first chip only, four AVR chips at most). See CERQUTS_HANDOFF.txt section 8.
 - Needs the yaphe-engine package (`os pkg add yaphe --path ...`). Robot arena is fixed (1.6 x 1.0 m, one obstacle). Motors draw no current from VM; VM only has to be above 4 V. No range sensor yet. Encoder levels change at slice ends (1 ms). The robot resets only when the circuit is rebuilt.

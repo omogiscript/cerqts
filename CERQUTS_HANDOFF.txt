@@ -238,4 +238,51 @@ DESIGN DECISION (20 December 2026, user): this built-in part breaks section 0 (r
 stand-in. Do not add features to it. The real robot car is a composite chip (chips/robot_car.chip, like uno_board.chip) made from basic physical parts: motor +
 wheel, chassis, wheel encoder, range sensor and a motor driver. That needs ONE physics world built at Run from the physical descriptions of all parts in the
 circuit (parts get an optional physical description in the project file). Design this with the user before coding; yaphe-engine handoff.txt has the same note.
+
+STEP 2 (exposed fields, 20 December 2026, NOT COMPILED): the user's choices were typed names and nested re-exposing.
+  - Part gets phExp (int bits) and exv (float[16]). On a Wheel, bit f of phExp = "field f is offered to the chip this wheel is part of". The author names the
+    PART (Props tab, name button, up to 8 characters, stored in lbl0/lbl1 like a pin name) and an exposed field is called "<part name> <field>", e.g. "left grip".
+    An unnamed part is "wheel3" / "chip3" (its place in the project).
+  - Ch.Library.exposed(hash, &e, 0) (design/chips.oms) builds a chip's list from its file: its own wheels' marked fields in part order, with the placed chips
+    inside it that re-expose entries (bit k of the placed chip's phExp = entry k of THAT chip's list), named "<part name> <inner name>" ("front left grip"). Up to
+    16 entries (M.EXP_MAX); depth limit 8. Each entry has the PH_* field (unit and sign rule) and the value it holds when a copy sets nothing.
+  - A placed chip keeps its own value per entry in exv[k] (0 = not set), so two copies of one car can differ. Props on a selected placed chip lists the entries.
+  - Saved in the part's 11th element: a Wheel [mass, offset x, offset y, radius, grip, drive, exposed bits]; a placed chip [exposed bits, value of entry 0, 1, ...].
+    Chip files use the same format, so Make chip carries the marks. Overrides are BY POSITION in the list: if the author later exposes or un-exposes a field,
+    entries move and copies already placed keep their numbers at the old positions. Checked first in the app: not yet.
+  - Not done: values of exposed fields are not read by anything yet (no world, no assembler); chip aggregates (total mass, wheel count); other physical roles.
+
+STEP 1 OF THE PHYSICS DESIGN IS WRITTEN (20 December 2026, compiled by the user):
+  - New part "Wheel" (M.WHEEL = 47, palette tab 0 after Robot car; pins M+ and M-). It has NO electrical or physical behaviour yet; it only carries fields.
+  - Part (design/model.oms) gets six scalar physical fields phMass, phOx, phOy, phRad, phGrip, phDrive, each 0 = "use the default for the kind"
+    (M.physDefault: wheel 0.05 kg, 0 m, 0 m, 0.02 m, 6 N, 1 N, the numbers robot.oms uses). Field names and units: M.physName / M.physUnit; M.isPhysical(kind).
+  - Saved as an optional 11th element of a part's array (an array of the six numbers), written only when a field was changed; the 10th element (see) is
+    then always written. Files with such parts do not load in older builds (the part is dropped and wire indexes shift, as with see-through).
+  - Inspector (I) gets a third tab, Props (board/props.oms): the selected wheel's fields as clickable values (type, Enter; 0 or the "def" button puts the default
+    back; mass, radius, grip and drive cannot be negative, offsets can). Undo covers it.
+  - Not done: layers (sub-project value, placed copy), exposed fields on chips, aggregates for a chip, the other roles (chassis, encoder, range sensor), the world tab.
+  - Check first: the app starts, a Wheel can be placed, wired and saved/reloaded with a changed value, and old projects still load.
+
+DESIGN (cerqts side; the same text is in yaphe-engine handoff.txt): PHYSICS PARTS, WORLDS AND RUN (agreed with the user 20 December 2026; nothing built yet)
+Run follows the active tab. Running a circuit tab runs that circuit alone. Running a WORLD tab runs every circuit placed in it plus the physics (two cars in one
+world = two circuits and one world, all running). A project with several world tabs runs only the active one.
+World tab: a new kind of sub-project, created with the + button like any other. It holds boxes and circles drawn with the same shape tools as Draw (real mm
+sizes, a "solid" flag), and placed chips and boards (each with a position and angle in the world). Chips and boards can NOT contain a world (reuse the loop
+guard). The world type (top-down, side-on, 3D) sets gravity and floor friction: they are different physics, not cameras. A world tab has its own Reset (every
+body back to where it started, no rewiring).
+Physical fields on every part, all with defaults: shape, size, mass (default from size and density, overridable), pose relative to its chassis, and role fields
+(wheel radius and grip, sensor range and ray angle, motor limits). Values layer: part-kind default -> the sub-project that uses the part -> the placed copy in a
+world. Anything left alone falls through.
+EXPOSED FIELDS from the start (user's choice, not path overrides): the author of a chip marks which physical fields are exposed, like a chip pin, and only those
+appear on a placed copy, where a world can change them. Nothing is addressed by a path through the chip, so renaming an inner part cannot break an override.
+Properties panel on the right (probably a Properties tab in the inspector, which already has CPU and SRAM tabs): a plain part shows its fields; a chip shows
+read-only aggregates (total mass, size, centre of mass, wheel and sensor counts), lists its children and shows its exposed fields for editing.
+Engine side: nothing new is needed for this; World2D already has bodies, wheels, joints, encoders and raycast, and the cerqts adapter builds ONE world from the
+placed chips' descriptions. RobotSim2D stays as a convenience.
+BIGGEST RISK: two cars need two independent circuits. In cerqts today "the chip" is the first ATmega, devices read the first chip only and AVR chips are capped
+at four, with per-slot arrays shared. Each placed car needs its own sketch, pins, state and analog network. Plan the rig for this from the start, even if the
+first world runs one car.
+SUGGESTED FIRST STEP: the physical fields and the Properties tab on ONE part (a wheel), with no world yet, so the field names settle before the world tab
+depends on them. Then: exposed fields; the world tab with shapes; placing a chip; running one car; the rig change for several.
+
 Not yet: range sensor, a way to edit the arena, resetting the robot without changing the wiring, sound of motors, VM current draw (the motors draw no current).

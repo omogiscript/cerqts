@@ -37,6 +37,7 @@ function bindable(k: int) => bool { return k == M.BTN || k == M.SW || k == M.KEY
 const TYPE_SHAPE: int = 9;      // text on the drawing
 const TYPE_LABEL: int = 3;       // naming a chip pin
 const TYPE_TAB: int = 11;        // naming a new sub-project tab
+const TYPE_PHYS: int = 12;       // typing a physical field of the selected part (Props tab)
 
 struct Board {
     parts: L.List<M.Part>;
@@ -162,6 +163,8 @@ struct Board {
     prevRegs: int[32];           // registers before the last step, to highlight what changed
     prevRam: u8[2048];           // the same for SRAM (0x100-0x8FF)
     sramOpen: bool = false;      // the inspector shows SRAM instead of the CPU
+    propsOpen: bool = false;     // the inspector shows the Props tab (physical fields of the selected part)
+    physField: int = 0;          // which field TYPE_PHYS is typing
     sramRow: int = 0;            // first SRAM row on screen, 8 bytes per row
     typing: int = 0;             // TYPE_*; while not 0 the keyboard goes to the text box, not to shortcuts
     text: char[64];
@@ -182,6 +185,7 @@ struct Board {
     include "draw_parts.oms"
     include "look.oms"
     include "inspector.oms"
+    include "props.oms"
     include "inside.oms"
     include "stepping.oms"
     include "frame.oms"

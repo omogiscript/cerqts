@@ -82,6 +82,7 @@
             if (k == M.SUPPLY) { col = 0x2E6B3AFF; label = "DC"; }
             if (k == M.DIODE) { col = 0x202226FF; label = "D"; }
             if (k == M.USB) { col = 0x6B7080FF; label = "USB"; }
+            if (k == M.WHEEL) { col = 0x2B2F3AFF; label = "WH"; }
             if (M.isDigital(k)) {
                 col = 0x26304AFF; label = "";
                 if (z < 0.7) {                       // zoomed out the names are unreadable, so each gate type gets its own tint

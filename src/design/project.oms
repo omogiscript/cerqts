@@ -9,7 +9,7 @@ function readCircuit(root: J.JsonValue*, parts: L.List<M.Part>*, wires: L.List<M
     if (ps != nullptr) {
         for (let i: u64 = 0; i < ps.length(); i = i + 1) {
             let v: J.JsonValue* = ps.at(i);
-            if (v.length() == 4 || v.length() == 6 || v.length() == 9 || v.length() == 10) {
+            if (v.length() == 4 || v.length() == 6 || v.length() == 9 || v.length() == 10 || v.length() == 11) {
                 let p: M.Part;
                 p.kind = v.at(0).asNum(0.0) as int;
                 p.x = v.at(1).asNum(0.0) as float;
@@ -19,6 +19,8 @@ function readCircuit(root: J.JsonValue*, parts: L.List<M.Part>*, wires: L.List<M
                 p.pos = 0.5;
                 p.down = false;
                 p.cid = 0; p.lbl0 = 0; p.lbl1 = 0; p.see = 0.0;
+                p.phMass = 0.0; p.phOx = 0.0; p.phOy = 0.0; p.phRad = 0.0; p.phGrip = 0.0; p.phDrive = 0.0; p.phExp = 0;
+                for (let k: int = 0; k < M.EXP_MAX; k = k + 1) { p.exv[k] = 0.0; }
                 p.posY = 0.5; p.rx = 0.5; p.ry = 0.5;
                 if (v.length() >= 6) {
                     p.val = v.at(4).asNum(0.0) as float;
@@ -29,7 +31,23 @@ function readCircuit(root: J.JsonValue*, parts: L.List<M.Part>*, wires: L.List<M
                     p.lbl0 = v.at(7).asNum(0.0) as int;
                     p.lbl1 = v.at(8).asNum(0.0) as int;
                 }
-                if (v.length() == 10) { p.see = v.at(9).asNum(0.0) as float; }
+                if (v.length() >= 10) { p.see = v.at(9).asNum(0.0) as float; }
+                if (v.length() == 11 && p.kind == M.SUB) {    // a placed chip: [exposed bits, value of entry 0, 1, ...], 0 = not set
+                    let ph: J.JsonValue* = v.at(10);
+                    if (ph.length() >= 1) { p.phExp = ph.at(0).asNum(0.0) as int; }
+                    for (let k: int = 0; k < M.EXP_MAX; k = k + 1) {
+                        if (((k + 1) as u64) < ph.length()) { p.exv[k] = ph.at((k + 1) as u64).asNum(0.0) as float; }
+                    }
+                } else if (v.length() == 11) {                // physical fields, 0 = the default for the kind; the 7th number is the exposed bits
+                    let ph: J.JsonValue* = v.at(10);
+                    if (ph.length() >= 7) { p.phExp = ph.at(6).asNum(0.0) as int; }
+                    if (ph.length() >= 1) { p.phMass = ph.at(0).asNum(0.0) as float; }
+                    if (ph.length() >= 2) { p.phOx = ph.at(1).asNum(0.0) as float; }
+                    if (ph.length() >= 3) { p.phOy = ph.at(2).asNum(0.0) as float; }
+                    if (ph.length() >= 4) { p.phRad = ph.at(3).asNum(0.0) as float; }
+                    if (ph.length() >= 5) { p.phGrip = ph.at(4).asNum(0.0) as float; }
+                    if (ph.length() >= 6) { p.phDrive = ph.at(5).asNum(0.0) as float; }
+                }
                 parts.push(p);
             }
         }

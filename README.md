@@ -9,7 +9,7 @@
 - **Built to scale.** There are no fixed limits on chips, parts or nesting depth, and the editor stays usable on large circuits (zoom from the whole machine down to a single wire, with level of detail and a route cache).
 - **Real sizes.** Lengths are in millimetres, pins sit 2.54 mm apart, and a finished chip gets a DIP package or keeps the outline you drew.
 
-Next up is physics: parts that are also physical objects, so a motor driven by your circuit can turn a real wheel in a simulated world (see [yaphe-engine](https://github.com/omogiscript/yaphe-engine)). That is early work; today it is one stand-in robot part.
+Next up is physics: parts that are also physical objects, so a motor driven by your circuit can turn a real wheel in a simulated world (see [yaphe-engine](https://github.com/omogiscript/yaphe-engine)). That is early work: today there is one stand-in robot part and a first Wheel part whose physical fields (mass, radius, grip, drive) you edit in the inspector's Props tab.
 
 ## Running it
 

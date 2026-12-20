@@ -219,7 +219,7 @@
             let k: int = parts.data[i].kind;
             this.kind.data[i] = k;
             for (let p: int = 0; p < M.pins(k); p = p + 1) {
-                if ((k != M.ATMEGA && k != M.XTAL && k != M.SEG7 && k != M.HC595) || this.nl.isWired(i * M.SLOTS + p)) { this.nl.nodeOf(i * M.SLOTS + p); }
+                if ((k != M.ATMEGA && k != M.XTAL && k != M.SEG7 && k != M.HC595 && k != M.WHEEL) || this.nl.isWired(i * M.SLOTS + p)) { this.nl.nodeOf(i * M.SLOTS + p); }
             }
         }
         if (this.probeSlot >= 0 && this.probeSlot / M.SLOTS < np) { this.nl.nodeOf(this.probeSlot); }

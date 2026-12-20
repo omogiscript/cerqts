@@ -60,6 +60,7 @@ const JOY: int = 42;     // analog joystick module: 0 GND, 1 5V, 2 X, 3 Y, 4 SW 
 const SUPPLY: int = 43;  // power supply or battery: 0 +, 1 -.  val = volts
 const DIODE: int = 44;   // silicon rectifier: 0 A, 1 K
 const ROBOT: int = 46;   // robot car (yaphe-engine): 0 IN1, 1 IN2, 2 ENA, 3 IN3, 4 IN4, 5 ENB, 6 VM, 7 GND, 8 ENCA out, 9 ENCB out
+const WHEEL: int = 47;   // powered wheel (physics): 0 M+, 1 M-. Has physical fields (see physName); no electrical or physical behaviour yet
 const USB: int = 45;     // USB power input: 0 VIN (sense), 1 GND, 2 5V. Off while VIN is above 6.6 V, 500 mA limit
 function isBlock(k: int) => bool { return k >= REG8 && k <= LCD; }
 // Register, adder, counter, mux and hex display can be 8, 16 or 32 bits wide; the width is kept in Part.val.
@@ -173,7 +174,7 @@ function mmH(k: int) => float {
 const SLOTS: int = 4096;        // a pin is named part * SLOTS + pin. Only a naming scheme: nothing reserves this much
 
 // val: ohms (RES, POT end to end) or farads (CAP).  pos: pot wiper, 0..1.  down: button held (not saved).
-struct Part { kind: int = 0; x: float = 0.0; y: float = 0.0; rot: int = 0; val: float = 0.0; pos: float = 0.5; posY: float = 0.5; rx: float = 0.5; ry: float = 0.5; down: bool = false; cid: int = 0; lbl0: int = 0; lbl1: int = 0; see: float = 0.0; }   // see: above 0 = see-through. cid: chip name hash. lbl: up to 8 packed characters
+struct Part { kind: int = 0; x: float = 0.0; y: float = 0.0; rot: int = 0; val: float = 0.0; pos: float = 0.5; posY: float = 0.5; rx: float = 0.5; ry: float = 0.5; down: bool = false; cid: int = 0; lbl0: int = 0; lbl1: int = 0; see: float = 0.0; phMass: float = 0.0; phOx: float = 0.0; phOy: float = 0.0; phRad: float = 0.0; phGrip: float = 0.0; phDrive: float = 0.0; phExp: int = 0; exv: float[16]; }   // see: above 0 = see-through. cid: chip name hash. lbl: up to 8 packed characters
 struct Wire { a: int = 0; ap: int = 0; b: int = 0; bp: int = 0; }
 
 function pins(kind: int) => int {
@@ -266,6 +267,7 @@ function pinName(kind: int, i: int) => char* {
     if (kind == SUPPLY) { s = "+"; if (i == 1) { s = "-"; } }
     if (kind == DIODE) { s = "A"; if (i == 1) { s = "K"; } }
     if (kind == USB) { s = "VIN"; if (i == 1) { s = "GND"; } if (i == 2) { s = "5V"; } }
+    if (kind == WHEEL) { s = "M+"; if (i == 1) { s = "M-"; } }
     return s;
 }
 
@@ -285,6 +287,62 @@ function digitalPinName(kind: int, i: int) => char* {
     if (kind == LAMP) { s = "A"; }
     if (kind == RAM) { s = ramName(i); }
     return s;
+}
+
+// ---- physical fields (SI units) ----
+// Every field is stored in the Part as 0 = "use the default for this kind", so a part that was never edited saves nothing extra.
+// The layers planned on top (sub-project value, placed copy in a world, exposed fields on a chip) are not built yet.
+const EXP_MAX: int = 16;    // exposed fields one chip can offer
+const EXP_NAME: int = 40;   // characters of an exposed field's name, including the end
+const PH_N: int = 6;
+const PH_MASS: int = 0;     // kg
+const PH_OX: int = 1;       // m, position on the chassis, +x forward
+const PH_OY: int = 2;       // m, +y left
+const PH_RAD: int = 3;      // m, wheel radius
+const PH_GRIP: int = 4;     // N, sideways grip
+const PH_DRIVE: int = 5;    // N, drive force at full command
+function isPhysical(k: int) => bool { return k == WHEEL; }
+function physName(f: int) => char* {
+    let s: char* = "mass";
+    if (f == PH_OX) { s = "offset x"; } if (f == PH_OY) { s = "offset y"; } if (f == PH_RAD) { s = "radius"; }
+    if (f == PH_GRIP) { s = "side grip"; } if (f == PH_DRIVE) { s = "drive force"; }
+    return s;
+}
+function physUnit(f: int) => char* {
+    let s: char* = "kg";
+    if (f == PH_OX || f == PH_OY || f == PH_RAD) { s = "m"; }
+    if (f == PH_GRIP || f == PH_DRIVE) { s = "N"; }
+    return s;
+}
+function physDefault(k: int, f: int) => float {
+    let v: float = 0.0;
+    if (k == WHEEL) {
+        if (f == PH_MASS) { v = 0.05; }
+        if (f == PH_RAD) { v = 0.02; }
+        if (f == PH_GRIP) { v = 6.0; }
+        if (f == PH_DRIVE) { v = 1.0; }
+    }
+    return v;
+}
+function physSigned(f: int) => bool { return f == PH_OX || f == PH_OY; }
+// A part can offer fields to the chip it sits in: bit f of phExp for a physical part (field f), bit k for a placed chip (its k-th exposed entry).
+function canExpose(k: int) => bool { return isPhysical(k) || k == SUB; }
+// what the part holds for field f: 0 = never set
+function physRawOf(p: Part*, f: int) => float {
+    let v: float = 0.0;
+    if (f == PH_MASS) { v = p.phMass; }
+    if (f == PH_OX) { v = p.phOx; }
+    if (f == PH_OY) { v = p.phOy; }
+    if (f == PH_RAD) { v = p.phRad; }
+    if (f == PH_GRIP) { v = p.phGrip; }
+    if (f == PH_DRIVE) { v = p.phDrive; }
+    return v;
+}
+// the value that counts: what was set, else the default of the kind
+function physNowOf(p: Part*, f: int) => float {
+    let v: float = physRawOf(p, f);
+    if (v == 0.0) { v = physDefault(p.kind, f); }
+    return v;
 }
 
 function defaultVal(kind: int) => float {

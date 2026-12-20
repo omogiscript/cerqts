@@ -144,6 +144,8 @@
         p.val = M.defaultVal(kind);
         p.pos = 0.5;
         p.cid = 0; p.lbl0 = 0; p.lbl1 = 0; p.see = 0.0;
+        p.phMass = 0.0; p.phOx = 0.0; p.phOy = 0.0; p.phRad = 0.0; p.phGrip = 0.0; p.phDrive = 0.0; p.phExp = 0;
+        for (let k: int = 0; k < M.EXP_MAX; k = k + 1) { p.exv[k] = 0.0; }
         p.posY = 0.5; p.rx = 0.5; p.ry = 0.5;
         p.x = ((win.width() as float) * 0.5 - this.panX) / this.zoom;
         p.y = ((win.height() as float) * 0.5 - this.panY) / this.zoom;

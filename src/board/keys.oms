@@ -180,6 +180,7 @@
                     this.note = "";
                 } else { this.note = "Not a value. Try 4.7k, 1M, 100u or 10n"; }
             }
+            if (this.typing == TYPE_PHYS) { this.applyPhys(); }
             if (this.typing == TYPE_SHAPE && this.artSel >= 0 && this.artSel < (this.art.shapes.len as int)) {
                 if (this.textLen == 0) { this.removeShape(this.artSel); }
                 else {

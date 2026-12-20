@@ -31,9 +31,11 @@
         x = x + 10.0;
         let t: char[80];
         pen.text(x, y, "Inspector (I)", 0xE8ECF8FF);
-        if (this.smallButton(win, pen, x + 196.0, 100.0, 48.0, "CPU", !this.sramOpen)) { this.sramOpen = false; }
-        if (this.smallButton(win, pen, x + 250.0, 100.0, 50.0, "SRAM", this.sramOpen)) { this.sramOpen = true; }
+        if (this.smallButton(win, pen, x + 112.0, 100.0, 44.0, "CPU", !this.sramOpen && !this.propsOpen)) { this.sramOpen = false; this.propsOpen = false; }
+        if (this.smallButton(win, pen, x + 160.0, 100.0, 54.0, "SRAM", this.sramOpen && !this.propsOpen)) { this.sramOpen = true; this.propsOpen = false; }
+        if (this.smallButton(win, pen, x + 218.0, 100.0, 62.0, "Props", this.propsOpen)) { this.propsOpen = true; }
         y = y + 22.0;
+        if (this.propsOpen) { this.propsView(win, pen, x, y); return; }
         if (this.sramOpen) { this.sramView(win, pen, x, y); return; }
         if (this.rig.running() && this.rig.chip >= 0) {
             let c: Cpu.Avr* = this.shownCpu();

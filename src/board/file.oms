@@ -45,7 +45,28 @@
             J.pushNum(p, this.parts.data[i].cid as double);
             J.pushNum(p, this.parts.data[i].lbl0 as double);
             J.pushNum(p, this.parts.data[i].lbl1 as double);
-            if (this.parts.data[i].see > 0.0) { J.pushNum(p, this.parts.data[i].see as double); }
+            let lastEv: int = -1;                          // the last override a placed chip holds
+            for (let k: int = 0; k < M.EXP_MAX; k = k + 1) { if (this.parts.data[i].exv[k] != 0.0) { lastEv = k; } }
+            let hasPh: bool = this.parts.data[i].phMass != 0.0 || this.parts.data[i].phOx != 0.0 || this.parts.data[i].phOy != 0.0
+                              || this.parts.data[i].phRad != 0.0 || this.parts.data[i].phGrip != 0.0 || this.parts.data[i].phDrive != 0.0
+                              || this.parts.data[i].phExp != 0 || lastEv >= 0;
+            if (this.parts.data[i].see > 0.0 || hasPh) { J.pushNum(p, this.parts.data[i].see as double); }
+            if (hasPh) {                                   // an 11th element, only when a physical field was changed
+                let q: J.JsonValue* = J.newArray();
+                if (this.parts.data[i].kind == M.SUB) {
+                    J.pushNum(q, this.parts.data[i].phExp as double);
+                    for (let k: int = 0; k <= lastEv; k = k + 1) { J.pushNum(q, this.parts.data[i].exv[k] as double); }
+                } else {
+                    J.pushNum(q, this.parts.data[i].phMass as double);
+                    J.pushNum(q, this.parts.data[i].phOx as double);
+                    J.pushNum(q, this.parts.data[i].phOy as double);
+                    J.pushNum(q, this.parts.data[i].phRad as double);
+                    J.pushNum(q, this.parts.data[i].phGrip as double);
+                    J.pushNum(q, this.parts.data[i].phDrive as double);
+                    J.pushNum(q, this.parts.data[i].phExp as double);
+                }
+                p.push(q);
+            }
             ps.push(p);
         }
         root.set("parts", ps);
