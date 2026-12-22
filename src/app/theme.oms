@@ -8,62 +8,75 @@ const BG: u32 = 0x0E1016FF;          // window background
 const TEXT: u32 = 0xE8ECF8FF;
 
 function apply(ui: UI.Ui*) => void {
-    // title bar: 48 px like the old header
+    // Order matters: base rules first, then variants that override them.
+    // base
+    ui.addCss("* { box-sizing: border-box; }");
+
+    // title bar and its mode tabs
     ui.addCss(".tb { height: 48px; background-color: #161923; }");
     ui.addCss(".tb-title { color: #8FA8FF; }");
-    ui.addCss(".tb-btn { height: 48px; line-height: 46px; border: 0px solid #161923; border-radius: 0px; background-color: #161923; }");
+    ui.addCss(".tb-btn, .mtab, .mtabon { height: 48px; line-height: 46px; border: 0px solid #161923; border-radius: 0px; background-color: #161923; }");
+    ui.addCss(".mtab, .mtabon { padding: 0px 20px; flex-shrink: 0; }");
+    ui.addCss(".mtab { color: #9A9AB0; }");
+    ui.addCss(".mtabon { color: #8FA8FF; font-weight: bold; }");
     ui.addCss(".tb-btn:hover { background-color: #2B3148; }");
     ui.addCss(".tb-close:hover { background-color: #C42B1C; }");
+    ui.addCss(".mtab:hover { background-color: #1E2230; color: #E8ECF8; }");
 
-    // buttons: .btn in panels and dialogs, .tbb on the title bar, .tab in the tab strip
-    ui.addCss(".btn { background-color: #1E2230; color: #E8ECF8; border: 1px solid #2A2F40; border-radius: 7px; height: 32px; line-height: 30px; box-sizing: border-box; padding: 0px 12px; }");
-    ui.addCss(".tbb { background-color: #1E2230; color: #E8ECF8; border: 1px solid #2A2F40; border-radius: 7px; height: 32px; line-height: 30px; box-sizing: border-box; padding: 0px 12px; flex-shrink: 0; }");
-    ui.addCss(".btn:hover { background-color: #2B3148; }");
-    ui.addCss(".tbb:hover { background-color: #2B3148; }");
+    // buttons: .btn in panels and dialogs, .tbb on the title bar, .tab in the tab strip, .cat
+    ui.addCss(".btn, .tbb, .tab, .cat { background-color: #1E2230; color: #E8ECF8; }");
+    ui.addCss(".btn, .tbb { border: 1px solid #2A2F40; border-radius: 7px; height: 32px; line-height: 30px; padding: 0px 12px; }");
+    ui.addCss(".tbb { flex-shrink: 0; }");
+    ui.addCss(".tab, .cat { border: 0px solid #1E2230; border-radius: 5px; }");
+    ui.addCss(".tab { height: 26px; line-height: 26px; padding: 0px 12px; }");
+    ui.addCss(".cat { width: 82px; height: 28px; line-height: 28px; padding: 0px; }");
+    ui.addCss(".btn:hover, .tbb:hover, .tab:hover, .cat:hover { background-color: #2B3148; }");
+
+    // colour variants
     ui.addCss(".accent { background-color: #3563D9; }");
     ui.addCss(".accent:hover { background-color: #4B7BF2; }");
     ui.addCss(".run { background-color: #2E7D4F; }");
     ui.addCss(".run:hover { background-color: #3A9962; }");
     ui.addCss(".stop { background-color: #B23B3B; }");
     ui.addCss(".stop:hover { background-color: #CC4A4A; }");
-    ui.addCss(".tab { background-color: #1E2230; color: #E8ECF8; border: 0px solid #1E2230; border-radius: 5px; height: 26px; line-height: 26px; box-sizing: border-box; padding: 0px 12px; }");
-    ui.addCss(".tab:hover { background-color: #2B3148; }");
-    ui.addCss(".cat { background-color: #1E2230; color: #E8ECF8; border: 0px solid #1E2230; border-radius: 5px; width: 82px; height: 28px; line-height: 28px; box-sizing: border-box; padding: 0px; }");
-    ui.addCss(".cat:hover { background-color: #2B3148; }");
-    ui.addCss(".pal { width: 164px; height: 30px; line-height: 28px; text-align: left; overflow: hidden; white-space: nowrap; padding: 0px 8px; flex-shrink: 0; }");
-    ui.addCss(".apal { width: 636px; height: 30px; line-height: 28px; text-align: left; padding: 0px 10px; flex-shrink: 0; background-color: #12141C; border: 0px solid #12141C; border-radius: 5px; }");
+
+    // list items (left-aligned buttons)
+    ui.addCss(".pal, .apal, .file, .addb { text-align: left; }");
+    ui.addCss(".pal, .apal, .file { flex-shrink: 0; }");
+    ui.addCss(".pal, .file { overflow: hidden; white-space: nowrap; }");
+    ui.addCss(".pal { width: 164px; height: 30px; line-height: 28px; padding: 0px 8px; }");
+    ui.addCss(".apal { width: 636px; height: 30px; line-height: 28px; padding: 0px 10px; background-color: #12141C; border: 0px solid #12141C; border-radius: 5px; }");
+    ui.addCss(".file { width: 140px; height: 32px; line-height: 30px; padding: 0px 10px; }");
+    ui.addCss(".addb { width: 164px; padding: 0px 12px; }");
     ui.addCss(".apal:hover { background-color: #1E2230; }");
     ui.addCss(".on { background-color: #3563D9; }");
     ui.addCss(".on:hover { background-color: #4B7BF2; }");
 
-    // title bar mode tabs (Circuit / Code) and the viewport toolbar under the title bar
-    ui.addCss(".mtab { background-color: #161923; color: #9A9AB0; border: 0px solid #161923; border-radius: 0px; height: 48px; line-height: 46px; padding: 0px 20px; flex-shrink: 0; }");
-    ui.addCss(".mtab:hover { background-color: #1E2230; color: #E8ECF8; }");
-    ui.addCss(".mtabon { background-color: #161923; color: #8FA8FF; border: 0px solid #161923; border-radius: 0px; height: 48px; line-height: 46px; padding: 0px 20px; flex-shrink: 0; font-weight: bold; }");
-    ui.addCss(".vbar { align-items: center; padding: 0px 10px; box-sizing: border-box; background-color: #161923; }");
+    ui.addCss(".pal, .file { text-overflow: ellipsis; }");
 
     // text
-    ui.addCss(".pname { color: #E8ECF8; margin: 0px 6px; white-space: nowrap; }");
-    ui.addCss(".warn { color: #FFB74D; white-space: nowrap; }");
-    ui.addCss(".bad { color: #FF8A80; white-space: nowrap; }");
+    ui.addCss(".pname { color: #E8ECF8; margin: 0px 6px; }");
+    ui.addCss(".pname, .warn, .bad { white-space: nowrap; }");
+    ui.addCss(".warn { color: #FFB74D; }");
+    ui.addCss(".bad { color: #FF8A80; }");
     ui.addCss(".dim { color: #9A9AB0; }");
-
-    // modal dialog
-    ui.addCss(".dlg { background-color: #1A1D29; border: 1px solid #343A52; border-radius: 10px; padding: 24px; width: 460px; box-sizing: border-box; }");
-    // Add part dialog (like Godot's Create New Node) and the dock's Add button
-    ui.addCss(".dadd { width: 700px; }");
-    ui.addCss(".alist { height: 280px; overflow: auto; background-color: #12141C; border: 1px solid #2A2F40; border-radius: 7px; padding: 4px; box-sizing: border-box; margin: 0px 0px 10px 0px; }");
-    ui.addCss(".adesc { height: 54px; overflow: hidden; }");
-    ui.addCss(".addb { width: 164px; text-align: left; padding: 0px 12px; }");
-    ui.addCss(".rec { margin: 8px 0px 0px 2px; }");
-    ui.addCss(".palette { position: fixed; left: 0px; top: 48px; bottom: 0px; width: 180px; background-color: #12141C; padding: 8px 6px 0px 6px; box-sizing: border-box; }");
-    ui.addCss(".files { position: fixed; left: 8px; top: 56px; }");
-    ui.addCss(".file { width: 140px; height: 32px; line-height: 30px; text-align: left; overflow: hidden; white-space: nowrap; padding: 0px 10px; flex-shrink: 0; }");
-    ui.addCss(".out { position: fixed; left: 0px; right: 0px; bottom: 0px; height: 146px; background-color: #1B1D26; padding: 4px 16px 0px 16px; box-sizing: border-box; overflow: hidden; }");
-    ui.addCss(".ol { height: 16px; min-height: 16px; line-height: 16px; margin: 0px; white-space: nowrap; }");
     ui.addCss(".gold { color: #FFD54F; }");
     ui.addCss(".txt { color: #E8ECF8; }");
     ui.addCss(".hl { color: #B0B4C8; min-height: 20px; }");
+    ui.addCss(".ol { height: 16px; min-height: 16px; line-height: 16px; margin: 0px; white-space: nowrap; }");
+
+    // panels
+    ui.addCss(".vbar { align-items: center; padding: 0px 10px; background-color: #161923; }");
+    ui.addCss(".palette { position: fixed; left: 0px; top: 48px; bottom: 0px; width: 180px; background-color: #12141C; padding: 8px 6px 0px 6px; }");
+    ui.addCss(".files { position: fixed; left: 8px; top: 56px; }");
+    ui.addCss(".out { position: fixed; left: 0px; right: 0px; bottom: 0px; height: 146px; background-color: #1B1D26; padding: 4px 16px 0px 16px; overflow: hidden; }");
+
+    // dialogs (.dadd = Add part, .help = help)
+    ui.addCss(".dlg { background-color: #1A1D29; border: 1px solid #343A52; border-radius: 10px; padding: 24px; width: 460px; }");
+    ui.addCss(".dadd { width: 700px; }");
     ui.addCss(".help { width: 560px; }");
     ui.addCss(".dtitle { color: #E8ECF8; margin: 0px 0px 8px 0px; }");
+    ui.addCss(".alist { height: 280px; overflow: auto; background-color: #12141C; border: 1px solid #2A2F40; border-radius: 7px; padding: 4px; margin: 0px 0px 10px 0px; }");
+    ui.addCss(".adesc { height: 54px; overflow: hidden; }");
+    ui.addCss(".rec { margin: 8px 0px 0px 2px; }");
 }
