@@ -85,86 +85,63 @@
         this.note = "";
     }
 
-    propsView(win: C.Win*, pen: C.Pen2D*, x: float, y: float) => void {
-        let t: char[80];
+    // ---- what the Props tab of the inspector shows (the rows are Ui, see app/work_panels.oms) ----
+    // 0 = nothing selected that has fields, 1 = a part with physical fields (the wheel), 2 = a placed chip that exposes fields, 3 = a placed chip with none
+    propsMode() => int {
         let ok: bool = this.sel >= 0 && this.sel < (this.parts.len as int);
         let k: int = 0;
         if (ok) { k = this.parts.data[this.sel].kind; ok = M.canExpose(k); }
-        if (!ok) {
-            pen.text(x, y, "Properties", 0xE8ECF8FF);
-            pen.text(x, y + 20.0, "Select a Wheel, or a placed chip", 0x9A9AB0FF);
-            pen.text(x, y + 34.0, "that exposes fields.", 0x9A9AB0FF);
-            return;
+        let mode: int = 0;
+        if (ok && k != M.SUB) { mode = 1; }
+        if (ok && k == M.SUB) {
+            let ex: Ch.Exposed;
+            this.lib.exposed(this.parts.data[this.sel].cid, &ex, 0);
+            mode = 3;
+            if (ex.n > 0) { mode = 2; }
         }
-        if (k == M.SUB) { this.propsChip(win, pen, x, y); return; }
-        pen.text(x, y, Help.partName(k), 0xE8ECF8FF);
-        pen.text(x, y + 16.0, "Click a value, type, Enter. 0 = default.", 0x666A7AFF);
-        pen.text(x, y + 30.0, "ex = offer it to the chip this is part of.", 0x666A7AFF);
-        y = y + 54.0;
-        // the name an author gives the part: the exposed fields are called "<name> <field>"
-        let typingName: bool = this.typing == TYPE_LABEL;
-        pen.text(x, y + 3.0, "name", 0x9A9AB0FF);
-        if (typingName) { Io.snprintf(&t as char*, 80, "%s_", &this.text as char*); }
-        else if (this.parts.data[this.sel].lbl0 != 0 || this.parts.data[this.sel].lbl1 != 0) {
-            Ch.unpackLabel(this.parts.data[this.sel].lbl0, this.parts.data[this.sel].lbl1, 0, &t as char*);
-        } else { Io.snprintf(&t as char*, 80, "(none)"); }
-        if (this.smallButton(win, pen, x + 86.0, y, 84.0, &t as char*, typingName)) { this.startTyping(TYPE_LABEL); }
-        y = y + 26.0;
-        for (let f: int = 0; f < M.PH_N; f = f + 1) {
-            let typingThis: bool = this.typing == TYPE_PHYS && this.physField == f;
-            pen.text(x, y + 3.0, M.physName(f), 0x9A9AB0FF);
-            if (typingThis) { Io.snprintf(&t as char*, 80, "%s_", &this.text as char*); }
-            else { Io.snprintf(&t as char*, 80, "%.3f", this.physNow(this.sel, f) as double); }
-            if (this.smallButton(win, pen, x + 86.0, y, 84.0, &t as char*, typingThis)) { this.startTyping(TYPE_PHYS); this.physField = f; }
-            pen.text(x + 176.0, y + 3.0, M.physUnit(f), 0x666A7AFF);
-            let exposed: bool = (this.parts.data[this.sel].phExp & (1 << f)) != 0;
-            if (this.smallButton(win, pen, x + 204.0, y, 34.0, "ex", exposed)) { this.toggleExp(this.sel, f); }
-            if (this.physRaw(this.sel, f) != 0.0) {
-                if (this.smallButton(win, pen, x + 244.0, y, 44.0, "def", false)) {
-                    this.snapshot();
-                    this.physSet(this.sel, f, 0.0);
-                }
-            }
-            y = y + 26.0;
-        }
-        pen.text(x, y + 6.0, this.note, 0xFFD54FFF);
+        return mode;
     }
 
-    // a placed chip: the fields its author exposed, each with the value this copy uses
-    propsChip(win: C.Win*, pen: C.Pen2D*, x: float, y: float) => void {
-        let t: char[80];
-        let d: Ch.ChipDef* = this.lib.find(this.parts.data[this.sel].cid);
-        if (d != nullptr) { pen.text(x, y, &d.name as char*, 0xE8ECF8FF); }
-        let ex: Ch.Exposed;
-        this.lib.exposed(this.parts.data[this.sel].cid, &ex, 0);
-        if (ex.n == 0) {
-            pen.text(x, y + 20.0, "This chip exposes no fields.", 0x9A9AB0FF);
-            pen.text(x, y + 34.0, "In its project, select a Wheel and", 0x666A7AFF);
-            pen.text(x, y + 48.0, "press ex on a field, then Make chip.", 0x666A7AFF);
-            return;
+    // the name an author gives the part: the exposed fields are called "<name> <field>". While it is being typed, the text so far
+    propsNameText(out: char*) => void {
+        if (this.typing == TYPE_LABEL) { Io.snprintf(out, 32, "%s_", &this.text as char*); }
+        else if (this.parts.data[this.sel].lbl0 != 0 || this.parts.data[this.sel].lbl1 != 0) {
+            Ch.unpackLabel(this.parts.data[this.sel].lbl0, this.parts.data[this.sel].lbl1, 0, out);
+        } else { Io.snprintf(out, 32, "(none)"); }
+    }
+
+    propsNamePress() => void { this.startTyping(TYPE_LABEL); }
+
+    // the text of row i's value button: what is being typed, else the value the part uses (a chip's rows also show the unit). ex is read in mode 2 only
+    propsValueText(mode: int, ex: Ch.Exposed*, i: int, out: char*) => void {
+        if (this.typing == TYPE_PHYS && this.physField == i) { Io.snprintf(out, 32, "%s_", &this.text as char*); }
+        else if (mode == 1) { Io.snprintf(out, 32, "%.3f", this.physNow(this.sel, i) as double); }
+        else {
+            let shown: float = this.parts.data[this.sel].exv[i];
+            if (shown == 0.0) { shown = ex.vals[i]; }
+            Io.snprintf(out, 32, "%.3f %s", shown as double, M.physUnit(ex.fields[i]));
         }
-        pen.text(x, y + 16.0, "Values of this copy. 0 = the chip's own.", 0x666A7AFF);
-        pen.text(x, y + 30.0, "ex = offer it to the chip this sits in.", 0x666A7AFF);
-        y = y + 50.0;
-        for (let n: int = 0; n < ex.n; n = n + 1) {
-            let typingThis: bool = this.typing == TYPE_PHYS && this.physField == n;
-            Io.snprintf(&t as char*, 80, "%.15s", (&ex.names as char*) + n * M.EXP_NAME);
-            pen.text(x, y + 3.0, &t as char*, 0x9A9AB0FF);
-            let set: float = this.parts.data[this.sel].exv[n];
-            let shown: float = set;
-            if (shown == 0.0) { shown = ex.vals[n]; }
-            if (typingThis) { Io.snprintf(&t as char*, 80, "%s_", &this.text as char*); }
-            else { Io.snprintf(&t as char*, 80, "%.3f %s", shown as double, M.physUnit(ex.fields[n])); }
-            if (this.smallButton(win, pen, x + 122.0, y, 92.0, &t as char*, typingThis)) { this.startTyping(TYPE_PHYS); this.physField = n; }
-            let exposed: bool = (this.parts.data[this.sel].phExp & (1 << n)) != 0;
-            if (this.smallButton(win, pen, x + 220.0, y, 34.0, "ex", exposed)) { this.toggleExp(this.sel, n); }
-            if (set != 0.0) {
-                if (this.smallButton(win, pen, x + 258.0, y, 34.0, "def", false)) {
-                    this.snapshot();
-                    this.parts.data[this.sel].exv[n] = 0.0;
-                }
-            }
-            y = y + 26.0;
-        }
-        pen.text(x, y + 6.0, this.note, 0xFFD54FFF);
+    }
+
+    // is row i offered to the chip this part sits in
+    propsRowExposed(i: int) => bool { return (this.parts.data[this.sel].phExp & (1 << i)) != 0; }
+
+    // does row i hold a value of its own (then "def" puts the default back)
+    propsRowSet(mode: int, i: int) => bool {
+        let set: bool = false;
+        if (mode == 1) { set = this.physRaw(this.sel, i) != 0.0; }
+        if (mode == 2) { set = this.parts.data[this.sel].exv[i] != 0.0; }
+        return set;
+    }
+
+    // click on row i's value: the typed number goes to that field (Enter applies it, see applyPhys)
+    propsRowPress(i: int) => void {
+        this.startTyping(TYPE_PHYS);
+        this.physField = i;
+    }
+
+    // "def" on row i
+    propsRowDef(mode: int, i: int) => void {
+        if (mode == 1) { this.snapshot(); this.physSet(this.sel, i, 0.0); }
+        if (mode == 2) { this.snapshot(); this.parts.data[this.sel].exv[i] = 0.0; }
     }

@@ -1,0 +1,374 @@
+// app/work_panels.oms -- part of struct Work (work.oms): the inspector panel, the draw-mode palette and the pills beside a selected part.
+// A fragment, like the files app.oms and board.oms include: the fields are in work.oms, the imports are work.oms's.
+// Ui for the buttons and the panel chrome. The text of the CPU and SRAM views stays canvas: overlay() draws it into iBody's rectangle
+// after the Ui frame. Nodes change only when what they show changed (setText / setStyle / setAttr restyle the whole tree).
+// No `return` inside loop bodies (compiler quirk).
+
+    // ---- small helpers ----
+    toolName(t: int) => char* {
+        let s: char* = "Move";
+        if (t == 1) { s = "Rectangle"; } if (t == 2) { s = "Line"; } if (t == 3) { s = "Circle"; } if (t == 4) { s = "Text"; }
+        return s;
+    }
+
+    // a colour swatch: the fill is the drawing colour, the edge says which one is chosen
+    swatch(n: UI.Node*, c: int, on: bool) => void {
+        let s: char[96];
+        let edge: char* = "#12141C";
+        if (on) { edge = "#FFFFFF"; }
+        Io.snprintf(&s as char*, 96, "background-color: #%06X; border: 2px solid %s;", (F.shapeColor(c) >> 8) as int, edge);
+        n.setStyle(&s as char*);
+    }
+
+    // ---- build ----
+    buildPanels(root: UI.Node*) => void {
+        // inspector: header with the three tabs, the SRAM bar (Start / Stack), the body the CPU and SRAM text is drawn into, the Props rows
+        this.ins = root.column();
+        this.ins.setAttr("class", "insp");
+        this.iHead = this.ins.row();
+        this.iHead.setAttr("class", "ihead");
+        this.iHead.gap = 4.0;
+        let ti: UI.Node* = this.iHead.label("Inspector (I)");
+        ti.setAttr("class", "ititle");
+        let ts: UI.Node* = this.iHead.spacer(1.0);
+        this.iCpu = this.btn(this.iHead, "CPU", "sbtn on");
+        this.iSram = this.btn(this.iHead, "SRAM", "sbtn");
+        this.iProps = this.btn(this.iHead, "Props", "sbtn");
+        this.iBar = this.ins.row();
+        this.iBar.setAttr("class", "ibar");
+        this.iBar.gap = 6.0;
+        let bs: UI.Node* = this.iBar.spacer(1.0);
+        this.iStart = this.btn(this.iBar, "Start", "sbtn");
+        this.iStack = this.btn(this.iBar, "Stack", "sbtn");
+        this.iBody = this.ins.column();
+        this.iBody.setAttr("class", "ibody");
+        this.iPane = this.ins.column();
+        this.iPane.setAttr("class", "iprops");
+        this.iPane.gap = 2.0;
+        this.pT = this.iPane.paragraph("");
+        this.pT.setAttr("class", "txt ph");
+        for (let k: int = 0; k < 3; k = k + 1) {
+            this.pH[k] = this.iPane.paragraph("");
+            this.pH[k].setAttr("class", "dim ph");
+        }
+        this.pNameRow = this.iPane.row();
+        this.pNameRow.setAttr("class", "prow");
+        this.pNameRow.gap = 4.0;
+        let nl: UI.Node* = this.pNameRow.label("name");
+        nl.setAttr("class", "plab");
+        this.pName = this.btn(this.pNameRow, "", "sbtn pval");
+        for (let i: int = 0; i < PROWS; i = i + 1) {
+            this.pRow[i] = this.iPane.row();
+            this.pRow[i].setAttr("class", "prow");
+            this.pRow[i].gap = 4.0;
+            this.pLab[i] = this.pRow[i].label("");
+            this.pLab[i].setAttr("class", "plab");
+            this.pVal[i] = this.btn(this.pRow[i], "", "sbtn pval");
+            this.pUnit[i] = this.pRow[i].label("");
+            this.pUnit[i].setAttr("class", "punit");
+            this.pEx[i] = this.btn(this.pRow[i], "ex", "sbtn pex");
+            this.pDef[i] = this.btn(this.pRow[i], "def", "sbtn pdef");
+            this.pRow[i].setStyle("display: none;");
+            this.shown[V_PROW0 + i] = 2;
+            this.pDef[i].setStyle("display: none;");
+            this.shown[V_PDEF0 + i] = 2;
+            this.shown[V_PUNIT0 + i] = 0;
+        }
+        this.pNote = this.iPane.paragraph("");
+        this.pNote.setAttr("class", "gold ph");
+
+        // draw mode palette: tools, fill, a row of swatches, corner, line width, delete / copy, face, snap, done
+        this.dpal = root.column();
+        this.dpal.setAttr("class", "palette dpal");
+        this.dpal.gap = 4.0;
+        for (let t: int = 0; t < 5; t = t + 1) { this.dTool[t] = this.btn(this.dpal, this.toolName(t), "btn dw"); }
+        this.dFill = this.btn(this.dpal, "Outline", "btn dw");
+        this.dSwRow = this.dpal.row();
+        this.dSwRow.style("flex-wrap: wrap; flex-shrink: 0;");
+        this.dSwRow.gap = 4.0;
+        this.dSwRow.width = 118.0;
+        for (let c: int = 0; c < F.NCOLORS; c = c + 1) {
+            this.dSw[c] = this.btn(this.dSwRow, "", "sw");
+            this.swatch(this.dSw[c], c, false);
+        }
+        this.dRad = this.btn(this.dpal, "Corner: 0", "btn dw");
+        this.dLw = this.btn(this.dpal, "Line: 0", "btn dw");
+        let dr: UI.Node* = this.dpal.row();
+        dr.style("flex-shrink: 0;");
+        dr.gap = 4.0;
+        this.dDel = this.btn(dr, "Delete", "btn dh");
+        this.dCopy = this.btn(dr, "Copy", "btn dh");
+        this.dFace = this.btn(this.dpal, "Show on face", "btn dw");
+        this.dSnap = this.btn(this.dpal, "Snap: on", "btn dw");
+        this.dDone = this.btn(this.dpal, "Done", "btn dw");
+
+        // pills beside the selected part: fixed, moved with the part
+        this.pills = root.row();
+        this.pills.setStyle("display: none;");
+        this.pills.gap = 6.0;
+        this.pHelp = this.btn(this.pills, "?", "pill pillq");
+        this.pIn = this.btn(this.pills, "Look inside", "pill");
+        this.pSee = this.btn(this.pills, "See through", "pill");
+    }
+
+    // what the nodes of this file show now: nothing yet
+    resetPanels() => void {
+        for (let i: int = V_INS; i <= V_PHINT2; i = i + 1) { this.shown[i] = 0; }
+        for (let i: int = 0; i < PROWS; i = i + 1) {
+            this.sPLab[i * PLAB_LEN] = 0 as char; this.sPVal[i * PVAL_LEN] = 0 as char;
+            this.sPValOn[i] = 0; this.sPExOn[i] = 0;
+        }
+        this.sPName[0] = 0 as char; this.sPNameOn = 0; this.sPNote[0] = 0 as char; this.sTitle[0] = 0 as char;
+        this.sPropsMode = -1; this.propsN = 0;
+        this.sInsTab = -1; this.insOn = false;
+        this.sTool = -1; this.sColor = -1; this.sFill = -1;
+        this.sRad[0] = 0 as char; this.sLw[0] = 0 as char; this.sFaceL[0] = 0 as char; this.sSnap[0] = 0 as char;
+        this.sSee = 0; this.sPillX = 0; this.sPillY = 0;
+    }
+
+    // ---- sync ----
+    syncPanels(v: View*, b: B.Board*) => void {
+        this.syncInspector(v, b);
+        this.syncDraw(v, b);
+        this.syncPills(v, b);
+    }
+
+    // inspector: shown while Inspect is on, in the circuit view, with no dialog open (a dialog would lie under the canvas text)
+    syncInspector(v: View*, b: B.Board*) => void {
+        let on: bool = v.mode == MODE_CIRCUIT && b.inspecting && !b.helpOpen && !b.askMake && v.leaving == 0;
+        this.insOn = on;
+        this.visRow(V_INS, this.ins, "display: flex; flex-direction: column;", on);
+        if (!on) { return; }
+        let tab: int = 0;
+        if (b.propsOpen) { tab = 2; } else if (b.sramOpen) { tab = 1; }
+        if (this.sInsTab != tab) {
+            this.sInsTab = tab;
+            if (tab == 0) { this.iCpu.setAttr("class", "sbtn on"); } else { this.iCpu.setAttr("class", "sbtn"); }
+            if (tab == 1) { this.iSram.setAttr("class", "sbtn on"); } else { this.iSram.setAttr("class", "sbtn"); }
+            if (tab == 2) { this.iProps.setAttr("class", "sbtn on"); } else { this.iProps.setAttr("class", "sbtn"); }
+        }
+        this.insTab = tab;
+        let chipOn: bool = b.rig.running() && b.rig.chip >= 0;
+        this.visRow(V_IBAR, this.iBar, "display: flex; flex-direction: row;", tab == 1 && chipOn);
+        this.visRow(V_IBODY, this.iBody, "display: flex; flex-direction: column;", tab != 2);
+        this.visRow(V_IPROPS, this.iPane, "display: flex; flex-direction: column;", tab == 2);
+        if (tab == 2) { this.syncProps(b); }
+    }
+
+    // the Props tab: the physical fields of the selected part, or the fields a placed chip exposes
+    syncProps(b: B.Board*) => void {
+        let mode: int = b.propsMode();
+        let ex: Ch.Exposed;
+        let rowBase: char* = "display: flex; flex-direction: row;";
+        if (mode == 2) { b.lib.exposed(b.parts.data[b.sel].cid, &ex, 0); }
+        if (this.sPropsMode != mode) {
+            this.sPropsMode = mode;
+            let c0: char* = "dim ph";
+            let c1: char* = "dim ph";
+            if (mode == 1 || mode == 2) { c0 = "faint ph"; }
+            if (mode != 0) { c1 = "faint ph"; }
+            this.pH[0].setAttr("class", c0);
+            this.pH[1].setAttr("class", c1);
+            this.pH[2].setAttr("class", "faint ph");
+            if (mode == 0) { this.pH[0].setText("Select a Wheel, or a placed chip"); this.pH[1].setText("that exposes fields."); }
+            if (mode == 1) { this.pH[0].setText("Click a value, type, Enter. 0 = default."); this.pH[1].setText("ex = offer it to the chip this is part of."); }
+            if (mode == 2) { this.pH[0].setText("Values of this copy. 0 = the chip's own."); this.pH[1].setText("ex = offer it to the chip this sits in."); }
+            if (mode == 3) {
+                this.pH[0].setText("This chip exposes no fields.");
+                this.pH[1].setText("In its project, select a Wheel and");
+                this.pH[2].setText("press ex on a field, then Make chip.");
+            }
+            for (let i: int = 0; i < PROWS; i = i + 1) {
+                if (mode == 2) { this.pLab[i].setAttr("class", "plab pwide"); } else { this.pLab[i].setAttr("class", "plab"); }
+            }
+        }
+        this.vis(V_PHINT2, this.pH[2], mode == 3);
+
+        let title: char[48];
+        title[0] = 0 as char;
+        if (mode == 0) { Io.snprintf(&title as char*, 48, "Properties"); }
+        if (mode == 1) { Io.snprintf(&title as char*, 48, "%s", Help.partName(b.parts.data[b.sel].kind)); }
+        if (mode == 2 || mode == 3) {
+            let d: Ch.ChipDef* = b.lib.find(b.parts.data[b.sel].cid);
+            if (d != nullptr) { Io.snprintf(&title as char*, 48, "%s", &d.name as char*); }
+        }
+        this.text(this.pT, &this.sTitle as char*, 48, &title as char*);
+
+        // the name an author gives a physical part (mode 1 only)
+        this.visRow(V_PNAME, this.pNameRow, rowBase, mode == 1);
+        if (mode == 1) {
+            let nt: char[32];
+            b.propsNameText(&nt as char*);
+            this.text(this.pName, &this.sPName as char*, 32, &nt as char*);
+            let want: int = 1;
+            if (b.typing == B.TYPE_LABEL) { want = 2; }
+            if (this.sPNameOn != want) {
+                this.sPNameOn = want;
+                if (want == 2) { this.pName.setAttr("class", "sbtn pval on"); } else { this.pName.setAttr("class", "sbtn pval"); }
+            }
+        }
+
+        let count: int = 0;
+        if (mode == 1) { count = M.PH_N; }
+        if (mode == 2) { count = ex.n; }
+        if (count > PROWS) { count = PROWS; }
+        this.propsN = count;
+        for (let i: int = 0; i < PROWS; i = i + 1) {
+            let used: bool = i < count;
+            this.visRow(V_PROW0 + i, this.pRow[i], rowBase, used);
+            if (used) {
+                let lab: char[40];
+                if (mode == 1) { Io.snprintf(&lab as char*, 40, "%s", M.physName(i)); }
+                else { Io.snprintf(&lab as char*, 40, "%.15s", (&ex.names as char*) + i * M.EXP_NAME); }
+                this.text(this.pLab[i], (&this.sPLab as char*) + i * PLAB_LEN, PLAB_LEN, &lab as char*);
+                let val: char[32];
+                b.propsValueText(mode, &ex, i, &val as char*);
+                this.text(this.pVal[i], (&this.sPVal as char*) + i * PVAL_LEN, PVAL_LEN, &val as char*);
+                let typed: int = 1;
+                if (b.typing == B.TYPE_PHYS && b.physField == i) { typed = 2; }
+                if (this.sPValOn[i] != typed) {
+                    this.sPValOn[i] = typed;
+                    if (typed == 2) { this.pVal[i].setAttr("class", "sbtn pval on"); } else { this.pVal[i].setAttr("class", "sbtn pval"); }
+                }
+                if (mode == 1) {
+                    if (this.shown[V_PUNIT0 + i] != 1) { this.pUnit[i].setText(M.physUnit(i)); }
+                }
+                this.vis(V_PUNIT0 + i, this.pUnit[i], mode == 1);
+                let eo: int = 1;
+                if (b.propsRowExposed(i)) { eo = 2; }
+                if (this.sPExOn[i] != eo) {
+                    this.sPExOn[i] = eo;
+                    if (eo == 2) { this.pEx[i].setAttr("class", "sbtn pex on"); } else { this.pEx[i].setAttr("class", "sbtn pex"); }
+                }
+                this.vis(V_PDEF0 + i, this.pDef[i], b.propsRowSet(mode, i));
+            }
+        }
+        this.text(this.pNote, &this.sPNote as char*, 96, b.note);
+    }
+
+    // draw mode palette: shown in the circuit view while drawing
+    syncDraw(v: View*, b: B.Board*) => void {
+        let on: bool = v.mode == MODE_CIRCUIT && b.drawMode;
+        this.visRow(V_DPAL, this.dpal, "display: flex; flex-direction: column;", on);
+        if (!on) { return; }
+        if (this.sTool != b.artTool) {
+            this.sTool = b.artTool;
+            for (let t: int = 0; t < 5; t = t + 1) {
+                if (t == b.artTool) { this.dTool[t].setAttr("class", "btn dw accent"); } else { this.dTool[t].setAttr("class", "btn dw"); }
+            }
+        }
+        if (this.sFill != b.artFill) {
+            this.sFill = b.artFill;
+            if (b.artFill == 1) { this.dFill.setText("Solid"); } else { this.dFill.setText("Outline"); }
+        }
+        if (this.sColor != b.artColor) {
+            if (this.sColor >= 0 && this.sColor < F.NCOLORS) { this.swatch(this.dSw[this.sColor], this.sColor, false); }
+            this.sColor = b.artColor;
+            if (b.artColor >= 0 && b.artColor < F.NCOLORS) { this.swatch(this.dSw[b.artColor], b.artColor, true); }
+        }
+        let lab: char[24];
+        Io.snprintf(&lab as char*, 24, "Corner: %.0f", b.artShownRad() as double);
+        this.text(this.dRad, &this.sRad as char*, 24, &lab as char*);
+        Io.snprintf(&lab as char*, 24, "Line: %.0f", b.artShownLw() as double);
+        this.text(this.dLw, &this.sLw as char*, 24, &lab as char*);
+        let face: bool = b.sel >= 0 && b.sel < (b.parts.len as int) && F.showable(b.parts.data[b.sel].kind);
+        this.vis(V_DFACE, this.dFace, face);
+        if (face) {
+            if (b.spotAt(b.sel) >= 0) { this.text(this.dFace, &this.sFaceL as char*, 16, "Hide on face"); }
+            else { this.text(this.dFace, &this.sFaceL as char*, 16, "Show on face"); }
+        }
+        if (b.freeDraw) { this.text(this.dSnap, &this.sSnap as char*, 16, "Snap: off"); }
+        else { this.text(this.dSnap, &this.sSnap as char*, 16, "Snap: on"); }
+    }
+
+    // the "?", Look inside and See through pills beside the selected part. They move with it: the style is rewritten only when the spot changed
+    syncPills(v: View*, b: B.Board*) => void {
+        let on: bool = v.mode == MODE_CIRCUIT && b.sel >= 0 && b.sel < (b.parts.len as int) && !b.helpOpen && !b.askMake && v.leaving == 0;
+        if (!on) {
+            if (this.shown[V_PILLS] != 2) { this.shown[V_PILLS] = 2; this.pills.setStyle("display: none;"); }
+            return;
+        }
+        let x: int = b.askX() as int;
+        let y: int = b.askY() as int;
+        if (y < 50) { y = 50; }                                  // never under the title bar
+        if (this.shown[V_PILLS] != 1 || x != this.sPillX || y != this.sPillY) {
+            this.shown[V_PILLS] = 1;
+            this.sPillX = x; this.sPillY = y;
+            let s: char[96];
+            Io.snprintf(&s as char*, 96, "display: flex; flex-direction: row; position: fixed; left: %dpx; top: %dpx;", x, y);
+            this.pills.setStyle(&s as char*);
+        }
+        let sub: bool = b.parts.data[b.sel].kind == M.SUB;
+        this.vis(V_PIN, this.pIn, sub);
+        this.vis(V_PSEE, this.pSee, sub);
+        if (sub) {
+            let want: int = 1;
+            if (b.parts.data[b.sel].see > 0.0) { want = 2; }
+            if (this.sSee != want) {
+                this.sSee = want;
+                if (want == 2) { this.pSee.setText("Make solid"); } else { this.pSee.setText("See through"); }
+            }
+        }
+    }
+
+    // ---- what was pressed ----
+    runPanels(win: C.Win*, b: B.Board*) => void {
+        if (this.iCpu.pressed) { b.sramOpen = false; b.propsOpen = false; }
+        if (this.iSram.pressed) { b.sramOpen = true; b.propsOpen = false; }
+        if (this.iProps.pressed) { b.propsOpen = true; }
+        if (this.iStart.pressed) { b.scrollSram(0); }
+        if (this.iStack.pressed) { b.sramToStack(); }
+        if (this.insOn && this.insTab == 2) {
+            if (this.pName.pressed && this.sPropsMode == 1) { b.propsNamePress(); }
+            for (let i: int = 0; i < this.propsN; i = i + 1) {
+                if (this.pVal[i].pressed) { b.propsRowPress(i); }
+                if (this.pEx[i].pressed) { b.toggleExp(b.sel, i); }
+                if (this.pDef[i].pressed) { b.propsRowDef(this.sPropsMode, i); }
+            }
+        }
+        // draw mode palette
+        for (let t: int = 0; t < 5; t = t + 1) { if (this.dTool[t].pressed) { b.artToolSet(t); } }
+        if (this.dFill.pressed) { b.artFillFlip(); }
+        for (let c: int = 0; c < F.NCOLORS; c = c + 1) { if (this.dSw[c].pressed) { b.artColorSet(c); } }
+        if (this.dRad.pressed) { b.artRadNext(); }
+        if (this.dLw.pressed) { b.artLwNext(); }
+        if (this.dDel.pressed) { b.artDelete(); }
+        if (this.dCopy.pressed) { b.artCopy(); }
+        if (this.dFace.pressed) { b.toggleSpot(); }
+        if (this.dSnap.pressed) { b.freeDraw = !b.freeDraw; }
+        if (this.dDone.pressed) { b.toggleDraw(); }
+        // pills
+        if (this.pHelp.pressed) { b.openHelp(); }
+        if (this.pIn.pressed) { b.openInside(); }
+        if (this.pSee.pressed) { b.toggleSee(); }
+    }
+
+    // the wheel over the SRAM view scrolls its rows (the Ui does not know about them). true = used
+    wheelInspector(win: C.Win*, b: B.Board*, turn: float) => bool {
+        let used: bool = false;
+        if (this.insOn && this.insTab == 1) {
+            let x: float = this.ins.box.x;
+            let y: float = this.ins.box.y;
+            if (win.mx >= x && win.mx < x + this.ins.box.w && win.my >= y && win.my < y + this.ins.box.h) {
+                if (turn > 0.0) { b.scrollSram(b.sramRow - 3); } else { b.scrollSram(b.sramRow + 3); }
+                used = true;
+            }
+        }
+        return used;
+    }
+
+    // canvas drawn after the Ui frame, into the inspector's body rectangle. Call it after run()
+    overlay(win: C.Win*, pen: C.Pen2D*, v: View*, b: B.Board*) => void {
+        if (!this.live || !this.insOn || v.mode != MODE_CIRCUIT || this.ui.modalOpen() || this.insTab == 2) { return; }
+        let x: float = this.iBody.box.x;
+        let y: float = this.iBody.box.y + 4.0;
+        let limit: float = this.iBody.box.y + this.iBody.box.h;
+        if (this.insTab == 0) { b.inspCpu(pen, x, y, limit); }
+        else {
+            let rows: int = ((limit - y) / 14.0) as int;
+            if (rows < 1) { rows = 1; }
+            b.sramVis = rows;
+            if (b.rig.running() && b.rig.chip >= 0) { b.inspSp(pen, this.iBar.box.x, this.iBar.box.y + 4.0); }
+            b.inspSram(pen, x, y, limit);
+        }
+    }

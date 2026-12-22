@@ -20,7 +20,7 @@
     }
 
     hover(win: C.Win*, pen: C.Pen2D*) => void {
-        if (win.mx > 130.0 && win.my > 48.0 && !this.uiMouse && !win.mouseDown() && this.wireFrom < 0 && this.typing == TYPE_NONE) {
+        if (!this.uiMouse && !win.mouseDown() && this.wireFrom < 0 && this.typing == TYPE_NONE) {
             let part: int = -1;
             for (let i: int = 0; i < (this.parts.len as int); i = i + 1) {
                 let dx: float = win.mx - this.sx(this.parts.data[i].x);
@@ -41,7 +41,7 @@
         let H: float = win.height() as float;
         pen.fillRect(0.0, 48.0, 130.0, H - 48.0, 0x12141CFF);
         pen.fillRect(129.0, 48.0, 1.0, H - 48.0, 0x262B3CFF);
-        if (this.drawMode) { this.artPalette(win, pen); }        // the part palette is Ui (app/work.oms); draw mode keeps this one until phase 4
+        if (this.drawMode) { this.artHints(pen); }                // both palettes are Ui (app/work.oms, app/work_panels.oms)
         // Run, Undo, Redo, Probe, Help, Pause, Step and Clock are title bar buttons now (app/work.oms)
         if (this.rig.running() && this.rig.paused) {
             let t: char[160];
@@ -118,18 +118,7 @@
                 pen.fillRect(x0 + (i as float), y0 + 98.0 - ((v / 5.5) * 96.0) as float, 1.0, 2.0, 0x7CFC9AFF);
             }
         }
-        if (this.sel >= 0 && !this.helpOpen) {
-            if (this.parts.data[this.sel].kind == M.SUB) {
-                pen.fillRoundRect(this.askX() + 30.0, this.askY(), 96.0, 24.0, 12.0, 0x3563D9FF);
-                pen.text(this.askX() + 40.0, this.askY() + 4.0, "Look inside", 0xFFFFFFFF);
-                let seeText: char* = "See through";
-                if (this.parts.data[this.sel].see > 0.0) { seeText = "Make solid"; }
-                pen.fillRoundRect(this.askX() + 134.0, this.askY(), 96.0, 24.0, 12.0, 0x3563D9FF);
-                pen.text(this.askX() + 144.0, this.askY() + 4.0, seeText, 0xFFFFFFFF);
-            }
-            pen.fillRoundRect(this.askX(), this.askY(), 24.0, 24.0, 12.0, 0x3563D9FF);
-            pen.text(this.askX() + 8.0, this.askY() + 4.0, "?", 0xFFFFFFFF);
-        }
+        // the "?", Look inside and See through pills are Ui buttons beside the selected part (app/work_panels.oms)
         if (this.sel >= 0 && this.sel < (this.parts.len as int)) {
             let t: char[64];
             let w: float = this.realMm(this.sel, false);

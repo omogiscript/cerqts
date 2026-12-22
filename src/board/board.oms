@@ -39,6 +39,11 @@ const TYPE_LABEL: int = 3;       // naming a chip pin
 const TYPE_TAB: int = 11;        // naming a new sub-project tab
 const TYPE_PHYS: int = 12;       // typing a physical field of the selected part (Props tab)
 
+// the canvas sits right of the left dock (the palette, app/work.oms) and under the title bar + the viewport toolbar.
+// app/work.oms draws the Ui at these sizes: keep .palette width / .vbar position in sync (app/theme.oms, work.oms vbarStyle).
+const LEFT_W: float = 180.0;     // left dock width
+const TOP_H: float = 84.0;       // title bar 48 + viewport toolbar 36
+
 struct Board {
     parts: L.List<M.Part>;
     wires: L.List<M.Wire>;
@@ -147,6 +152,7 @@ struct Board {
     seeHoverAnalog: bool = false;
     seeHoverName: char[16];
     askMake: bool = false;       // Make chip was pressed: asking board or chip
+    addOpen: bool = false;       // the Add part dialog (app/work.oms) is open: it takes the keyboard (its search box)
     makeName: char* = nullptr;
     makeNote: char[160];
     newTab: bool = false;        // a tab name was entered, in text
@@ -163,6 +169,7 @@ struct Board {
     propsOpen: bool = false;     // the inspector shows the Props tab (physical fields of the selected part)
     physField: int = 0;          // which field TYPE_PHYS is typing
     sramRow: int = 0;            // first SRAM row on screen, 8 bytes per row
+    sramVis: int = 8;            // SRAM rows the panel body shows, set each frame by Work.overlay
     typing: int = 0;             // TYPE_*; while not 0 the keyboard goes to the text box, not to shortcuts
     text: char[64];
     textLen: int = 0;

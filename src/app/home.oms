@@ -1,4 +1,9 @@
-// src/app/home.oms -- the home screen, built with standard/1/Ui. app.oms acts on what poll() returns.
+// src/app/home.oms -- the home screen, built with standard/1/Ui. Laid out like Godot's project manager, in cerqts colours:
+//   tabs (Projects / Examples) in the title bar, a toolbar (new project name + Create on the left, filter on the right),
+//   the list with the selected row highlighted, the actions in a column on the right, a status line at the bottom.
+// app.oms / screens.oms act on what poll() returns; the interface (build, sync, poll, row, name, live, stale, close)
+// is the same as before. A click on a row selects it, a double click opens it (Examples: copies it); Open / Delete / Copy
+// act on the selection.
 // No `return` inside loop bodies (compiler quirk).
 module C = import "standard/1/Canvas.oms";
 module UI = import "standard/1/Ui.oms";
@@ -13,20 +18,63 @@ const H_OPEN: int = 2;
 const H_DELETE: int = 3;
 const H_COPY: int = 4;
 
+function lower(c: int) => int {
+    if (c >= 65 && c <= 90) return c + 32;
+    return c;
+}
+
+// case-insensitive "hay contains needle"; an empty needle matches everything
+function matches(hay: char*, needle: char*) => bool {
+    if (needle == nullptr) return true;
+    if (hay == nullptr) return false;
+    if (needle[0] == 0 as char) return true;
+    let found: bool = false;
+    let i: int = 0;
+    while (hay[i] != 0 as char && !found) {
+        let j: int = 0;
+        while (needle[j] != 0 as char && hay[i + j] != 0 as char && lower(hay[i + j] as int) == lower(needle[j] as int)) { j = j + 1; }
+        if (needle[j] == 0 as char) found = true;
+        i = i + 1;
+    }
+    return found;
+}
+
 struct Home {
     ui: UI.Ui;
     bar: UI.TitleBar;
     live: bool = false;
     stale: bool = true;          // labels need refreshing
-    name: UI.Node*;
+    tab: int = 0;                // 0 = Projects, 1 = Examples
+    sel: int = 0 - 1;            // selected project row, -1 = none
+    selEx: int = 0 - 1;          // selected example row
+    row: int = 0;                // which entry the last action was about
+
+    // what sync() last received, so filtering and selecting can redraw without the app
+    names: char* = nullptr;
+    exNames: char* = nullptr;
+    count: int = 0;
+    exCount: int = 0;
+    confirm: int = 0 - 1;
+    filt: char[48];              // filter text in use
+    haveFilt: bool = false;
+
+    crow: UI.Node*;              // holds name + create, hidden on the Examples tab
+    name: UI.Node*;              // new project name (screens.oms reads getValue())
     create: UI.Node*;
-    message: UI.Node*;
+    filter: UI.Node*;
+    tabP: UI.Node*;
+    tabE: UI.Node*;
+    boxP: UI.Node*;              // project list
+    boxE: UI.Node*;              // example list
     none: UI.Node*;
+    bOpen: UI.Node*;
+    bDel: UI.Node*;
+    bCopy: UI.Node*;
+    message: UI.Node*;
     lines: UI.Node*[64];
     open: UI.Node*[64];
-    del: UI.Node*[64];
+    elines: UI.Node*[64];
     ex: UI.Node*[64];
-    row: int = 0;                // which entry the last action was about
 
     build(win: C.Win*) => void {
         let fresh: UI.Ui;
@@ -35,56 +83,83 @@ struct Home {
         this.ui.setTheme(0xE8ECF8FF, 0x0E1016FF);
         this.bar.init(&this.ui, win, this.ui.root(), "cerqts");       // before the page, so it stays on top
         Th.apply(&this.ui);
-        this.ui.addCss(".page { height: calc(100vh - 48px); overflow: auto; padding: 40px; box-sizing: border-box; }");
-        this.ui.addCss(".title { font-size: 32px; }");
-        this.ui.addCss(".dim { color: #9A9AB0; margin-bottom: 8px; }");
-        this.ui.addCss(".error { color: #FF8A80; height: 20px; margin: 10px 0px; }");
-        this.ui.addCss("input { background-color: #161923; color: #FFFFFF; border: 1px solid #343A52; border-radius: 7px; height: 32px; width: 360px; }");
+        this.ui.addCss(".gpage { height: calc(100vh - 48px); display: flex; flex-direction: column; padding: 12px 16px 8px 16px; box-sizing: border-box; }");
+        this.ui.addCss(".gtab { background-color: #161923; color: #9A9AB0; border: 0px solid #161923; border-radius: 0px; height: 48px; line-height: 46px; padding: 0px 22px; }");
+        this.ui.addCss(".gtab:hover { background-color: #1E2230; color: #E8ECF8; }");
+        this.ui.addCss(".gtabon { background-color: #161923; color: #8FA8FF; border: 0px solid #161923; border-radius: 0px; height: 48px; line-height: 46px; padding: 0px 22px; font-weight: bold; }");
+        this.ui.addCss(".gbar { margin-bottom: 12px; align-items: center; }");
+        this.ui.addCss(".gspacer { flex-grow: 1; }");
+        this.ui.addCss("input { background-color: #161923; color: #FFFFFF; border: 1px solid #343A52; border-radius: 7px; height: 32px; }");
         this.ui.addCss("button { background-color: #1E2230; color: #E8ECF8; border: 1px solid #2A2F40; border-radius: 7px; height: 32px; padding: 0px 12px; }");
         this.ui.addCss("button:hover { background-color: #2B3148; }");
-        this.ui.addCss(".accent { background-color: #3563D9; }");
+        this.ui.addCss(".accent { background-color: #3563D9; border: 1px solid #3563D9; }");
         this.ui.addCss(".accent:hover { background-color: #4B7BF2; }");
+        this.ui.addCss(".gmain { flex-grow: 1; min-height: 0; }");
+        this.ui.addCss(".glist { flex-grow: 1; min-width: 0px; background-color: #12141C; border: 1px solid #2A2F40; border-radius: 7px; padding: 6px; box-sizing: border-box; overflow: auto; }");
+        this.ui.addCss(".grow { flex-grow: 1; min-width: 0px; height: 48px; text-align: left; padding: 0px 14px; background-color: #12141C; border: 0px solid #12141C; border-radius: 6px; color: #E8ECF8; font-weight: bold; }");
+        this.ui.addCss(".grow:hover { background-color: #1E2230; }");
+        this.ui.addCss(".growsel { flex-grow: 1; min-width: 0px; height: 48px; text-align: left; padding: 0px 14px; background-color: #223056; border: 0px solid #223056; border-radius: 6px; color: #FFFFFF; font-weight: bold; }");
+        this.ui.addCss(".growsel:hover { background-color: #2A3A66; }");
+        this.ui.addCss(".gside { width: 168px; flex-shrink: 0; margin-left: 12px; }");
+        this.ui.addCss(".gbtn { width: 168px; text-align: left; padding: 0px 14px; margin-bottom: 8px; }");
+        this.ui.addCss(".dim { color: #9A9AB0; margin: 14px 12px; }");
+        this.ui.addCss(".error { color: #FF8A80; height: 22px; margin: 8px 2px 0px 2px; }");
 
         let page: UI.Node* = this.ui.root().box();
-        page.setAttr("class", "page");
-        let t: UI.Node* = page.label("cerqts");
-        t.setAttr("class", "title");
-        let s: UI.Node* = page.paragraph("Arduino circuit simulator");
-        s.setAttr("class", "dim");
+        page.setAttr("class", "gpage");
 
-        let top: UI.Node* = page.row();
-        top.gap = 12.0;
-        this.name = top.input();
-        this.name.setAttr("placeholder", "Project name");
-        this.create = top.button("Create");
+        this.bar.content.style("justify-content: center; gap: 0px; flex-wrap: nowrap;");
+        this.tabP = this.bar.content.button("Projects");
+        this.tabE = this.bar.content.button("Examples");
+
+        let tb: UI.Node* = page.row();
+        tb.setAttr("class", "gbar");
+        tb.gap = 8.0;
+        this.crow = tb.row();
+        this.crow.gap = 8.0;
+        this.name = this.crow.input();
+        this.name.setAttr("placeholder", "New project name");
+        this.name.width = 240.0;
+        this.create = this.crow.button("Create");
         this.create.setAttr("class", "accent");
-        this.message = page.paragraph("");
-        this.message.setAttr("class", "error");
+        let sp: UI.Node* = tb.box();
+        sp.setAttr("class", "gspacer");
+        this.filter = tb.input();
+        this.filter.setAttr("placeholder", "Filter");
+        this.filter.width = 260.0;
 
-        let cols: UI.Node* = page.row();
-        cols.gap = 28.0;
-        let left: UI.Node* = cols.column();
-        left.gap = 8.0; left.width = 472.0;
-        let h1: UI.Node* = left.paragraph("Your projects");
-        h1.setAttr("class", "dim");
-        this.none = left.paragraph("None yet");
+        let main: UI.Node* = page.row();
+        main.setAttr("class", "gmain");
+        this.boxP = main.box();
+        this.boxP.setAttr("class", "glist");
+        this.boxE = main.box();
+        this.boxE.setAttr("class", "glist");
+        this.none = this.boxP.paragraph("No projects yet. Type a name above and press Create.");
         this.none.setAttr("class", "dim");
-        let right: UI.Node* = cols.column();
-        right.gap = 8.0; right.width = 300.0;
-        let h2: UI.Node* = right.paragraph("Examples (click to copy)");
-        h2.setAttr("class", "dim");
         for (let k: int = 0; k < ROWS; k = k + 1) {
-            let line: UI.Node* = left.row();
-            line.gap = 12.0;
+            let line: UI.Node* = this.boxP.row();
             let o: UI.Node* = line.button("-");
-            o.width = 360.0;
-            let d: UI.Node* = line.button("Delete");
-            d.width = 100.0;
+            o.setAttr("class", "grow");
             this.lines[k] = line;
             this.open[k] = o;
-            this.del[k] = d;
-            this.ex[k] = right.button("-");
+            let eline: UI.Node* = this.boxE.row();
+            let e: UI.Node* = eline.button("-");
+            e.setAttr("class", "grow");
+            this.elines[k] = eline;
+            this.ex[k] = e;
         }
+
+        let side: UI.Node* = main.column();
+        side.setAttr("class", "gside");
+        this.bOpen = side.button("Open");
+        this.bOpen.setAttr("class", "gbtn");
+        this.bDel = side.button("Delete");
+        this.bDel.setAttr("class", "gbtn");
+        this.bCopy = side.button("Copy to my projects");
+        this.bCopy.setAttr("class", "gbtn");
+
+        this.message = page.paragraph("");
+        this.message.setAttr("class", "error");
         this.live = true;
         this.stale = true;
     }
@@ -94,23 +169,72 @@ struct Home {
         else { n.setStyle("display: none;"); }
     }
 
-    sync(names: char*, count: int, exNames: char*, exCount: int, confirm: int, msg: char*) => void {
-        this.message.setText(msg);
-        this.show(this.none, count == 0);
+    // keeps the selection inside the list, then redraws tabs, rows and buttons from what sync() received
+    layout() => void {
+        if (this.sel >= this.count) { this.sel = this.count - 1; }
+        if (this.selEx >= this.exCount) { this.selEx = this.exCount - 1; }
+        if (!this.haveFilt) { this.filt[0] = 0 as char; this.haveFilt = true; }
+        let f: char* = &this.filt as char*;
+        let onP: bool = this.tab == 0;
+        if (onP) { this.tabP.setAttr("class", "gtabon"); this.tabE.setAttr("class", "gtab"); }
+        else { this.tabP.setAttr("class", "gtab"); this.tabE.setAttr("class", "gtabon"); }
+        this.show(this.boxP, onP);
+        this.show(this.boxE, !onP);
+        if (onP) { this.crow.setStyle("display: flex; flex-direction: row;"); }
+        else { this.crow.setStyle("display: none;"); }
+        this.show(this.bOpen, onP);
+        this.show(this.bDel, onP);
+        this.show(this.bCopy, !onP);
+        this.show(this.none, onP && this.count == 0);
+        let label: char* = "Delete";
+        if (this.sel >= 0 && this.confirm == this.sel) { label = "Sure? Click again"; }
+        this.bDel.setText(label);
         for (let k: int = 0; k < ROWS; k = k + 1) {
+            let showP: bool = false;
+            if (onP && k < this.count && this.names != nullptr) { showP = matches(this.names + k * NAMES, f); }
             // row() sets its flex layout as inline CSS, so restore that instead of clearing it
-            if (k < count) { this.lines[k].setStyle("display: flex; flex-direction: row;"); }
+            if (showP) { this.lines[k].setStyle("display: flex; flex-direction: row;"); }
             else { this.lines[k].setStyle("display: none;"); }
-            this.show(this.ex[k], k < exCount);
-            if (k < count) {
-                this.open[k].setText(names + k * NAMES);
-                let label: char* = "Delete";
-                if (confirm == k) { label = "Sure?"; }
-                this.del[k].setText(label);
+            if (k < this.count) {
+                this.open[k].setText(this.names + k * NAMES);
+                if (k == this.sel) { this.open[k].setAttr("class", "growsel"); }
+                else { this.open[k].setAttr("class", "grow"); }
             }
-            if (k < exCount) { this.ex[k].setText(exNames + k * NAMES); }
+            let showE: bool = false;
+            if ((!onP) && k < this.exCount && this.exNames != nullptr) { showE = matches(this.exNames + k * NAMES, f); }
+            if (showE) { this.elines[k].setStyle("display: flex; flex-direction: row;"); }
+            else { this.elines[k].setStyle("display: none;"); }
+            if (k < this.exCount) {
+                this.ex[k].setText(this.exNames + k * NAMES);
+                if (k == this.selEx) { this.ex[k].setAttr("class", "growsel"); }
+                else { this.ex[k].setAttr("class", "grow"); }
+            }
         }
+    }
+
+    sync(names: char*, count: int, exNames: char*, exCount: int, confirm: int, msg: char*) => void {
+        this.names = names; this.count = count;
+        this.exNames = exNames; this.exCount = exCount;
+        this.confirm = confirm;
+        this.message.setText(msg);
+        this.layout();
         this.stale = false;
+    }
+
+    // copies the filter box into filt; true when it changed
+    takeFilter() => bool {
+        let v: char* = this.filter.getValue();
+        let changed: bool = false;
+        let i: int = 0;
+        if (!this.haveFilt) { this.filt[0] = 0 as char; this.haveFilt = true; }
+        while (v != nullptr && v[i] != 0 as char && i < NAMES - 1) {
+            if (this.filt[i] != v[i]) { changed = true; }
+            this.filt[i] = v[i];
+            i = i + 1;
+        }
+        if (this.filt[i] != 0 as char) { changed = true; }
+        this.filt[i] = 0 as char;
+        return changed;
     }
 
     // runs one frame and returns what the user asked for
@@ -120,12 +244,25 @@ struct Home {
         this.ui.frame();
         this.bar.update();
         let act: int = H_NONE;
+        let redraw: bool = false;
+        if (this.tabP.pressed && this.tab != 0) { this.tab = 0; redraw = true; }
+        if (this.tabE.pressed && this.tab != 1) { this.tab = 1; redraw = true; }
+        if (this.takeFilter()) { redraw = true; }
         if (this.create.pressed || this.name.submitted) { act = H_CREATE; }
         for (let k: int = 0; k < ROWS; k = k + 1) {
-            if (this.open[k].pressed) { act = H_OPEN; this.row = k; }
-            if (this.del[k].pressed) { act = H_DELETE; this.row = k; }
-            if (this.ex[k].pressed) { act = H_COPY; this.row = k; }
+            if (this.open[k].pressed) {
+                this.sel = k; redraw = true;
+                if (win.doubleClicked()) { act = H_OPEN; this.row = k; }
+            }
+            if (this.ex[k].pressed) {
+                this.selEx = k; redraw = true;
+                if (win.doubleClicked()) { act = H_COPY; this.row = k; }
+            }
         }
+        if (this.bOpen.pressed && this.sel >= 0) { act = H_OPEN; this.row = this.sel; }
+        if (this.bDel.pressed && this.sel >= 0) { act = H_DELETE; this.row = this.sel; }
+        if (this.bCopy.pressed && this.selEx >= 0) { act = H_COPY; this.row = this.selEx; }
+        if (redraw && act == H_NONE) { this.layout(); }
         return act;
     }
 

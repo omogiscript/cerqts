@@ -1,0 +1,434 @@
+HOW TO BUILD A CPU AND A GAME CONSOLE IN CERQTS
+================================================
+
+A guide written from what was built in this project (console, console2 ... console7).
+Everything here was learned from the repo (github.com/omogiscript/cerqts) and from building the
+console levels; where a detail was not checked it says so. Read this next to the repo's own notes:
+README.md, CERQUTS_HANDOFF.txt, GAPS.md, and examples/console*.md (one per level).
+
+
+CONTENTS
+--------
+ 1. The big picture
+ 2. The parts, with pin numbers
+ 3. How the simulator behaves (the rules your circuit must respect)
+ 4. A CPU from nothing, step by step
+ 5. The console CPU: how it works
+ 6. Making a chip: the .chip file, the face, the generator
+ 7. Writing programs: the assembler
+ 8. Recipes (patterns that worked)
+ 9. Testing without the app
+10. Pitfalls we hit
+11. Workflow for a new level
+12. Ideas that are not built yet
+
+
+1. THE BIG PICTURE
+------------------
+A "console" here is a small circuit made of a few kinds of parts (gates, flip-flops, registers,
+adders, counters, multiplexers, ROM, RAM, hex displays and a 64 x 64 four-shade screen), grouped
+into a CHIP (a .chip file: a sub-circuit with a face that has pins). A "CPU" is just a chip whose
+inputs are a clock and some buttons and whose outputs drive the screen. The game is a PROGRAM in
+a ROM that the chip reads one instruction per clock.
+
+The console in this repo has three layers:
+
+  1. the board (examples/consoleN.omni): a clock, five buttons (Right, Left, Down, Up), the CPU
+     chip ("consoleN.gamecpu") and a screen, wired together;
+  2. the CPU chip (chips/consoleN.gamecpu.chip): about 250 to 750 parts;
+  3. the program (examples/consoleN.asm, assembled to consoleN.bin): the game.
+
+You never place 700 parts by hand. The chips are made by a PYTHON GENERATOR (console-tools/gen.py,
+gen2.py, program2.py) that writes the .chip, the .omni, the .asm and the .bin. A small Python
+model of the simulator (console-tools/sim.py) lets you test a chip without the app.
+That is the way to work: change the generator, regenerate, test, copy into the app.
+
+
+2. THE PARTS, WITH PIN NUMBERS
+------------------------------
+Kind numbers (used in the generator and in the files):
+
+   PIN 16, SUB 17 (a chip placed inside another), NAND 18, AND 19, OR 20, NOR 21, XOR 22, NOT 23,
+   DFF 25, CLK 26, REG 30, ADD 31, CNT 32, MUX 33, HEXD 34, ROM32 35, RAM32 36, SCREEN 37, KEY 40.
+
+Gates: two inputs on pins 0 and 1, output on pin 2.  NOT: input on pin 0, output on pin 1.
+   An UNWIRED INPUT READS 0, so NOT of an unwired input is a constant 1 (the console uses one).
+
+DFF (flip-flop): D = pin 0, CLK = pin 1, Q = pin 2. Samples D on the RISING edge of its clock pin.
+   There is no reset pin: if you need one, gate it into D.
+
+The next parts come in widths of 8, 16 or 32 bits (the part's "val"; 0 means 8). Below, w is the width.
+
+REG (register):   D0..D(w-1) = pins 0..w-1, CLK = pin w, HOLD = pin w+1 (LOW loads, HIGH holds),
+                  Q outputs start at pin w+2 (pins 10..17 for w = 8; 18..33 for w = 16).
+ADD (adder):      A = pins 0..w-1, B = pins w..2w-1, CIN = pin 2w, then the sum S bits from pin 2w+1,
+                  then the carry out COUT (pin 3w+1; pin 25 for w = 8, pin 49 for w = 16).
+                  Subtract a - b by wiring A = a, B = NOT b (one NOT gate per bit) and CIN = 1.
+CNT (counter):    D = pins 0..w-1, CLK = pin w, LOAD = pin w+1, RST = pin w+2, outputs from pin w+3
+                  (pins 11..18 for w = 8; 19..34 for w = 16). On a rising clock edge it counts up;
+                  LOAD takes D instead; RST (synchronous, wins over LOAD) clears it. It cannot hold.
+MUX (2 to 1):     A = pins 0..w-1, B = pins w..2w-1, SEL = pin 2w, outputs Y from pin 2w+1.
+                  SEL low gives A, high gives B.
+HEXD:             inputs D0.. (w bits, shown as hex digits). A display only.
+ROM32:            A0..A14 = pins 0..14, data Q0..Q7 = pins 15..22. 32768 bytes. Unlabelled, it holds
+                  the project's .bin file (projects/<name>.bin) from address 0.
+RAM32:            A0..A14 = pins 0..14, D0..D7 = pins 15..22, Q0..Q7 = pins 23..30, WE = pin 31.
+                  A RISING edge on WE writes D into the address. Read is always on (combinational).
+                  With a program name (label, key L) it is KEPT between runs: see section 8 (tables).
+SCREEN:           X0..X5 = pins 0..5, Y0..Y5 = pins 6..11, C0, C1 = pins 12, 13 (the shade 0 to 3),
+                  WE = pin 14. A rising edge on WE paints pixel (X, Y) with shade C. 64 x 64 pixels.
+KEY:              a button on the board (Right, Left, Down, Up on the console).
+
+Sizes matter for layout (see section 6): a gate or flip-flop is 56 x 44 units, a block is 88 wide and
+   2 x (10 + 6 x rows) tall, where rows is its number of pins on the longer side.
+
+
+3. HOW THE SIMULATOR BEHAVES
+----------------------------
+These rules decided every design decision. Learn them first.
+
+ a) Clocked parts (DFF, REG, CNT, RAM32 writes) sample all their inputs FIRST and update together
+    at a rising clock edge. So registers can swap values, and a counter's old value is what other
+    parts see at the edge. This is ordinary synchronous logic.
+
+ b) Everything between flip-flops (gates, adders, multiplexers, ROM reads, RAM reads) is
+    COMBINATIONAL: it settles instantly after any change. There is no delay to design around, but
+    also no hazard-free guarantee on real hardware, so write it like you would for hardware.
+
+ c) A clock can be DERIVED (the output of a gate or flip-flop can clock another part). The simulator
+    handles the edge in the next settle pass (up to 8 passes). Ripple counters and divided clocks
+    work. Do not rely on two derived clocks being ordered against each other.
+
+ d) AVOID GLITCHES ON CLOCKS. A clock made by AND-ing the main clock with a signal that changes just
+    after the clock edge can produce a short false pulse. The console never gates the clock. It
+    (i) uses enable inputs (REG HOLD), or (ii) uses data gating (D = AND(enable, next)), or
+    (iii) makes WRITE pulses on the LOW half of the clock (AND with NOT clock), when every control
+    signal has settled. The screen's WE and RAM's WE are written this way.
+
+ e) Speed: the clock of the console is 3000 Hz (one instruction per clock), which gives about 25
+    frames a second with a loop of 120 instructions. Higher clocks work but the app has to keep up.
+    A program of 170 instructions per frame runs at about 17 frames a second at 3000 Hz.
+
+ f) Names and labels: a part can have an 8 character label (program name). A ROM32 with a label
+    reads projects/<name>.<label>.bin; one without reads projects/<name>.bin. A RAM32 with a label is
+    kept in projects/<name>.<label>.sav (this needs the simulator change of the console5 patch).
+
+
+4. A CPU FROM NOTHING, STEP BY STEP
+-----------------------------------
+This is the order that worked. Build it as a chip in the app (or in the generator) and check
+each step before the next.
+
+ Step 1. A sequencer.     CNT (w = 16) clocked by the board's clock. Its outputs feed the address pins
+                          A0.. of a ROM32. Put a HEXD on the counter to watch it. Put a few bytes
+                          in the .bin (see section 7) and see them come out on Q0..Q7.
+
+ Step 2. Control lines.   THE KEY IDEA of this CPU: there is no decoder. Each bit of the instruction is
+                          a WIRE that does one thing ("add", "plot", "jump", ...). That is called
+                          horizontal microcode. A ROM32 gives 8 bits; four ROM32 parts side by side
+                          (all reading the same .bin at different offsets, called LANES) give 32 bits:
+                          opcode, extra, argument, condition.
+
+ Step 3. A register and an adder.  REG + ADD + MUX: the register's output goes to the adder's A input,
+                          the instruction's argument goes to B, the sum goes back to the register's
+                          D. HOLD is driven by NOT(the control line), so the register loads only on
+                          an instruction that says "add". A MUX in front of A with B = 0 gives LOAD
+                          (the console's LD).
+
+ Step 4. A condition.     An instruction should be able to run only IF something is true (a button is
+                          held, two numbers are equal, ...). The console makes a RUN signal:
+                          run = no condition bit set, OR any chosen condition true (XORed with a
+                          "not" bit). Every control line is AND-ed with RUN. See section 5.
+
+ Step 5. A jump.          The program counter is a CNT with LOAD: LOAD = AND(jump line, RUN); the
+                          data inputs D come from the instruction's argument. Note that the jump
+                          target is only the argument's 8 bits (0 to 255); the rest of the PC loads 0.
+
+ Step 6. Input and output. Buttons go through flip-flops that copy them once per frame (a "latch"),
+                          so every instruction in a frame sees the same buttons. Output: the registers
+                          drive the screen's X and Y, an instruction bit drives WE (through NOT clock,
+                          rule 3d), two bits of the instruction drive the shade C0, C1.
+
+ Step 7. Several sprites. A register file: N registers for X and N for Y, a decoder from a SELECT register
+                          turns on one register's HOLD line, a multiplexer tree gives the selected
+                          one to the adder and to the screen. (Section 5.)
+
+When it works, write the generator for it (section 6) so that changing a number does not mean redrawing
+700 parts.
+
+
+5. THE CONSOLE CPU: HOW IT WORKS
+--------------------------------
+Pins of the chip: inputs CLK, R, L, D, U; outputs X0..X5, Y0..Y5, C0, C1, WE (the screen).
+This is the CPU of console2 to console7. The levels:
+
+  console   dodge a patrolling mob            console2  mobs that patrol, a bouncing dot
+  console3  one chaser                         console4  four chasers with different rules, a frame counter
+  console5  a kept table of the ten best runs  console6  the time and the table drawn on the screen
+  console7  chasers that speed up, Pinky aims ahead
+
+THE INSTRUCTION (4 bytes, one per lane):
+  opcode   one bit per kind of instruction: 0x80 SEL (choose a sprite), 0x40 LATCH (copy the buttons),
+           0x10 SETF / TOG (write a flag), and bits for JUMP, PLOT (draw a pixel), LD (load) and
+           the two ADDs (X and Y). The exact values are in BASE in console-tools/program2.py.
+  ext      bit 7 toggle, bits 6:5 the flag number, bit 4 the axis (0 X, 1 Y), bit 3 NOT (invert the
+           condition), bit 2 the sign or value, bits 1:0 the shade of a drawn pixel.
+  arg      the number (the amount to add, the jump target, the sprite to select).
+  cond     the condition byte. Several bits set means ANY of them. None set means always.
+             bit 0 BTN    a button is held (the ext axis and sign say which one)
+             bit 1 HIT    the selected sprite touches the player (within 2 pixels on both axes)
+             bit 2 FLAG   a flag of the selected sprite is set (ext bits 6:5 say which of 4)
+             bit 3 EQ     the selected sprite's X or Y plus arg is zero
+             bit 4 FEQ    like EQ for a flag-chosen axis
+             bit 5 CHASE  the player is in this direction from the selected sprite (X first, or with
+                          ext bit 5 Y first, only one axis at a time)
+             bit 6 NEAR   the player is within 8 pixels on both axes
+             bit 7 RANDOM this frame's random direction is the one named by ext axis and sign
+
+SPRITES: slot 0 is the player, slots 1 to 4 the chasers. Each slot has an 8 bit X and Y register and
+four flags (flip-flops). Only the low 6 bits of a coordinate reach the screen, so the screen wraps.
+SEL chooses the slot that every other instruction works on. (The select register is 3 bits wide on
+levels 4 and up, so there are 8 slots; slots 5, 6 and 7 have NO registers, which is used on purpose:
+see "signals as flags" in section 8.)
+
+DRAWING: a sprite is drawn with a run of PUT instructions: move the selected sprite's X or Y by a step
+and plot a pixel at its position with a shade. A shade of 0 rubs it out. So a frame is: LATCH, move the
+player, then for each chaser: rub out, move, draw, test for a hit.
+
+THE HIT TEST: two adders compute (player - selected) on X and on Y; HIT is true when both differences
+are within 2. The same differences give CHASE and NEAR.
+
+THE PROGRAM LOOP (console4 and up):
+      start:  JUMP hit                    (the hit routine also draws the first screen)
+      loop:   LATCH
+              SEL 0 ... the player's four direction blocks
+              per chaser:  SEL, [skip test], rub out, move, draw, JUMP_HIT hit
+              JUMP loop
+      hit:    rub everything out, show the table, put everyone at their start, JUMP loop
+  A jump target is one byte, so every label must be below 256. The code after the last label can be longer.
+
+
+6. MAKING A CHIP: THE .CHIP FILE, THE FACE, THE GENERATOR
+---------------------------------------------------------
+THE GENERATOR (console-tools/gen.py, gen2.py):
+   c = B()                         a builder
+   c.add(name, kind, x, y, val, cid, l0, l1)    adds a part; val = width (or 0); l0, l1 = a packed label
+   c.w(a, a_pin, b, b_pin)         a wire from part a's pin to part b's pin (by name)
+   gen2.py wraps that in helpers:  gate(kind, a, b, g=group), tree(OR, list, group), wire(src, dst),
+   a "ref" is (part name, pin).
+
+ The order parts are added in decides their INDEX, and indexes are stored in the face (which readouts
+ show) and in wires. Do not reorder parts of an existing level, or its chip changes.
+
+THE FACE: a chip's face is its picture on the board: pins on the left and right edges, an outline, a
+title, and READOUTS ("spots": a HEXD inside the chip can be shown on the face at a given place,
+like the X, Y and T numbers). The face is stored in the chip: pins in order, shapes (outline, text),
+spots [part index, x, y]. The console's face was scaled by hand once; gen2.py keeps it as it is for
+levels 2 and 3 (--chip copies it) and generates it for level 4 and up. The face size is fixed by the
+pins (160 units apart inside, 24 on the face, scale 0.15).
+
+LAYOUT: the generator must place every part. Level 4 and 5 use fixed positions and rows of gates
+(80 x 60 or 70 x 56 apart). Level 6 and 7 have 700 parts, so a PACKER places the gates in every free
+cell of a 64 x 52 grid (the right side first), group after group. To know the groups' sizes chip()
+runs TWICE: the first pass counts the gates per group (and records where the big parts are), the
+second places them. A FIT CHECK at the end asserts that every part is inside the face and no two
+parts touch (6 units apart). If it fails, move the big part or give it room.
+
+FILES THAT COME OUT:
+   chips/consoleN.gamecpu.chip       the chip (JSON: parts, wires, face, art)
+   examples/consoleN.omni            the board: clock, buttons, the chip as a sub-part, the screen
+   examples/consoleN.asm / .bin      the program, as text and assembled
+   examples/consoleN.md              what the level is (written by hand)
+
+   python gen2.py            writes the examples, and a chip only if its file is MISSING
+   python gen2.py --chip     writes every chip again (levels 2 and 3 keep their face)
+   FORGETTING --chip IS THE #1 MISTAKE: you test the old chip.
+
+   Because chips/ is in .gitignore, each level needs "!chips/consoleN.*.chip" added.
+
+
+7. WRITING PROGRAMS: THE ASSEMBLER
+----------------------------------
+The app has a generic assembler (src/code/asm.oms). The .asm file begins with .op lines that define
+the instruction set (a name and a bit pattern with letters for the arguments), and a .lanes line that
+says how the four bytes of an instruction spread over the .bin. Then come the instructions:
+
+      LABEL:   NAME   arg, arg        ; comment
+
+ The program is made by console-tools/program2.py, which also has the helpers: DIAMOND and ring shapes,
+ best() (the shortest path that draws a shape), mob_draw(), and the level programs (program4,
+ hit6). Edit the Python, not the .asm; run gen2.py to get a new .asm and .bin.
+ The app re-assembles the .asm into the .bin each time you press Run, so the .bin you copy is only a
+ backup: whatever the program needs must be in the .asm.
+
+ Limits to remember:
+   - a jump target is 0 to 255 (one byte);
+   - at most 64 distinct .op names per program (the generator asserts this);
+   - numbers cannot be negative here: 255 is -1 and 254 is -2;
+   - instructions are numbered from 0, one per clock; the flat .bin address of instruction i's opcode
+     is i, the other lanes are 8192, 16384 and 24576 further (see the .lanes line).
+
+ DATA IN THE PROGRAM: ".byte 1, 2, 3 ..." puts raw bytes at the flat address equal to the instruction
+ counter and counts up one per byte. After the last instruction that is just "the next free flat
+ addresses". Pad with zeros up to a round number (512, 1024) and put a table there. A ROM32 whose
+ address pins are wired to constants reads it. console6 keeps the text layout (at 512) and the font
+ (at 1024) like that. The CPU never reaches that area because the program ends with a jump.
+
+
+8. RECIPES
+----------
+These are the patterns the console levels are made of. Each is cheap and was used more than once.
+
+ DECODING WITHOUT A DECODER
+   One bit of the instruction = one control line. To save bits, share them (the ext bits mean different
+   things for different instructions). Control lines are AND-ed with RUN so a skipped instruction
+   does nothing.
+
+ CONDITIONS
+   cond bits are ORed; "none set" is "always"; the ext NOT bit inverts the result. That gives
+   "if", "if not", and "if any of". An instruction has ONE condition, so "chase only when far" is done
+   with a conditional JUMP over the chase steps, not with two conditions.
+
+ SIGNALS AS FLAGS (reading anything from the program)
+   The program can only test flags of the selected sprite. To let it test any signal, give an unused
+   sprite slot (5, 6 or 7, which have no registers) flags that are wired to the signal instead of a
+   flip-flop: the flag read multiplexer gets one more term, AND(decode(slot), flag number, signal).
+   The program does "SEL 6" and "JUMP_F 0, label" and the jump depends on the signal. Used for:
+   the menu has been up long enough, the wipe is finished, "skip this frame" for each pair of chasers.
+   Remember to "SEL m" again before an instruction that must act on sprite m (the hit test does).
+
+ SPEED
+   Use a small frame counter (2 flip-flops, one step per LATCH) and gate it with the time:
+   "half speed" skips when the low bit is 0, "three of four" skips when both bits are 1.
+
+ RANDOM NUMBERS
+   An 8-bit LFSR: 8 flip-flops shifting once per frame (clock = the LATCH opcode bit) with an XNOR of
+   bits 7, 5, 4 and 3 as feedback (XNOR so that all zeros is not a dead state). Two bits give a direction.
+
+ COUNTING TIME
+   A divider of HZ/10 clocks gives a tick every tenth of a second (CNT w=16, reset by an equal test on
+   its low bits). A BCD digit is 4 flip-flops: is9 = AND(bit0, bit3); on a carry in, the digit goes 0..9
+   and back to 0 and passes a carry on; 15 gates a digit. Reset by gating D with NOT(reset). A BCD number
+   compares like a binary one, so a table of times can use a plain binary compare.
+
+ A TABLE OF BEST SCORES (insertion by swapping)
+   Two RAM32 parts (high and low byte). S = the new score in a register; for each entry T in order:
+   if S > T then write S into the entry and S = the old T. Two clocks per entry: (1) T <- RAM; (2) on
+   the low half of the clock write S if S > T, and at the next edge S <- T. Compare with ONE adder:
+   T + NOT(S) + 1 has no carry out exactly when S > T. A DFF 'go' starts it. Name the RAMs (labels) and
+   the simulator keeps them in files, so the table lives between sessions.
+
+ SHARING THE SCREEN (arbitration)
+   The screen has one set of X, Y, C, WE pins. Put a MUX (w = 16) in front: the program's pixel, or a
+   second source's pixel. The second source (a blitter) writes only in clocks when the program is not
+   plotting (select = NOT plot), and WE = the clock itself, written in the low half. Nothing else changes.
+
+ TEXT ON THE SCREEN (a blitter)
+   Counters for the pixel (5 bits: 2 for the column, 3 for the row) and the cell (7 bits), a LAYOUT
+   ROM (position and source of each cell) and a FONT ROM (a byte per glyph row). Each clock that is free:
+   read the glyph row, pick the column's bit, write it with shade 3 or 0, step the pixel counter; at the
+   end of a cell step the cell counter. The source can be a constant, a digit of the time, or a digit of
+   a table entry (nibble select with a 2:1 byte mux and a 2:1 nibble mux). Do not write the blank margin of
+   a cell, or it erases sprites that pass under the text. To wipe the text later, draw the cells as blanks.
+
+ RESET AND FREEZE SIGNALS
+   A "player flag" (a flip-flop of sprite 0 that the program sets with SETF1 and clears with SETF0) is a
+   cheap way to give the program a switch into the hardware: restart the time, put the run in the table,
+   show the menu, wipe.
+
+ AIMING AHEAD
+   Add a constant to the player-minus-chaser difference: an 8-bit adder with the offset (+8 = 00001000,
+   -8 = 11111000) built from the held buttons and a "this chaser" decode. Keep the real difference for
+   the hit and NEAR tests.
+
+
+9. TESTING WITHOUT THE APP
+--------------------------
+console-tools/sim.py is a Python model of the simulator. Use it like this:
+
+   from sim import Sim, ROOT
+   s = Sim(json.load(open(ROOT + '/examples/console6.omni')), ROOT + '/examples/console6.bin', kept={})
+   s.run(1.0, 0.0005)        # simulate one second in steps of half a millisecond
+   s.tick(1)                 # one clock
+   s.dots()                  # the lit screen pixels: (x, y, shade)
+   s.state(1, part_index)    # a flip-flop, register or counter inside the chip (index from the generator)
+   s.rdbus(block['dn'])      # a hex display's value; the program counter is the first HEXD
+   s.keys = {262: 1}         # hold a key (262 right, 263 left, 264 down, 265 up)
+
+Things worth checking on every new level: the picture at the start of a frame has the expected
+number of pixels (a ring is 8, the player 5); a sequence of deaths puts correct entries in the table;
+the generator's fit check passes; the program's labels are below 256. The Python model keeps RAM32 in a
+dictionary ("kept") the way the app keeps it in files.
+
+The model is not the app. It does not check timing in real hardware terms, and a stale chip file will
+run in it exactly as in the app (see pitfall 1).
+
+
+10. PITFALLS WE HIT
+-------------------
+ 1. gen2.py without --chip does not rewrite an existing chip: tests then run an old chip.
+ 2. Reordering parts changes every index: face readouts point at the wrong part.
+ 3. A jump target above 255 silently becomes wrong; the assembler checks, but plan the layout.
+ 4. Data after the program must be padded to the address your ROM wires expect, and the CPU must never
+    run into it.
+ 5. A gated clock can glitch (rule 3d). Use HOLD, data gating, or the low-phase pulse.
+ 6. A register with no reset: gate D, or load a constant.
+ 7. Overlapping parts: the fit check catches it (6 units gap).
+ 8. A second reader of a RAM: its Q follows the shared address, so two users must not read in the same
+    clock (a priority: the table insert gets the address while it is busy, the blitter otherwise).
+ 9. A chaser that is skipped must still be hit-tested, and the hit test acts on the SELECTED sprite.
+10. Frame length is not constant (skipped chasers shorten a frame), so time must come from the clock,
+    never from counting frames.
+11. Sprites on top of text and text on top of sprites erase each other until the next refresh; keep
+    the text away from where sprites start, and do not write blank margins.
+12. When the clock part's frequency changes, constants derived from it (HZ in gen2.py) must change.
+13. A label on a RAM32 (needed to keep it) is also what the file name is made of; two projects with the
+    same name share the file.
+
+
+11. WORKFLOW FOR A NEW LEVEL
+----------------------------
+   1. Decide what the level adds and where in the circuit it goes (a new condition bit? a new flag?
+      a new part?). Prefer ideas that reuse what exists (section 8).
+   2. Edit console-tools/gen2.py (hardware) and program2.py (program). Guard new things with a level test
+      (for example rules = level >= 7) so that earlier levels do not change.
+   3. python gen2.py --chip. Check that earlier levels are byte for byte the same (cmp the .chip files
+      and .bin files before and after).
+   4. Run the checks of section 9.
+   5. Write examples/consoleN.md and the notes for CERQUTS_HANDOFF.txt and GAPS.md.
+   6. Add "!chips/consoleN.*.chip" to .gitignore.
+   7. Make a patch (git diff) and apply it in the real repo; run the app; look at it.
+   8. Tell the next person (or session) what was NOT tested.
+
+   To use a level in the app: copy "consoleN" from the home screen and press Run. The chips are looked
+   up by name ("consoleN.gamecpu"), so the file in chips/ must exist.
+
+
+12. IDEAS THAT ARE NOT BUILT YET
+--------------------------------
+ - Event sounds and music. The buzzer part follows a chip output pin and plays a square wave of the
+   measured frequency (20 Hz to 20 kHz). With the 3000 Hz clock a tone is at most 1500 Hz and the notes
+   come in coarse steps, so a small separate SOUND CHIP with its own faster clock (a divider for the pitch,
+   a note sequencer reading data from the .bin like the font) is the plan. The game chip would get a
+   few extra output pins, or the program raises flags the sound chip reads.
+ - Colour (more shades), a larger screen, scrolling.
+ - Pellets to collect (a second reason to move), obstacles, lives.
+ - A real stack and subroutines, so that programs get shorter. Today the program repeats the code
+   for drawing each shape; a CALL and RETURN would save about a third of the instructions.
+ - Jump targets above 255 (a 16 bit argument).
+
+
+WHERE TO LOOK IN THE REPO
+-------------------------
+   README.md                      the app, tabs, keys
+   CERQUTS_HANDOFF.txt            the long notes (read the Console section)
+   GAPS.md                        what is not done or not checked
+   examples/console*.md           one page for each level
+   console-tools/gen.py           the builder (B), pack(), part kind numbers
+   console-tools/gen2.py          the chip generator for levels 2 to 7
+   console-tools/program2.py      the instruction set, shapes, programs, font and text layout
+   console-tools/sim.py           the Python model
+   src/sim/logic.oms              the simulator's logic (parts, edges, RAM keeping)
+   src/code/asm.oms               the assembler of the app
+   src/board/geometry.oms         pin names of every part
+   src/devices/buzzer.oms         the buzzer's sound

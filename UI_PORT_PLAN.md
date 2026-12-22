@@ -1,6 +1,6 @@
 # cerqts: move the UI onto `standard/1/Ui`
 
-Status: **phases 1 and 2 done and running. Phase 3 written, not compiled.** Next step: build phase 3, report errors, then phase 4 (inspector, draw mode with a swatch row of plain Ui buttons, inside-view pills). See the "as written" sections.
+Status: **phases 1 and 2 done and running. Phases 3 and 4 written, not compiled.** Next step: build, report errors (phase 3 first, they are independent of phase 4 except in `work.oms`), then walk the "things to check" lists. After that only the canvas prompts and tips are left (see "Still canvas after phase 4").
 Repo: https://github.com/omogiscript/cerqts (cloned, last commit seen: `96ecf0e exposed`).
 Put this file in the repo root so the next chat can start from it.
 
@@ -157,6 +157,33 @@ Things to check on the first run (unverified):
 3. Empty paragraphs (`paragraph("")`) accept `setText` later (also used by the help dialog from phase 2).
 4. Ctrl+B and clicks on the editor still work with the Ui panels over the window edges.
 
+## Phase 4 as written (not compiled)
+
+New: `app/work_panels.oms` (a fragment of `struct Work`, pulled in with `include "work_panels.oms"` like the App and Board fragments: `buildPanels`, `resetPanels`, `syncPanels` / `syncInspector` / `syncProps` / `syncDraw` / `syncPills`, `runPanels`, `wheelInspector`, `overlay`).
+Changed: `app/work.oms` (constants `V_INS..V_LAST`, `PROWS`, fields, the includes, imports `Io M F Ch`), `app/theme.oms` (`.sbtn .pval .pex .pdef .insp .ihead .ibar .ibody .iprops .prow .plab .pwide .punit .ph .faint .dpal .dw .dh .sw .pill .pillq`), `app/app.oms` (`work.overlay` after `work.run`), `board/inspector.oms` (panel, tabs, `smallButton` deleted; `inspCpu`, `inspSram`, `inspSp`, `sramToStack`, `sramRows()` from `sramVis`), `board/props.oms` (`propsView` / `propsChip` replaced by data methods `propsMode`, `propsNameText`, `propsValueText`, `propsRowExposed`, `propsRowSet`, `propsRowPress`, `propsRowDef`, `propsNamePress`), `board/draw_tools.oms` (`artPalette` replaced by `artToolSet`, `artFillFlip`, `artColorSet`, `artRadNext`, `artLwNext`, `artDelete`, `artCopy`, `artShownRad/Lw`, `artHints`), `board/controls.oms`, `board/panels.oms`, `board/frame.oms`, `board/widgets.oms` (`button` / `buttonC` deleted), `board/board.oms` (`sramVis`).
+
+- **Inspector**: fixed Ui panel on the right (`.insp`: top 96, right 8, bottom 120, width 320). Header row: title and the CPU / SRAM / Props buttons. SRAM tab, with a chip running: a row with Start / Stack. `iBody` is an empty column that takes the rest: after `ui.frame()` `Work.overlay` reads `iBody.box` and calls `Board.inspCpu` / `inspSram` (and `inspSp` into the Start / Stack row), so the register, SRAM and pin text stay canvas but sit inside the panel. Text that would run past the bottom edge is left out (`itext`).
+- **Props tab**: all Ui. Title and up to three hint lines (set when the mode changes), a name button (a wheel only), 16 pooled rows (label, value button, unit, `ex`, `def`), and the board's note. A value button shows the typed text with a trailing `_` while it is being typed (typing itself is still `TYPE_PHYS` / `TYPE_LABEL` in the board). Row texts are cached, so only a change restyles.
+- **Mouse and wheel**: the board's `mx > 130 && my > 48` and `overInspect` are gone; `uiMouse` does it all (the inspector, both palettes and the pills are Ui nodes). The wheel over the SRAM view scrolls its rows (`Work.wheelInspector`, before `ui.frame()`); the rows that fit come from the body height (`Board.sramVis`, set each frame by `overlay`).
+- **Draw mode palette**: a second left panel (`.palette .dpal`, scrolls when the window is short, which the canvas one could not). Move / Rectangle / Line / Circle / Text (the chosen one blue), Outline / Solid, a swatch row of 16 plain Ui buttons (`.sw`, 24x22, the fill colour set inline from `F.shapeColor`, white edge on the chosen one), Corner, Line, Delete / Copy, Show / Hide on face (only when a showable part is selected), Snap, Done. What each button does is in `draw_tools.oms`, unchanged in effect. The two help lines stay canvas, now at y 104 / 120 (the tab strip covers 72..98).
+- **Pills**: one fixed row (`?`, Look inside, See through / Make solid) that follows the selected part; `Work.syncPills` rewrites its `left` / `top` only when the spot changed (never above y 50, under the title bar). Their mouse code in `Board.input` is gone; the keys H, Enter and V stay. Hidden while a dialog is open.
+- **Inside view**: nothing left to move (its toolbar went into the title bar in phase 1); `inside.oms` is untouched.
+
+Behaviour changes: the inspector's bottom edge follows the window (120 px up) instead of a fixed 524 px, and the panel is opaque; it is hidden while a dialog is open; the pills never go under the title bar; every button now acts on release, not on press; draw-mode help lines moved down 12 px.
+
+Things to check on the first run (unverified):
+1. `include "work_panels.oms"` inside `struct Work` resolves (same directory as `work.oms`); `Node.box` has float `x y w h`.
+2. Inspector: panel size, the three tab buttons on one line, CPU text starts just under the header and stays inside the panel; the SRAM tab shows rows to the bottom edge; the wheel scrolls them and does not zoom; Start / Stack work; "SP 0x..." sits at the left of the Start / Stack row.
+3. Props: row widths fit in 300 px (a chip's rows use the wide label and no unit label); typing in a value works (click, type, Enter; Esc or a click elsewhere cancels); `ex` turns blue, `def` appears only on a changed field.
+4. Draw palette: tool and swatch highlight follow the clicks and the selected shape; Corner / Line labels show the selected shape's value; the palette scrolls with the wheel in a short window; a click on it does not draw.
+5. Pills: appear beside the selected part, follow it while dragging and panning without flicker, `?` opens help, Look inside / See through work, a click on a pill does not select or drag the part under it.
+6. Swatch style strings (`background-color: #RRGGBB; border: 2px solid #FFFFFF;`) override the button defaults; `snprintf` with `%06X` and `(u32 >> 8) as int` compiles.
+7. `let ex: Ch.Exposed;` (about 800 bytes) as a local in `syncProps` / `propsMode`, read only in mode 2.
+
+## Still canvas after phase 4
+
+Grid, parts, wires, buses, scope, serial text, hint lines, warnings, the register / SRAM / pin text in the inspector, tooltips (part, pin, palette), and the typing prompt (`TYPE_VALUE`, `TYPE_LABEL`, `TYPE_SHAPE`, `TYPE_TAB`, `TYPE_SERIAL`; see "Open decision"). `near()` is the only function left in `board/widgets.oms`.
+
 ## Design
 
 ### One Ui per screen, destroyed on leaving
@@ -205,7 +232,7 @@ Like `Home` today. Keeps within the 256-widget cap and clears leftover widgets.
 3. **Code view.** Toolbar (Reload, Open in editor, Build/Install), file list, build output panel as Ui. Editor body stays textkit. Replace `dragL/dragR` bookkeeping with the title bar content row.
 4. **Inspector and draw mode.** Inspector panel chrome and tabs (CPU / SRAM / Props, Start / Stack) as Ui; register/SRAM/pin text stays canvas drawn into the body node's rectangle. Draw-mode palette. Inside-view toolbar. "?" / Look inside / See through pills. Then delete `button`/`buttonC` from `board/widgets.oms`.
 
-Each phase should leave the app buildable. Files I have not read yet and will need for phases 2-4: `board/keys.oms`, `mouse.oms`, `props.oms`, `inside.oms`, `draw_tools.oms`, `make_chip.oms`, `see_through.oms`, `app/projects.oms`.
+Phases 1-4 are all written. Each phase should leave the app buildable. Files I have not read yet and will need for phases 2-4: `board/keys.oms`, `mouse.oms`, `props.oms`, `inside.oms`, `draw_tools.oms`, `make_chip.oms`, `see_through.oms`, `app/projects.oms`.
 
 ## Library work (fix in `standard/1/Ui`, do not work around)
 
@@ -216,8 +243,10 @@ Expected to need changes (confirm by running):
 - ~~Widgets not clipped in scroll areas / 256 widget cap~~: no longer a blocker, since buttons are boxes. Revisit only if value/name prompts move to a Ui `input`.
 - `setText` / `setStyle` / `setAttr` should be no-ops when the value is unchanged (avoids per-frame restyle).
 - No `:not()` / `:nth-child()` (use classes for now; list for later).
-- Screen rectangle helper for canvas-in-panel drawing: `scrollOffX/Y(n)` already exist in `Events.oms`; add `Node.screenRect()` (or export them) so cerqts need not repeat the maths.
+- Screen rectangle helper for canvas-in-panel drawing: `scrollOffX/Y(n)` already exist in `Events.oms`; add `Node.screenRect()` (or export them) so cerqts need not repeat the maths. Phase 4 reads `node.box` directly, which is right only because the panels are fixed children of the non-scrolling root; use the helper as soon as a canvas view sits in a scrolling node.
 - `TitleBar.content` forces `flex-wrap: wrap` + `overflow: hidden`: add a `bar.setWrap(false)` or similar.
+- Moving a fixed node (the pills follow a part) rewrites its style and so restyles the whole tree each frame while the part moves: add a layout-only `node.setPos(left, top)`.
+- CSS colours: only 6-digit `#RRGGBB` is used so far (the inspector lost the old 4 % transparency); check whether `#RRGGBBAA` parses.
 - Box buttons take focus on click, then Enter/Space re-click them: skip focus for buttons or add `node.noFocus`.
 - `Ui.frame()` always calls `win.setCursor`: expose a flag so apps can own the cursor.
 - An open modal blocks the title bar (drag and caption buttons): let `TitleBar` hit-test outside the modal.
@@ -230,7 +259,7 @@ Value / pin-name / serial / tab-name prompts: move to a small Ui panel with a re
 
 ## To resume in a new chat
 
-1. Clone `https://github.com/omogiscript/cerqts`.
+1. Clone `https://github.com/omogiscript/cerqts`. Changes can also arrive as a `git apply`-able patch (phase 4 did).
 2. The reference above replaces re-reading most library files. No more library files are needed up front; send `Ui/Layout/Block.oms` and the `Css` files only if a layout or CSS bug shows up.
 3. Say: "continue UI_PORT_PLAN.md at phase N".
 4. Nothing can be compiled in the chat sandbox: build and report compile errors back, and name any library file that needs a fix.

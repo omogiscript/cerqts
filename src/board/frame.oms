@@ -11,7 +11,7 @@
         if (dt > 50000000) { dt = 50000000; }
         this.prepare();
         let tPrep: i64 = Time.monotonicNs() as i64;
-        this.boundKeys(win);
+        if (!this.addOpen) { this.boundKeys(win); }
         this.rig.tick(dt, &this.flat, &this.flatW);
         let tSim: i64 = Time.monotonicNs() as i64;
         if (this.insideOpen) { this.insideFrame(win, pen); return; }
@@ -22,14 +22,14 @@
         // thousand of them and they never merge into a smear
         let g: float = 16.0 * z;                               // 2.54 mm, the pin pitch
         while (g < 20.0) { g = g * 2.0; }
-        let gn: int = ((this.panX - 130.0) / g) as int;
+        let gn: int = ((this.panX - LEFT_W) / g) as int;
         let gx: float = this.panX - (gn as float) * g;         // the dot column at or after the workspace's left edge
-        while (gx < 130.0) { gx = gx + g; }
-        while (gx >= 130.0 + g) { gx = gx - g; }
-        let gm: int = ((this.panY - 48.0) / g) as int;
+        while (gx < LEFT_W) { gx = gx + g; }
+        while (gx >= LEFT_W + g) { gx = gx - g; }
+        let gm: int = ((this.panY - TOP_H) / g) as int;
         let gy: float = this.panY - (gm as float) * g;
-        while (gy < 48.0) { gy = gy + g; }
-        while (gy >= 48.0 + g) { gy = gy - g; }
+        while (gy < TOP_H) { gy = gy + g; }
+        while (gy >= TOP_H + g) { gy = gy - g; }
         let gw: float = win.width() as float;
         let gh: float = win.height() as float;
         for (let xx: float = gx; xx < gw; xx = xx + g) {
@@ -333,7 +333,6 @@
         }
 
         this.panels(win, pen);
-        if (this.inspecting && !this.helpOpen) { this.inspector(win, pen); }
         if (this.profile) { this.timing(pen, frameMs, now, tPrep, tSim, tParts, tWires); }
     }
 
@@ -351,18 +350,18 @@
         Io.snprintf(&t as char*, 160, "frame %.1f ms   cpu %.1f   prepare %.1f   simulate %.1f   parts %.1f   wires %.1f   |   %d vertices, %d draw commands",
                     this.pfFrame as double, this.pfCpu as double, this.pfPrep as double, this.pfSim as double, this.pfParts as double, this.pfWires as double,
                     pen.vcount as int, pen.cmds.len as int);
-        pen.fillRect(136.0, 100.0, pen.textWidth(&t as char*, 1.0) + 8.0, 22.0, 0x000000CC);
-        pen.text(140.0, 104.0, &t as char*, 0xFFE082FF);
+        pen.fillRect(LEFT_W + 6.0, 100.0, pen.textWidth(&t as char*, 1.0) + 8.0, 22.0, 0x000000CC);
+        pen.text(LEFT_W + 10.0, 104.0, &t as char*, 0xFFE082FF);
         this.pfBus = this.pfBus * 0.9 + (((this.accBus / 1000) as float) / 1000.0) * 0.1;
         this.pfRoute = this.pfRoute * 0.9 + (((this.accRoute / 1000) as float) / 1000.0) * 0.1;
         this.pfMiss = this.pfMiss * 0.9 + (this.accMiss as float) * 0.1;
         let u: char[120];
         Io.snprintf(&u as char*, 120, "wires phase: bus detection %.1f ms   routes recomputed %.0f (%.1f ms)", this.pfBus as double, this.pfMiss as double, this.pfRoute as double);
-        pen.fillRect(136.0, 124.0, pen.textWidth(&u as char*, 1.0) + 8.0, 22.0, 0x000000CC);
-        pen.text(140.0, 128.0, &u as char*, 0xFFE082FF);
+        pen.fillRect(LEFT_W + 6.0, 124.0, pen.textWidth(&u as char*, 1.0) + 8.0, 22.0, 0x000000CC);
+        pen.text(LEFT_W + 10.0, 128.0, &u as char*, 0xFFE082FF);
         let v: char[120];
         Io.snprintf(&v as char*, 120, "route cache, this frame: layout changed %d, wire not stored %d, geometry moved %d", this.accReset, this.accNotFound, this.accGeo);
-        pen.fillRect(136.0, 148.0, pen.textWidth(&v as char*, 1.0) + 8.0, 22.0, 0x000000CC);
-        pen.text(140.0, 152.0, &v as char*, 0xFFE082FF);
+        pen.fillRect(LEFT_W + 6.0, 148.0, pen.textWidth(&v as char*, 1.0) + 8.0, 22.0, 0x000000CC);
+        pen.text(LEFT_W + 10.0, 152.0, &v as char*, 0xFFE082FF);
     }
 

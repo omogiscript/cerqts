@@ -21,24 +21,12 @@
             if (win.keyPressed(256) || win.keyPressed(72)) { this.helpOpen = false; }
             return;
         }
+        if (this.addOpen) { return; }                // the Add part dialog takes the input: typing in its search box must not rotate, delete or run
         if (this.typing == TYPE_NONE) {
             if (this.hit(win, 72)) { this.openHelp(); return; }                          // H
-            if (win.mousePressed() && this.sel >= 0 && mx >= this.askX() && mx < this.askX() + 24.0 && my >= this.askY() && my < this.askY() + 24.0) {
-                this.openHelp();
-                return;
-            }
-            if (this.sel >= 0 && this.parts.data[this.sel].kind == M.SUB) {
-                let ix: float = this.askX() + 30.0;
-                let iy: float = this.askY();
-                if (this.hit(win, 257) || (win.mousePressed() && mx >= ix && mx < ix + 96.0 && my >= iy && my < iy + 24.0)) {
-                    this.openInside();
-                    return;
-                }
-                let vx: float = ix + 104.0;
-                if ((!win.ctrlDown() && this.hit(win, 86)) || (win.mousePressed() && mx >= vx && mx < vx + 96.0 && my >= iy && my < iy + 24.0)) {   // V
-                    this.toggleSee();
-                    return;
-                }
+            if (this.sel >= 0 && this.parts.data[this.sel].kind == M.SUB) {              // the pills beside the part are Ui (Work.syncPills); the keys stay here
+                if (this.hit(win, 257)) { this.openInside(); return; }
+                if (!win.ctrlDown() && this.hit(win, 86)) { this.toggleSee(); return; }  // V
             }
         }
         if ((win.rightDown() && !win.rightPressed()) || (this.panning && win.mouseDown())) {
@@ -48,12 +36,7 @@
         this.lastX = mx;
         this.lastY = my;
         let turn: float = win.wheelY();
-        if (turn != 0.0 && this.overInspect(mx, my, win.width() as float)) {     // the panel keeps the wheel
-            if (this.sramOpen) {
-                if (turn > 0.0) { this.scrollSram(win, this.sramRow - 3); }
-                else { this.scrollSram(win, this.sramRow + 3); }
-            }
-        } else if (turn != 0.0 && !this.uiMouse) {      // over the Ui (the palette list scrolls there) the wheel does not zoom
+        if (turn != 0.0 && !this.uiMouse) {      // over the Ui the wheel does not zoom (the palette list scrolls there, Work.wheelInspector scrolls the SRAM rows)
             let f: float = 1.1;
             if (turn < 0.0) { f = 1.0 / 1.1; }
             let z: float = this.zoom * f;
@@ -69,7 +52,7 @@
             if (!win.mousePressed()) { this.typeInput(win); return; }
             this.typing = TYPE_NONE;                                 // a click cancels, then acts as usual
         }
-        if (win.mousePressed() && mx > 130.0 && my > 48.0 && !this.uiMouse && !this.overInspect(mx, my, win.width() as float)) {
+        if (win.mousePressed() && mx > LEFT_W && my > TOP_H && !this.uiMouse) {
             this.busClick = win.ctrlDown();
             let taken: bool = false;
             if (this.drawMode && !this.probeMode) { taken = this.artPress(mx, my); }

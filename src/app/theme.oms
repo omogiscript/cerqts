@@ -1,5 +1,6 @@
 // src/app/theme.oms -- the style sheet every Ui screen shares (colours match the old canvas look).
 // Call apply() AFTER UI.TitleBar.init(): the .tb rules below override the bar's own 36 px defaults.
+// Left dock width 180 and the viewport toolbar (top 48, height 36) match LEFT_W / TOP_H in board/board.oms.
 // The root background is the caller's choice (setTheme): Home is opaque, the workspace is transparent so the canvas shows.
 module UI = import "standard/1/Ui.oms";
 
@@ -27,11 +28,19 @@ function apply(ui: UI.Ui*) => void {
     ui.addCss(".stop:hover { background-color: #CC4A4A; }");
     ui.addCss(".tab { background-color: #1E2230; color: #E8ECF8; border: 0px solid #1E2230; border-radius: 5px; height: 26px; line-height: 26px; box-sizing: border-box; padding: 0px 12px; }");
     ui.addCss(".tab:hover { background-color: #2B3148; }");
-    ui.addCss(".cat { background-color: #1E2230; color: #E8ECF8; border: 0px solid #1E2230; border-radius: 5px; width: 58px; height: 28px; line-height: 28px; box-sizing: border-box; padding: 0px; }");
+    ui.addCss(".cat { background-color: #1E2230; color: #E8ECF8; border: 0px solid #1E2230; border-radius: 5px; width: 82px; height: 28px; line-height: 28px; box-sizing: border-box; padding: 0px; }");
     ui.addCss(".cat:hover { background-color: #2B3148; }");
-    ui.addCss(".pal { width: 110px; height: 30px; line-height: 28px; text-align: left; overflow: hidden; white-space: nowrap; padding: 0px 8px; flex-shrink: 0; }");
+    ui.addCss(".pal { width: 164px; height: 30px; line-height: 28px; text-align: left; overflow: hidden; white-space: nowrap; padding: 0px 8px; flex-shrink: 0; }");
+    ui.addCss(".apal { width: 636px; height: 30px; line-height: 28px; text-align: left; padding: 0px 10px; flex-shrink: 0; background-color: #12141C; border: 0px solid #12141C; border-radius: 5px; }");
+    ui.addCss(".apal:hover { background-color: #1E2230; }");
     ui.addCss(".on { background-color: #3563D9; }");
     ui.addCss(".on:hover { background-color: #4B7BF2; }");
+
+    // title bar mode tabs (Circuit / Code) and the viewport toolbar under the title bar
+    ui.addCss(".mtab { background-color: #161923; color: #9A9AB0; border: 0px solid #161923; border-radius: 0px; height: 48px; line-height: 46px; padding: 0px 20px; flex-shrink: 0; }");
+    ui.addCss(".mtab:hover { background-color: #1E2230; color: #E8ECF8; }");
+    ui.addCss(".mtabon { background-color: #161923; color: #8FA8FF; border: 0px solid #161923; border-radius: 0px; height: 48px; line-height: 46px; padding: 0px 20px; flex-shrink: 0; font-weight: bold; }");
+    ui.addCss(".vbar { align-items: center; padding: 0px 10px; box-sizing: border-box; background-color: #161923; }");
 
     // text
     ui.addCss(".pname { color: #E8ECF8; margin: 0px 6px; white-space: nowrap; }");
@@ -41,7 +50,13 @@ function apply(ui: UI.Ui*) => void {
 
     // modal dialog
     ui.addCss(".dlg { background-color: #1A1D29; border: 1px solid #343A52; border-radius: 10px; padding: 24px; width: 460px; box-sizing: border-box; }");
-    ui.addCss(".palette { position: fixed; left: 0px; top: 48px; bottom: 0px; width: 130px; background-color: #12141C; padding: 8px 6px 0px 6px; box-sizing: border-box; }");
+    // Add part dialog (like Godot's Create New Node) and the dock's Add button
+    ui.addCss(".dadd { width: 700px; }");
+    ui.addCss(".alist { height: 280px; overflow: auto; background-color: #12141C; border: 1px solid #2A2F40; border-radius: 7px; padding: 4px; box-sizing: border-box; margin: 0px 0px 10px 0px; }");
+    ui.addCss(".adesc { height: 54px; overflow: hidden; }");
+    ui.addCss(".addb { width: 164px; text-align: left; padding: 0px 12px; }");
+    ui.addCss(".rec { margin: 8px 0px 0px 2px; }");
+    ui.addCss(".palette { position: fixed; left: 0px; top: 48px; bottom: 0px; width: 180px; background-color: #12141C; padding: 8px 6px 0px 6px; box-sizing: border-box; }");
     ui.addCss(".files { position: fixed; left: 8px; top: 56px; }");
     ui.addCss(".file { width: 140px; height: 32px; line-height: 30px; text-align: left; overflow: hidden; white-space: nowrap; padding: 0px 10px; flex-shrink: 0; }");
     ui.addCss(".out { position: fixed; left: 0px; right: 0px; bottom: 0px; height: 146px; background-color: #1B1D26; padding: 4px 16px 0px 16px; box-sizing: border-box; overflow: hidden; }");

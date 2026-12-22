@@ -21,6 +21,8 @@ module Time = import "standard/1/Time.oms";
 
 const MAX_PROJECTS: int = 64;
 const NAME_LEN: int = 48;
+const HOME_W: int = 1100;        // the project list is a small window, like Godot's project manager
+const HOME_H: int = 740;         // opening a project maximises it, going Home restores this size
 
 struct App {
     names: char[3072];           // MAX_PROJECTS * NAME_LEN
@@ -107,7 +109,7 @@ struct App {
 function run() => int {
     let canvas: C.Canvas;
     if (!canvas.init()) { return 1; }
-    let win: C.Win* = canvas.createWindow("cerqts", 1100, 740);
+    let win: C.Win* = canvas.createWindow("cerqts", HOME_W, HOME_H);
     if (win == nullptr) { return 2; }
     let pen: C.Pen2D* = win.context2d();
     win.setDecorated(false);
@@ -117,8 +119,14 @@ function run() => int {
     app.refresh();
     app.scanExamples();
 
+    let wasOpen: bool = false;
     while (canvas.frame()) {
         if (win.isOpen) {
+            if (app.isOpen != wasOpen) {                   // a project opened or closed: switch between the small and the full window
+                if (app.isOpen) { win.maximize(); }
+                else { win.restore(); win.setSize(HOME_W, HOME_H); }
+                wasOpen = app.isOpen;
+            }
             pen.fillRect(0.0, 0.0, win.width() as float, win.height() as float, 0x0E1016FF);
             if (app.isOpen) { app.workspace(win, pen); }
             else { app.home(win); }

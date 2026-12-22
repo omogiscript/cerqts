@@ -301,63 +301,65 @@
         }
     }
 
-    artPalette(win: C.Win*, pen: C.Pen2D*) => void {
-        for (let t: int = 0; t < 5; t = t + 1) {
-            let name: char* = "Move";
-            if (t == 1) { name = "Rectangle"; } if (t == 2) { name = "Line"; } if (t == 3) { name = "Circle"; } if (t == 4) { name = "Text"; }
-            let base: u32 = 0x1E2230FF;
-            if (this.artTool == t) { base = 0x3563D9FF; }
-            if (buttonC(win, pen, 10.0, 56.0 + (t as float) * 32.0, 110.0, name, base, 0x4B7BF2FF)) { this.artTool = t; if (t != 0) { this.artSel = -1; } }
-        }
-        let fillName: char* = "Outline";
-        if (this.artFill == 1) { fillName = "Solid"; }
-        let chosen: bool = this.artSel >= 0 && this.artSel < (this.art.shapes.len as int);
-        if (button(win, pen, 10.0, 224.0, 110.0, fillName)) {
-            this.artFill = 1 - this.artFill;
-            if (chosen) { this.snapshot(); this.art.shapes.data[this.artSel].fill = this.artFill; }
-        }
-        for (let c: int = 0; c < F.NCOLORS; c = c + 1) {
-            let x: float = 10.0 + ((c % 4) as float) * 28.0;
-            let y: float = 260.0 + ((c / 4) as float) * 26.0;
-            if (this.artColor == c) { pen.fillRoundRect(x - 2.0, y - 2.0, 28.0, 26.0, 5.0, 0xFFFFFFFF); }
-            pen.fillRoundRect(x, y, 24.0, 22.0, 4.0, F.shapeColor(c));
-            if (win.mousePressed() && win.mx >= x && win.mx < x + 24.0 && win.my >= y && win.my < y + 22.0) {
-                this.artColor = c;
-                if (chosen) { this.snapshot(); this.art.shapes.data[this.artSel].c = c; }
-            }
-        }
-        let shownRad: float = this.artRad;
-        let shownLw: float = this.artLw;
-        if (chosen) { shownRad = this.art.shapes.data[this.artSel].rad; shownLw = this.art.shapes.data[this.artSel].lw; }
-        let lab: char[24];
-        Io.snprintf(&lab as char*, 24, "Corner: %.0f", shownRad as double);
-        if (button(win, pen, 10.0, 368.0, 110.0, &lab as char*)) {
-            this.artRad = F.nextRad(shownRad);
-            if (chosen) { this.snapshot(); this.art.shapes.data[this.artSel].rad = this.artRad; }
-        }
-        Io.snprintf(&lab as char*, 24, "Line: %.0f", shownLw as double);
-        if (button(win, pen, 10.0, 404.0, 110.0, &lab as char*)) {
-            this.artLw = F.nextLw(shownLw);
-            if (chosen) { this.snapshot(); this.art.shapes.data[this.artSel].lw = this.artLw; }
-        }
-        if (button(win, pen, 10.0, 440.0, 53.0, "Delete") && chosen) { this.snapshot(); this.removeShape(this.artSel); }
-        if (button(win, pen, 67.0, 440.0, 53.0, "Copy") && chosen) {          // a copy one dot pitch (2.54 mm) to the right
+    // ---- the draw mode palette is Ui (app/work_panels.oms); what its buttons do is here ----
+    // is a shape selected: then the palette changes that shape as well as what the next ones are drawn with
+    artChosen() => bool { return this.artSel >= 0 && this.artSel < (this.art.shapes.len as int); }
+
+    // corner radius and line width shown on the palette: the selected shape's, else those of the next shapes
+    artShownRad() => float {
+        if (this.artChosen()) { return this.art.shapes.data[this.artSel].rad; }
+        return this.artRad;
+    }
+    artShownLw() => float {
+        if (this.artChosen()) { return this.art.shapes.data[this.artSel].lw; }
+        return this.artLw;
+    }
+
+    artToolSet(t: int) => void {
+        this.artTool = t;
+        if (t != 0) { this.artSel = -1; }
+    }
+
+    artFillFlip() => void {
+        this.artFill = 1 - this.artFill;
+        if (this.artChosen()) { this.snapshot(); this.art.shapes.data[this.artSel].fill = this.artFill; }
+    }
+
+    artColorSet(c: int) => void {
+        this.artColor = c;
+        if (this.artChosen()) { this.snapshot(); this.art.shapes.data[this.artSel].c = c; }
+    }
+
+    artRadNext() => void {
+        let shown: float = this.artShownRad();
+        this.artRad = F.nextRad(shown);
+        if (this.artChosen()) { this.snapshot(); this.art.shapes.data[this.artSel].rad = this.artRad; }
+    }
+
+    artLwNext() => void {
+        let shown: float = this.artShownLw();
+        this.artLw = F.nextLw(shown);
+        if (this.artChosen()) { this.snapshot(); this.art.shapes.data[this.artSel].lw = this.artLw; }
+    }
+
+    artDelete() => void {
+        if (this.artChosen()) { this.snapshot(); this.removeShape(this.artSel); }
+    }
+
+    // a copy one dot pitch (2.54 mm) to the right
+    artCopy() => void {
+        if (this.artChosen()) {
             this.snapshot();
             let q: F.Shape = this.art.shapes.data[this.artSel];
             q.x = q.x + 16.0;
             this.art.shapes.push(q);
             this.artSel = (this.art.shapes.len as int) - 1;
         }
-        if (this.sel >= 0 && this.sel < (this.parts.len as int) && F.showable(this.parts.data[this.sel].kind)) {
-            let label: char* = "Show on face";
-            if (this.spotAt(this.sel) >= 0) { label = "Hide on face"; }
-            if (button(win, pen, 10.0, 478.0, 110.0, label)) { this.toggleSpot(); }
-        }
-        let snapName: char* = "Snap: on";
-        if (this.freeDraw) { snapName = "Snap: off"; }
-        if (button(win, pen, 10.0, 514.0, 110.0, snapName)) { this.freeDraw = !this.freeDraw; }
-        if (button(win, pen, 10.0, 550.0, 110.0, "Done")) { this.toggleDraw(); }
-        pen.text(140.0, 108.0, "Drag squares to resize (Ctrl on a corner: keep proportions), blue dot to move, green dot to turn. R: turn 15. G: snap on/off.", 0x9A9AB0FF);
-        pen.text(140.0, 92.0, "Draw the outline around your circuit. Drag Chip pins onto the outline (wire them outside Draw). O: put a control, LED, display or chip on the face.", 0x9A9AB0FF);
+    }
+
+    // the two lines of help in draw mode (canvas text, below the tab strip)
+    artHints(pen: C.Pen2D*) => void {
+        pen.text(140.0, 120.0, "Drag squares to resize (Ctrl on a corner: keep proportions), blue dot to move, green dot to turn. R: turn 15. G: snap on/off.", 0x9A9AB0FF);
+        pen.text(140.0, 104.0, "Draw the outline around your circuit. Drag Chip pins onto the outline (wire them outside Draw). O: put a control, LED, display or chip on the face.", 0x9A9AB0FF);
     }
 

@@ -1,5 +1,9 @@
-// src/app/work.oms -- the workspace and the Code view as one Ui screen (standard/1/Ui).
-// Owns: the title bar (and, inside it, the tool buttons), the second tool row, the sub-project tabs and the leave dialog.
+// src/app/work.oms -- the workspace and the Code view as one Ui screen (standard/1/Ui). Laid out like Godot's editor:
+//   title bar: < Home, project name | Circuit / Code mode tabs (centred) | Undo ... Run (Code view: its own tools)
+//   left dock: the parts palette (LEFT_W wide, from board/board.oms)
+//   viewport toolbar under the title bar: the sub-project tabs on the left, Make chip / Draw / Inspect on the right
+//   the Code view keeps its file list on the left and the build output at the bottom.
+// Owns: the title bar (and, inside it, the tool buttons), the viewport toolbar, the palette and the leave dialog.
 // The board and the editor stay canvas. Order each frame: canvas first, then run(): the Ui is drawn on top of it.
 // The Ui is built on the first run() and destroyed with close() when the workspace is left.
 // Nodes are changed only when what they show changed (setText / setAttr / setStyle restyle the whole tree).
@@ -63,12 +67,36 @@ const V_FILES: int = 134;
 const V_OUT: int = 135;
 const V_FILE0: int = 136;           // V_FILE0 + i for the Code view's file buttons
 const V_OUTL0: int = 160;           // V_OUTL0 + r for the output lines
+const V_HOMEB: int = 170;           // the < Home button
+const V_MODES: int = 171;           // the Circuit mode tab
+const V_REC0: int = 172;            // V_REC0 + r for the dock's recent parts (8)
+const V_RECNONE: int = 180;
+const REC_MAX: int = 8;
 const FILES_MAX: int = 24;
 const FILE_LEN: int = 32;
 const OUT_ROWS: int = 8;
 const OUT_LEN: int = 160;
 const PAL_MAX: int = 96;            // palette buttons (a longer chip library is cut off)
 const PAL_LEN: int = 48;
+
+function lower(c: int) => int {
+    if (c >= 65 && c <= 90) return c + 32;
+    return c;
+}
+
+// case-insensitive "hay contains needle"; an empty needle matches everything
+function matches(hay: char*, needle: char*) => bool {
+    if (needle == nullptr || needle[0] == 0 as char) return true;
+    let found: bool = false;
+    let i: int = 0;
+    while (hay[i] != 0 as char && !found) {
+        let j: int = 0;
+        while (needle[j] != 0 as char && hay[i + j] != 0 as char && lower(hay[i + j] as int) == lower(needle[j] as int)) { j = j + 1; }
+        if (needle[j] == 0 as char) found = true;
+        i = i + 1;
+    }
+    return found;
+}
 
 // what the app tells Work each frame (filled in app/actions.oms)
 struct View {
@@ -109,20 +137,31 @@ struct Work {
     gap: UI.Node*; info: UI.Node*; note: UI.Node*; reload: UI.Node*; editor: UI.Node*; build: UI.Node*;
     // Code view: file list (left) and build output (bottom)
     files: UI.Node*; fileBtn: UI.Node*[24]; out: UI.Node*; outL: UI.Node*[8];
-    // second row (top right)
-    row2: UI.Node*; bCode: UI.Node*; bMake: UI.Node*; bDraw: UI.Node*; bInspect: UI.Node*;
+    // mode tabs in the title bar (bCode is the Code tab)
+    tCirc: UI.Node*; gapL: UI.Node*;
+    // viewport toolbar: the tab strip on the left, the tools on the right
+    vbar: UI.Node*; row2: UI.Node*; bCode: UI.Node*; bMake: UI.Node*; bDraw: UI.Node*; bInspect: UI.Node*;
     // tab strip
     tabRow: UI.Node*; tMain: UI.Node*; tabs: UI.Node*[16]; tPlus: UI.Node*;
-    // palette
-    pal: UI.Node*; cats: UI.Node*[4]; list: UI.Node*; palNone: UI.Node*; palBtn: UI.Node*[96];
+    // left dock: the Add button and the recent parts
+    pal: UI.Node*; bAdd: UI.Node*; recNone: UI.Node*; recent: UI.Node*[8];
+    recKind: int[8]; recN: int = 0;
+    sRec: char[384];                 // REC_MAX * PAL_LEN
+    // Add part dialog: search, category tabs, the list of parts / chips, a description, Add / Cancel
+    dAdd: UI.Node*; aSearch: UI.Node*; cats: UI.Node*[4]; list: UI.Node*; palNone: UI.Node*; palBtn: UI.Node*[96];
+    aName: UI.Node*; aDesc: UI.Node*; aAdd: UI.Node*; aCancel: UI.Node*;
     palN: int = 0;
+    selI: int = 0 - 1;               // the list item selected in the dialog, -1 = none
+    sPalOn: int[96];
+    sDesc: int = 0 - 99;
     // make chip and help dialogs
     dMake: UI.Node*; mBoard: UI.Node*; mChip: UI.Node*; mCancel: UI.Node*;
     dHelp: UI.Node*; hTop: UI.Node*[5]; hClose: UI.Node*; hPart: UI.Node*; hBrief: UI.Node*; hLine: UI.Node*[9];
     // leave dialog
     dlg: UI.Node*; dName: UI.Node*; dSave: UI.Node*; dDiscard: UI.Node*; dCancel: UI.Node*;
     // what the nodes show now (0 = not set yet)
-    shown: int[170];
+    shown: int[190];
+    sMode: int = 0;
     sHome: int = 0; sRun: int = 0; sProbe: int = 0; sPause: int = 0; sInfoBad: int = 0; sMainOn: int = 0;
     sTabOn: int[16];
     sName: char[48];
@@ -139,6 +178,9 @@ struct Work {
     sHelpTopic: int = -1; sHelpKind: int = -2;
 
     // ---- helpers ----
+    // the viewport toolbar: fixed under the title bar, from the left dock to the right edge (left = B.LEFT_W)
+    vbarStyle() => char* { return "display: flex; flex-direction: row; position: fixed; top: 48px; left: 180px; right: 0px; height: 36px;"; }
+
     btn(parent: UI.Node*, label: char*, cls: char*) => UI.Node* {
         let n: UI.Node* = parent.button(label);
         n.setAttr("class", cls);
@@ -199,14 +241,9 @@ struct Work {
         this.unsaved = c.label("unsaved");
         this.unsaved.setAttr("class", "warn");
         this.back = this.btn(c, "Back", "tbb");
-        this.run = this.btn(c, "Run", "tbb run");
-        this.undo = this.btn(c, "Undo", "tbb");
-        this.redo = this.btn(c, "Redo", "tbb");
-        this.probe = this.btn(c, "Probe", "tbb");
-        this.help = this.btn(c, "Help", "tbb");
-        this.pause = this.btn(c, "Pause", "tbb");
-        this.step = this.btn(c, "Step", "tbb");
-        this.clock = this.btn(c, "Clock", "tbb");
+        this.gapL = c.spacer(1.0);
+        this.tCirc = this.btn(c, "Circuit", "mtabon");
+        this.bCode = this.btn(c, "Code", "mtab");
         this.gap = c.spacer(1.0);
         this.info = c.label("");
         this.info.setAttr("class", "warn");
@@ -215,19 +252,21 @@ struct Work {
         this.reload = this.btn(c, "Reload", "tbb");
         this.editor = this.btn(c, "Open in editor", "tbb");
         this.build = this.btn(c, "Build", "tbb accent");
+        this.undo = this.btn(c, "Undo", "tbb");
+        this.redo = this.btn(c, "Redo", "tbb");
+        this.probe = this.btn(c, "Probe", "tbb");
+        this.help = this.btn(c, "Help", "tbb");
+        this.pause = this.btn(c, "Pause", "tbb");
+        this.step = this.btn(c, "Step", "tbb");
+        this.clock = this.btn(c, "Clock", "tbb");
+        this.run = this.btn(c, "Run", "tbb run");
 
-        // second row, top right. Fixed, as small as its buttons, so the empty part of the board still gets the mouse
-        this.row2 = root.row();
-        this.row2.setStyle("display: flex; flex-direction: row; position: fixed; top: 56px; right: 8px;");
-        this.row2.gap = 8.0;
-        this.bCode = this.btn(this.row2, "Code", "btn");
-        this.bMake = this.btn(this.row2, "Make chip", "btn");
-        this.bDraw = this.btn(this.row2, "Draw", "btn");
-        this.bInspect = this.btn(this.row2, "Inspect", "btn");
-
-        // tabs
-        this.tabRow = root.row();
-        this.tabRow.setStyle("display: flex; flex-direction: row; position: fixed; top: 72px; left: 140px;");
+        // viewport toolbar (circuit view): the sub-project tabs on the left, the tools on the right
+        this.vbar = root.row();
+        this.vbar.setAttr("class", "vbar");
+        this.vbar.setStyle(this.vbarStyle());
+        this.vbar.gap = 8.0;
+        this.tabRow = this.vbar.row();
         this.tabRow.gap = 4.0;
         this.tMain = this.btn(this.tabRow, "Main", "tab on");
         for (let k: int = 0; k < TABS; k = k + 1) {
@@ -236,28 +275,63 @@ struct Work {
             this.shown[V_TAB0 + k] = 2;
         }
         this.tPlus = this.btn(this.tabRow, "+", "tab");
+        let vs: UI.Node* = this.vbar.spacer(1.0);
+        this.row2 = this.vbar.row();
+        this.row2.gap = 8.0;
+        this.bMake = this.btn(this.row2, "Make chip", "btn");
+        this.bDraw = this.btn(this.row2, "Draw", "btn");
+        this.bInspect = this.btn(this.row2, "Inspect", "btn");
 
-        // palette: fixed on the left. Category buttons, then a scrolling list of pooled buttons
+        // left dock (fixed): the Add button and the parts added most recently
         this.pal = root.column();
         this.pal.setAttr("class", "palette");
-        let cr: UI.Node* = this.pal.row();
-        cr.style("flex-wrap: wrap;");
-        cr.gap = 4.0;
-        cr.width = 118.0;
+        this.pal.gap = 6.0;
+        this.bAdd = this.btn(this.pal, "+ Add part", "btn accent addb");
+        let rh: UI.Node* = this.pal.paragraph("Recent");
+        rh.setAttr("class", "dim rec");
+        this.recNone = this.pal.paragraph("Nothing yet");
+        this.recNone.setAttr("class", "dim");
+        for (let r: int = 0; r < REC_MAX; r = r + 1) {
+            this.recent[r] = this.btn(this.pal, "", "btn pal");
+            this.recent[r].setStyle("display: none;");
+            this.shown[V_REC0 + r] = 2;
+        }
+
+        // Add part dialog, like Godot's Create New Node: search, a straight row of category tabs, the list, a description
+        this.dAdd = root.dialog();
+        this.dAdd.setAttr("class", "dlg dadd");
+        let at: UI.Node* = this.dAdd.paragraph("Add part");
+        at.setAttr("class", "dtitle");
+        this.aSearch = this.dAdd.input();
+        this.aSearch.setAttr("placeholder", "Search");
+        this.aSearch.width = 668.0;
+        let cr: UI.Node* = this.dAdd.row();
+        cr.gap = 6.0;
+        cr.style("margin: 10px 0px 10px 0px;");
         this.cats[0] = this.btn(cr, "Parts", "cat");
         this.cats[1] = this.btn(cr, "Gates", "cat");
         this.cats[2] = this.btn(cr, "Chips", "cat");
         this.cats[3] = this.btn(cr, "Blocks", "cat");
-        this.list = this.pal.column();
-        this.list.style("flex-grow: 1; min-height: 0; overflow: auto; margin: 10px 0px 0px 4px;");
+        this.list = this.dAdd.column();
+        this.list.setAttr("class", "alist");
         this.list.gap = 2.0;
         this.palNone = this.list.label("No chips yet");
         this.palNone.setAttr("class", "dim");
         for (let i: int = 0; i < PAL_MAX; i = i + 1) {
-            this.palBtn[i] = this.btn(this.list, "", "btn pal");
+            this.palBtn[i] = this.btn(this.list, "", "btn apal");
             this.palBtn[i].setStyle("display: none;");
             this.shown[V_PAL0 + i] = 2;
         }
+        this.aName = this.dAdd.paragraph("");
+        this.aName.setAttr("class", "gold");
+        this.aDesc = this.dAdd.paragraph("");
+        this.aDesc.setAttr("class", "dim adesc");
+        let ar: UI.Node* = this.dAdd.row();
+        ar.gap = 12.0;
+        ar.style("margin-top: 12px;");
+        this.aAdd = this.btn(ar, "Add", "btn accent");
+        this.aCancel = this.btn(ar, "Cancel", "btn");
+        this.ui.addModal(this.dAdd);
 
         // Code view: the project's code files down the left side, the build output along the bottom
         this.files = root.column();
@@ -325,6 +399,7 @@ struct Work {
 
         // start from "nothing shown yet" so the first sync writes everything
         for (let i: int = 0; i < V_TAB0; i = i + 1) { this.shown[i] = 0; }
+        this.shown[V_HOMEB] = 0; this.shown[V_MODES] = 0; this.sMode = 0;
         for (let i: int = V_HPART; i <= V_HBRIEF; i = i + 1) { this.shown[i] = 0; }
         this.shown[V_FILES] = 0; this.shown[V_OUT] = 0;
         for (let i: int = 0; i < FILES_MAX; i = i + 1) { this.sFile[i * FILE_LEN] = 0 as char; this.sFileOn[i] = 0; }
@@ -334,7 +409,9 @@ struct Work {
         for (let k: int = 0; k < TABS; k = k + 1) { this.sTab[k * TAB_LEN] = 0 as char; this.sTabOn[k] = 0; }
         this.sHome = 0; this.sRun = 0; this.sProbe = 0; this.sPause = 0; this.sInfoBad = 0; this.sMainOn = 0;
         this.sCat = -1; this.sHelpTopic = -1; this.sHelpKind = -2;
-        for (let i: int = 0; i < PAL_MAX; i = i + 1) { this.sPal[i * PAL_LEN] = 0 as char; }
+        for (let i: int = 0; i < PAL_MAX; i = i + 1) { this.sPal[i * PAL_LEN] = 0 as char; this.sPalOn[i] = 0; }
+        for (let r: int = 0; r < REC_MAX; r = r + 1) { this.sRec[r * PAL_LEN] = 0 as char; }
+        this.recN = 0; this.selI = 0 - 1; this.sDesc = 0 - 99;
         this.cur = nullptr;
         this.live = true;
     }
@@ -352,6 +429,17 @@ struct Work {
             this.sHome = hs;
             if (code) { this.home.setText("< Circuit"); } else { this.home.setText("< Home"); }
         }
+        // mode tabs: Circuit and Code (not offered inside a chip; Code not inside a sub-project tab); < Home only from the circuit
+        let md: int = 1;
+        if (code) { md = 2; }
+        if (this.sMode != md) {
+            this.sMode = md;
+            if (code) { this.tCirc.setAttr("class", "mtab"); this.bCode.setAttr("class", "mtabon"); }
+            else { this.tCirc.setAttr("class", "mtabon"); this.bCode.setAttr("class", "mtab"); }
+        }
+        this.vis(V_MODES, this.tCirc, circuit || code);
+        this.vis(V_CODE, this.bCode, (circuit || code) && !v.onSub);
+        this.vis(V_HOMEB, this.home, !code);
         this.text(this.name, &this.sName as char*, 48, v.name);
         this.vis(V_UNSAVED, this.unsaved, v.dirty);
 
@@ -405,12 +493,10 @@ struct Work {
         this.vis(V_BUILD, this.build, hasBuild);
         if (hasBuild) { this.text(this.build, &this.sBuild as char*, 40, v.buildLabel); }
 
-        // second row: circuit view only; Code is not offered inside a sub-project tab
-        this.visRow(V_ROW2, this.row2, "display: flex; flex-direction: row; position: fixed; top: 56px; right: 8px;", circuit);
-        this.vis(V_CODE, this.bCode, !v.onSub);
+        // viewport toolbar: circuit view only
+        this.visRow(V_ROW2, this.vbar, this.vbarStyle(), circuit);
 
         // tabs
-        this.visRow(V_TABROW, this.tabRow, "display: flex; flex-direction: row; position: fixed; top: 72px; left: 140px;", circuit);
         let mo: int = 1;
         if (v.mainOn) { mo = 2; }
         if (this.sMainOn != mo) {
@@ -432,8 +518,17 @@ struct Work {
             }
         }
 
-        // palette: circuit view only; draw mode has its own (canvas) palette until phase 4
+        // the left dock (circuit view only; draw mode has its own canvas palette until phase 4): Add button + recent parts
         this.visRow(V_PALETTE, this.pal, "display: flex; flex-direction: column;", circuit && !b.drawMode);
+        this.vis(V_RECNONE, this.recNone, this.recN == 0);
+        for (let r: int = 0; r < REC_MAX; r = r + 1) {
+            let usedR: bool = r < this.recN;
+            this.vis(V_REC0 + r, this.recent[r], usedR);
+            if (usedR) { this.text(this.recent[r], (&this.sRec as char*) + r * PAL_LEN, PAL_LEN, Help.partName(this.recKind[r])); }
+        }
+
+        // the Add part dialog's list
+        if (!circuit) { b.addOpen = false; }
         let tab: int = b.tab;
         let n: int = Pal.count(tab);
         if (tab == Pal.TAB_CHIPS) { n = b.lib.count; }
@@ -446,14 +541,39 @@ struct Work {
             }
             this.list.scrollTo(0.0, 0.0);
         }
+        let flt: char* = this.aSearch.getValue();
         this.vis(V_PALNONE, this.palNone, tab == Pal.TAB_CHIPS && b.lib.count == 0);
         for (let i: int = 0; i < PAL_MAX; i = i + 1) {
-            let used: bool = i < n;
+            let lab: char* = "";
+            if (i < n) {
+                if (tab == Pal.TAB_CHIPS) { lab = &b.lib.chips.data[i].name as char*; } else { lab = Pal.label(tab, i); }
+            }
+            let used: bool = i < n && matches(lab, flt);
             this.vis(V_PAL0 + i, this.palBtn[i], used);
             if (used) {
-                let cache: char* = (&this.sPal as char*) + i * PAL_LEN;
-                if (tab == Pal.TAB_CHIPS) { this.text(this.palBtn[i], cache, PAL_LEN, &b.lib.chips.data[i].name as char*); }
-                else { this.text(this.palBtn[i], cache, PAL_LEN, Pal.label(tab, i)); }
+                this.text(this.palBtn[i], (&this.sPal as char*) + i * PAL_LEN, PAL_LEN, lab);
+                let wantOn: int = 1;
+                if (i == this.selI) { wantOn = 2; }
+                if (this.sPalOn[i] != wantOn) {
+                    this.sPalOn[i] = wantOn;
+                    if (wantOn == 2) { this.palBtn[i].setAttr("class", "btn apal on"); } else { this.palBtn[i].setAttr("class", "btn apal"); }
+                }
+            }
+        }
+        // description of the selected item
+        let dkey: int = tab * 1000 + this.selI;
+        if (this.sDesc != dkey) {
+            this.sDesc = dkey;
+            if (this.selI < 0 || this.selI >= n) {
+                this.aName.setText("");
+                this.aDesc.setText("Pick something from the list, then Add (or double-click it).");
+            } else if (tab == Pal.TAB_CHIPS) {
+                this.aName.setText(&b.lib.chips.data[this.selI].name as char*);
+                this.aDesc.setText("A chip from your library");
+            } else {
+                let k: int = Pal.kind(tab, this.selI);
+                this.aName.setText(Help.partName(k));
+                this.aDesc.setText(Help.brief(k));
             }
         }
 
@@ -512,11 +632,13 @@ struct Work {
         if (v.leaving != 0) { want = this.dlg; }
         else if (b.askMake) { want = this.dMake; }
         else if (b.helpOpen) { want = this.dHelp; }
+        else if (b.addOpen) { want = this.dAdd; }
         if (want != this.cur) {
             if (want == nullptr) { this.ui.closeModal(); }
             else {
                 if (want == this.dlg) { this.dName.setText(v.name); }
                 this.ui.showModal(want);
+                if (want == this.dAdd) { this.ui.ev.setFocus(this.aSearch); }
             }
             this.cur = want;
         }
@@ -532,7 +654,7 @@ struct Work {
         this.ui.frame();
         this.bar.update();
         // a clicked button keeps focus, and Space / Enter would click it again: Space is the board's Run key
-        if (this.ui.focused() != nullptr) { this.ui.ev.setFocus(nullptr); }
+        if (this.ui.focused() != nullptr && !b.addOpen) { this.ui.ev.setFocus(nullptr); }          // (the Add dialog's search box keeps it)
 
         let act: int = W_NONE;
         this.pick = 0;
@@ -546,19 +668,26 @@ struct Work {
         if (this.pause.pressed) { b.togglePause(); }
         if (this.step.pressed) { b.step(false); }
         if (this.clock.pressed) { b.step(true); }
-        if (this.bCode.pressed) { act = W_CODE; }
+        if (this.bCode.pressed && v.mode == MODE_CIRCUIT) { act = W_CODE; }
+        if (this.tCirc.pressed && v.mode == MODE_CODE) { act = W_HOME; }          // in the Code view W_HOME goes back to the circuit
         if (this.bMake.pressed) { act = W_MAKE; }
         if (this.bDraw.pressed) { b.toggleDraw(); }
         if (this.bInspect.pressed) { b.inspecting = !b.inspecting; }
         if (this.reload.pressed) { act = W_RELOAD; }
         if (this.editor.pressed) { act = W_EDITOR; }
         if (this.build.pressed) { act = W_BUILD; }
-        for (let t: int = 0; t < 4; t = t + 1) { if (this.cats[t].pressed) { b.tab = t; } }
+        if (this.bAdd.pressed) { b.addOpen = true; this.selI = 0 - 1; }
+        for (let t: int = 0; t < 4; t = t + 1) { if (this.cats[t].pressed) { b.tab = t; this.selI = 0 - 1; } }
         for (let i: int = 0; i < this.palN; i = i + 1) {
             if (this.palBtn[i].pressed) {
-                if (b.tab == Pal.TAB_CHIPS) { b.addChip(b.lib.chips.data[i].hash, win); }
-                else { b.add(Pal.kind(b.tab, i), win); }
+                this.selI = i;
+                if (win.doubleClicked()) { this.addSel(win, b); }
             }
+        }
+        if (this.aAdd.pressed && this.selI >= 0 && this.selI < this.palN) { this.addSel(win, b); }
+        if (this.aCancel.pressed) { b.addOpen = false; }
+        for (let r: int = 0; r < this.recN; r = r + 1) {
+            if (this.recent[r].pressed) { let k: int = this.recKind[r]; b.add(k, win); this.pushRecent(k); }
         }
         for (let t: int = 0; t < Help.TOPICS; t = t + 1) { if (this.hTop[t].pressed) { b.helpTopic = t; } }
         if (this.hClose.pressed) { b.helpOpen = false; }
@@ -580,20 +709,37 @@ struct Work {
             if (this.cur == this.dlg) { if (act == W_NONE) { act = W_CANCEL; } }
             else if (this.cur == this.dMake) { b.askMake = false; }
             else if (this.cur == this.dHelp) { b.helpOpen = false; }
+            else if (this.cur == this.dAdd) { b.addOpen = false; }
             this.cur = nullptr;
         }
         // the palette button under the mouse, for the tip the app draws on top
         this.hoverKind = -1;
         this.hoverChip = -1;
         if (v.mode == MODE_CIRCUIT && !b.drawMode && !this.ui.modalOpen()) {
-            for (let i: int = 0; i < this.palN; i = i + 1) {
-                if (this.palBtn[i].hover) {
-                    if (b.tab == Pal.TAB_CHIPS) { this.hoverChip = i; } else { this.hoverKind = Pal.kind(b.tab, i); }
-                }
+            for (let r: int = 0; r < this.recN; r = r + 1) {
+                if (this.recent[r].hover) { this.hoverKind = this.recKind[r]; }
             }
         }
         if (this.bar.closeAsked) { this.bar.closeAsked = false; act = W_CLOSE; }
         return act;
+    }
+
+    // adds the dialog's selected item to the circuit and closes the dialog
+    addSel(win: C.Win*, b: B.Board*) => void {
+        let i: int = this.selI;
+        if (b.tab == Pal.TAB_CHIPS) { b.addChip(b.lib.chips.data[i].hash, win); }
+        else { let k: int = Pal.kind(b.tab, i); b.add(k, win); this.pushRecent(k); }
+        b.addOpen = false;
+    }
+
+    // puts a part kind at the front of the dock's recent list (no duplicates)
+    pushRecent(kind: int) => void {
+        let at: int = this.recN;
+        if (at > REC_MAX - 1) { at = REC_MAX - 1; }
+        for (let r: int = 0; r < this.recN; r = r + 1) { if (this.recKind[r] == kind) { at = r; } }
+        for (let r: int = at; r > 0; r = r - 1) { this.recKind[r] = this.recKind[r - 1]; }
+        this.recKind[0] = kind;
+        if (at == this.recN && this.recN < REC_MAX) { this.recN = this.recN + 1; }
     }
 
     tabLibOf(v: View*, k: int) => int { return v.tabLib[k]; }

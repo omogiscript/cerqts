@@ -3,23 +3,7 @@ function near(ax: float, ay: float, bx: float, by: float, r: float) => bool {
     return (ax - bx) * (ax - bx) + (ay - by) * (ay - by) <= r * r;
 }
 
-// a button that grows to fit its label (so text is never clipped); base/hov are the idle and hover fills
-function buttonC(win: C.Win*, pen: C.Pen2D*, x: float, y: float, w: float, label: char*, base: u32, hov: u32) => bool {
-    let bw: float = w;
-    let tw: float = pen.textWidth(label, 1.0) + 20.0;
-    if (tw > bw) { bw = tw; }
-    let over: bool = win.mx >= x && win.mx < x + bw && win.my >= y && win.my < y + 32.0;
-    let col: u32 = base;
-    if (over) { col = hov; }
-    pen.fillRoundRect(x, y, bw, 32.0, 7.0, col);
-    pen.strokeRoundRect(x, y, bw, 32.0, 7.0, 1.0, 0xFFFFFF14);
-    pen.text(x + 10.0, y + (32.0 - pen.textHeight(1.0)) / 2.0, label, 0xE8ECF8FF);
-    return over && win.mousePressed();
-}
-
-function button(win: C.Win*, pen: C.Pen2D*, x: float, y: float, w: float, label: char*) => bool {
-    return buttonC(win, pen, x, y, w, label, 0x1E2230FF, 0x2B3148FF);
-}
+// (the canvas buttons button / buttonC are gone: every button is a Ui node now, see app/work.oms and app/work_panels.oms)
 
 // sine of an angle in radians, -pi..pi (series; enough for drawing)
 function sine(x: double) => double {
