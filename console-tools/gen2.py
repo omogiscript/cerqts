@@ -18,6 +18,7 @@ def chipname(level): return 'console%d.gamecpu' % level
 def chip(level=2, counts=None, probe=None):
     chase = level >= 3
     hud = level >= 6                         # level 6: the time and a menu drawn on the screen by the chip itself
+    rules = level >= 7                       # level 7: chasers that speed up with the time, and Pinky aims ahead of the player
     sb = level >= 5                          # level 5: a table of the ten longest runs, kept in two RAM32 parts (a file each)
     big = level >= 4                         # level 4: five sprites (3-bit select), NEAR / RANDOM conditions, frame counter
     if big and counts is None:               # first pass: count the gates of each group; second pass: place the groups
@@ -59,7 +60,7 @@ def chip(level=2, counts=None, probe=None):
                 cells.append((0 if cx >= 600 else 1, j, i, cx, cy))
         cells.sort(); cells = [(x, y) for _, _, _, x, y in cells]
         PACK = {}; at = 0
-        for g in ('inv', 'hit', 'chs', 'run', 'misc', 'dec', 'flag', 'sb', 'bcd', 'bl'):
+        for g in ('inv', 'hit', 'chs', 'run', 'misc', 'dec', 'flag', 'sb', 'bcd', 'bl', 'rl'):
             n = counts.get(g, 0); PACK[g] = cells[at:at + n]; at += n
             assert len(PACK[g]) == n, 'no room for the gates of group %s' % g
         for g in PACK: PACK[g].reverse()
@@ -122,6 +123,7 @@ def chip(level=2, counts=None, probe=None):
         d4 = dec
         dec = [gate(AND, d_, ns2, g='dec') for d_ in d4] + [gate(AND, d4[0], s2, g='dec')]
         if hud: dec.append(gate(AND, d4[1], s2, g='dec'))      # sprite 5 has no registers: its flags read signals (see below)
+        if rules: dec.append(gate(AND, d4[2], s2, g='dec'))    # and so has sprite 6: its flags 0 and 1 say 'skip this frame' for the two pairs of chasers
     ax = ex(4); nax = gate(NOT, ax, g='dec')
     sg = ex(2); nsg = gate(NOT, sg, g='dec')
 
@@ -202,10 +204,16 @@ def chip(level=2, counts=None, probe=None):
             flags[(m, k)] = 'f%d%d' % (m, k)
             c.add(flags[(m, k)], DFF, -880 + 80 * (4 * (m - 1) + k), 1330 if big else 1000)
     if hud: c.add('mt', CNT8, 380, 1740, 0); c.add('pdone', DFF, 720, 1260)          # signals that sprite 5's flags read
+    if rules:
+        for nm in ('skAb', 'skBb'):                           # buffers for the signals that sprite 6's flags read (wired when the signals exist)
+            x_, y_ = spot('flag'); c.add(nm, OR, x_, y_)
+        c.add('ldX', ADD8, 1740, -200); c.add('ldY', ADD8, 1740, 60)      # difference to the player plus the lead (see the level 7 block)
     flag = tree(OR, [gate(AND, gate(AND, dec[m], cdec[k], g='flag'), (flags[(m, k)], 2), g='flag')
                      for m in MOBS for k in range(4)]
                     + ([gate(AND, gate(AND, dec[5], cdec[0], g='flag'), ('mt', 16), g='flag'),         # sprite 5, flag 0: the menu time is up
-                        gate(AND, gate(AND, dec[5], cdec[1], g='flag'), ('pdone', 2), g='flag')] if hud else []), 'flag')
+                        gate(AND, gate(AND, dec[5], cdec[1], g='flag'), ('pdone', 2), g='flag')] if hud else [])
+                    + ([gate(AND, gate(AND, dec[6], cdec[0], g='flag'), ('skAb', 2), g='flag'),         # sprite 6, flag 0: Blinky and Pinky skip this frame
+                        gate(AND, gate(AND, dec[6], cdec[1], g='flag'), ('skBb', 2), g='flag')] if rules else []), 'flag')
     if big:         # the player's flag 0 is not a direction flag: it restarts the frame counter (see below)
         flags[(0, 0)] = 'dead'; c.add('dead', DFF, 400, 1330)
         if sb: flags[(0, 1)] = 'go'; c.add('go', DFF, 480, 1330)      # player flag 1 starts the table insert (the hit routine sets it, the loop clears it)
@@ -222,7 +230,7 @@ def chip(level=2, counts=None, probe=None):
     chs = None
     if big:        # level 4: ext bit 5 (yf) picks which gap is closed first: X first as before, or Y first
         def sidedness(a):
-            d = [('hit' + a, 17 + i) for i in range(6)]
+            d = [(('ld' if rules else 'hit') + a, 17 + i) for i in range(6)]      # level 7: player + lead - mob, else player - mob
             return gate(NOT, tree(OR, d, 'chs'), g='chs'), d[5]
         zxx, nx = sidedness('X'); zyy, ny = sidedness('Y')
         notzx, notzy = gate(NOT, zxx, g='chs'), gate(NOT, zyy, g='chs')
@@ -370,6 +378,34 @@ def chip(level=2, counts=None, probe=None):
             cin = co
         bcd = [bq(d, b) for d in range(4) for b in range(4)]
         for i in range(16): wire(bcd[i], ('hexT', i))
+        if rules:
+            # ---- level 7 ----
+            rl = lambda *a: gate(*a, g='rl')
+            # a frame counter of 2 bits (one step for each LATCH): the chasers that are slower than the player skip some frames
+            dff('fp0', 'rl'); dff('fp1', 'rl'); fp0, fp1 = ('fp0', 2), ('fp1', 2)
+            wire(rl(NOT, fp0), ('fp0', 0)); wire(rl(XOR, fp1, fp0), ('fp1', 0)); wire(op(6), ('fp0', 1)); wire(op(6), ('fp1', 1))
+            # how long the run has lasted: 15, 30 and 60 seconds (digits of the time: bcd[12:16] hundreds, [8:12] tens, [4:8] ones)
+            any3 = tree(OR, bcd[12:16], 'rl')
+            b0, b1, b2, b3 = bcd[8:12]; c0, c1, c2, c3 = bcd[4:8]
+            o32 = rl(OR, b3, b2)
+            ge2 = rl(OR, o32, b1)                                          # tens >= 2
+            eq1 = rl(AND, rl(NOT, ge2), b0)                                # tens == 1
+            ge5 = rl(OR, c3, rl(AND, c2, rl(OR, c1, c0)))                  # ones >= 5
+            t15 = rl(OR, any3, rl(OR, ge2, rl(AND, eq1, ge5)))
+            t30 = rl(OR, any3, rl(OR, o32, rl(AND, b1, b0)))               # tens >= 3
+            t60 = rl(OR, any3, rl(OR, b3, rl(AND, b2, b1)))                # tens >= 6
+            nf0, f10 = rl(NOT, fp0), rl(AND, fp1, fp0)
+            def skip(ta, tb):       # moves every other frame until ta, then 3 of 4 frames until tb, then every frame
+                return rl(OR, rl(AND, rl(NOT, ta), nf0), rl(AND, rl(AND, ta, rl(NOT, tb)), f10))
+            for nm, sg in (('skAb', skip(t15, t30)), ('skBb', skip(t30, t60))): wire(sg, (nm, 0)); wire(sg, (nm, 1))
+            # the lead: Pinky (sprite 2) aims 8 pixels ahead of the direction that is held, while the player is not near. ld = (player - mob) + lead
+            lead_en = rl(AND, dec[2], rl(NOT, near))
+            pR, pL, pD, pU = [('l' + n, 2) for n in 'RLDU']
+            for a, plus, minus in (('X', pR, pL), ('Y', pD, pU)):
+                for i in range(8): wire(('hit' + a, 17 + i), ('ld' + a, i))
+                wire(rl(AND, lead_en, rl(OR, plus, minus)), ('ld' + a, 8 + 3))      # +8 is 00001000, -8 is 11111000
+                m_ = rl(AND, lead_en, minus)
+                for i in (4, 5, 6, 7): wire(m_, ('ld' + a, 8 + i))
         # the menu lasts about 3 seconds: a counter of tenths that is held at 0 while there is no menu
         wire(tick, ('mt', 8)); wire(gate(NOT, menu_q, g='bcd'), ('mt', 10))
         # ---- the table (as in level 5, but the score is the time) ----
@@ -542,7 +578,7 @@ def example(level, hz=3000):
 
 if __name__ == '__main__':
     from program2 import asm_text, assemble
-    for level in (2, 3, 4, 5, 6):
+    for level in (2, 3, 4, 5, 6, 7):
         c, cb = chip(level)
         path = ROOT + '/chips/' + chipname(level) + '.chip'
         if '--chip' in sys.argv or not os.path.exists(path):   # the chip in the repo may have been edited in the app: only rewrite it when asked

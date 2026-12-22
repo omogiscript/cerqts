@@ -115,6 +115,7 @@ LEVELS[4] = [
 ]
 LEVELS[5] = LEVELS[4]
 LEVELS[6] = LEVELS[4]
+LEVELS[7] = LEVELS[4]
 
 # ---- level 6: text on the screen. The chip draws 4 x 8 pixel cells (a 3 x 5 glyph and a blank column and rows) from data kept after the
 # program in the .bin: a layout (4 bytes per cell: position, source, 2 spare) at HUD_BASE and a font (8 bytes per glyph) at FONT_BASE ----
@@ -253,9 +254,14 @@ def program4(level, mobs, P, T, L, I, many):
     for m, d in enumerate(mobs, 1):
         T('')
         sh = d['shade']
-        I(('SEL', m), 'mob %d: %s' % (m, d['note']))
-        I(('TOG', CHASE_PERIOD_FLAG), 'flag 0 flips every frame ...')
-        I(('JUMP_NF', CHASE_PERIOD_FLAG, 'skip%d' % m), '... and it only moves when the flag is set')
+        if level >= 7:
+            I(('SEL', 6), 'mob %d: %s. Sprite 6 has no registers: its flag 0 says "skip this frame" for Blinky and Pinky, flag 1 for Clyde and Guard' % (m, d['note']))
+            I(('JUMP_F', 0 if m <= 2 else 1, 'skip%d' % m), 'they move every other frame at first, then 3 of 4, then every frame (Blinky and Pinky after 15 and 30 s, Clyde and Guard after 30 and 60 s)')
+            I(('SEL', m))
+        else:
+            I(('SEL', m), 'mob %d: %s' % (m, d['note']))
+            I(('TOG', CHASE_PERIOD_FLAG), 'flag 0 flips every frame ...')
+            I(('JUMP_NF', CHASE_PERIOD_FLAG, 'skip%d' % m), '... and it only moves when the flag is set')
         many(mob_draw(0), 'rub out the ring')
         if d['mode'] == 'far': I(('JUMP_NR', 'wander%d' % m), 'the player is near: wander instead')
         if d['mode'] == 'near': I(('JUMP_FR', 'wander%d' % m), 'the player is far: wander instead')
@@ -271,6 +277,7 @@ def program4(level, mobs, P, T, L, I, many):
             L('draw%d:' % m)
         many(mob_draw(sh), 'draw the ring')
         L('skip%d:' % m)
+        if level >= 7: I(('SEL', m), 'the hit test looks at the selected sprite')
         I(('JUMP_HIT', 'hit'), 'touching the player? then start over')
     I(('JUMP', 'loop'))
     T('')
@@ -329,7 +336,7 @@ def header(level, used):
         ';   level 4 adds   _NR / _FR  the player is near (within 8 on both axes) / far     _RR _RL _RD _RU  this frame\'s random direction is right / left / down / up',
         ';            _YR _YL _YD _YU  the chase, but the Y gap is closed first (the plain _CR _CL _CD _CU close X first)',
         ';            SEL chooses sprite 0..4 (0 the player, 1..4 the chasers); player flag 0 restarts the frame counter (SETF1 0 in the hit routine)', '']
-    return ['; console%d: level %d, %s. Built from console by gamecpu%d.' % (level, level, {2: 'dodge', 3: 'chase', 4: 'four chasers', 5: 'four chasers and a table of the ten longest runs', 6: 'four chasers, the time on the screen and a menu with the table'}[level], level),
+    return ['; console%d: level %d, %s. Built from console by gamecpu%d.' % (level, level, {2: 'dodge', 3: 'chase', 4: 'four chasers', 5: 'four chasers and a table of the ten longest runs', 6: 'four chasers, the time on the screen and a menu with the table', 7: 'chasers that speed up and one that aims ahead, the time and a menu'}[level], level),
             '; Edit, save, then Stop and Run.  Each instruction is 4 bytes: ext, opcode, argument, condition (see the .lanes line).',
             '.lanes 24576 0 8192 16384', '',
             ';   opcode   bit 0 ADDX   X = X + argument            bit 4 SETF  write a flag of the sprite (it has four, 0 to 3)',
@@ -401,6 +408,6 @@ def assemble(src):
     return bytes(out.get(i, 0) for i in range(top)), labels, pc
 
 if __name__ == '__main__':
-    for level in (2, 3, 4, 5, 6):
+    for level in (2, 3, 4, 5, 6, 7):
         t = asm_text(level); binary, labels, n = assemble(t)
         print(level, n, 'instructions', labels, 'ops', len([l for l in t.split('\n') if l.startswith('.op')]))

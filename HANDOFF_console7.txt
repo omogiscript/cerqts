@@ -1,0 +1,12 @@
+Notes for CERQUTS_HANDOFF.txt and GAPS.md about console7 (paste them in; a separate file so that the patch does not clash with your own edits). Needs console6.
+
+== CERQUTS_HANDOFF.txt (the Console section) ==
+  console7       chips/console7.gamecpu.chip, examples/console7.{omni,asm,bin,md} (new; console2 to console6 unchanged): console6 plus two rules. NOT TESTED: written and generated only, the user tests it.
+                1. Speed ramp: a 2-bit frame counter (fp0, fp1, one step per LATCH) and tier signals from the BCD time (t15, t30, t60 in gen2.py). skipA (Blinky, Pinky): half speed until 15 s, 3 of 4 frames until 30 s, then every
+                frame; skipB (Clyde, Guard): the same at 30 s and 60 s. The program reads them as flags 0 and 1 of SPRITE 6 (no registers; dec[6]; two buffer gates skAb / skBb that the flag tree reads), so every chaser
+                starts with SEL 6; JUMP_F 0 (or 1), skipN and has SEL m again after the label, before JUMP_HIT (the hit test uses the selected sprite). The TOG / JUMP_NF pair of console3 to 6 is gone from level 7.
+                2. Aim ahead: Pinky (sprite 2) chases player + 8 pixels in the held direction (not near, keys from the latches lR lL lD lU): adders ldX / ldY add +-8 to the hit adders' (player - mob), and the chase's
+                sidedness() reads ld instead of hit on level 7. Hit and NEAR still use the hit adders (the real position). lead_en = dec[2] and not near.
+                Groups for the packer: 'rl' (new gates) was added to the list. gen2.py: rules = level >= 7.
+== GAPS.md ==
+- Console7: not tested. Things to look at: is the speed ramp fast enough / too fast; does Pinky catch a player who runs straight; the 3-of-4 pattern may look uneven; Pinky can move on both axes in a frame when the lead switches off mid-step.
