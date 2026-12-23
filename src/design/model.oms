@@ -63,6 +63,9 @@ const ROBOT: int = 46;   // robot car (yaphe-engine): 0 IN1, 1 IN2, 2 ENA, 3 IN3
 const WHEEL: int = 47;   // powered wheel (physics): 0 M+, 1 M-. Has physical fields (see physName); no electrical or physical behaviour yet
 const RADIOTX: int = 48; // radio transmitter: 0..3 D0..D3 in, 4 VCC, 5 GND.  val = channel
 const RADIORX: int = 49; // radio receiver: 0..3 Q0..Q3 out, 4 VCC, 5 GND.  val = channel
+const BODY: int = 50;    // solid piece (physics): no pins. mass, length, width
+const HINGE: int = 51;   // motor hinge (physics): 0 M+, 1 M-. offset, speed, torque
+const SLIDER: int = 52;  // motor slider (physics): 0 M+, 1 M-. offset, speed, force, travel
 function isRadio(k: int) => bool { return k == RADIOTX || k == RADIORX; }
 const USB: int = 45;     // USB power input: 0 VIN (sense), 1 GND, 2 5V. Off while VIN is above 6.6 V, 500 mA limit
 function isBlock(k: int) => bool { return k >= REG8 && k <= LCD; }
@@ -179,11 +182,12 @@ function mmH(k: int) => float {
 const SLOTS: int = 4096;        // a pin is named part * SLOTS + pin. Only a naming scheme: nothing reserves this much
 
 // val: ohms (RES, POT end to end) or farads (CAP).  pos: pot wiper, 0..1.  down: button held (not saved).
-struct Part { kind: int = 0; x: float = 0.0; y: float = 0.0; rot: int = 0; val: float = 0.0; pos: float = 0.5; posY: float = 0.5; rx: float = 0.5; ry: float = 0.5; down: bool = false; cid: int = 0; lbl0: int = 0; lbl1: int = 0; see: float = 0.0; phMass: float = 0.0; phOx: float = 0.0; phOy: float = 0.0; phRad: float = 0.0; phGrip: float = 0.0; phDrive: float = 0.0; phExp: int = 0; exv: float[16]; }   // see: above 0 = see-through. cid: chip name hash. lbl: up to 8 packed characters
+struct Part { kind: int = 0; x: float = 0.0; y: float = 0.0; rot: int = 0; val: float = 0.0; pos: float = 0.5; posY: float = 0.5; rx: float = 0.5; ry: float = 0.5; down: bool = false; cid: int = 0; lbl0: int = 0; lbl1: int = 0; see: float = 0.0; phMass: float = 0.0; phOx: float = 0.0; phOy: float = 0.0; phRad: float = 0.0; phGrip: float = 0.0; phDrive: float = 0.0; phLen: float = 0.0; phWid: float = 0.0; phSpeed: float = 0.0; phTorque: float = 0.0; phVel: float = 0.0; phForce: float = 0.0; phTravel: float = 0.0; phExp: int = 0; exv: float[16]; }   // see: above 0 = see-through. cid: chip name hash. lbl: up to 8 packed characters
 struct Wire { a: int = 0; ap: int = 0; b: int = 0; bp: int = 0; }
 
 function pins(kind: int) => int {
     let n: int = 2;
+    if (kind == BODY) { n = 0; }
     if (kind == GND) { n = 1; }
     if (kind == POT || kind == SERVO) { n = 3; }
     if (kind == SEG7) { n = 9; }
@@ -278,7 +282,7 @@ function pinName(kind: int, i: int) => char* {
         if (kind == RADIORX) { s = "Q0"; if (i == 1) { s = "Q1"; } if (i == 2) { s = "Q2"; } if (i == 3) { s = "Q3"; } }
         if (i == 4) { s = "VCC"; } if (i == 5) { s = "GND"; }
     }
-    if (kind == WHEEL) { s = "M+"; if (i == 1) { s = "M-"; } }
+    if (kind == WHEEL || kind == HINGE || kind == SLIDER) { s = "M+"; if (i == 1) { s = "M-"; } }
     return s;
 }
 
@@ -305,28 +309,62 @@ function digitalPinName(kind: int, i: int) => char* {
 // The layers planned on top (sub-project value, placed copy in a world, exposed fields on a chip) are not built yet.
 const EXP_MAX: int = 16;    // exposed fields one chip can offer
 const EXP_NAME: int = 40;   // characters of an exposed field's name, including the end
-const PH_N: int = 6;
+const PH_N: int = 13;
+const PH_VEL: int = 10;     // m/s at full command
+const PH_FORCE: int = 11;   // N
+const PH_TRAVEL: int = 12;  // m, how far a slider goes
 const PH_MASS: int = 0;     // kg
 const PH_OX: int = 1;       // m, position on the chassis, +x forward
 const PH_OY: int = 2;       // m, +y left
 const PH_RAD: int = 3;      // m, wheel radius
 const PH_GRIP: int = 4;     // N, sideways grip
 const PH_DRIVE: int = 5;    // N, drive force at full command
-function isPhysical(k: int) => bool { return k == WHEEL; }
+const PH_LEN: int = 6;      // m, body length (+x)
+const PH_WID: int = 7;      // m, body width
+const PH_SPEED: int = 8;    // rad/s at full command
+const PH_TORQUE: int = 9;   // N*m
+function isPhysical(k: int) => bool { return k == WHEEL || k == BODY || k == HINGE || k == SLIDER; }
+// which fields a kind has
+function physHas(k: int, f: int) => bool {
+    let yes: bool = k == WHEEL && f <= PH_DRIVE;
+    if (k == BODY) { yes = f == PH_MASS || f == PH_LEN || f == PH_WID; }
+    if (k == HINGE) { yes = f == PH_OX || f == PH_OY || f == PH_SPEED || f == PH_TORQUE; }
+    if (k == SLIDER) { yes = f == PH_OX || f == PH_OY || f >= PH_VEL; }
+    return yes;
+}
 function physName(f: int) => char* {
     let s: char* = "mass";
     if (f == PH_OX) { s = "offset x"; } if (f == PH_OY) { s = "offset y"; } if (f == PH_RAD) { s = "radius"; }
+    if (f == PH_VEL) { s = "speed"; } if (f == PH_FORCE) { s = "force"; } if (f == PH_TRAVEL) { s = "travel"; }
+    if (f == PH_LEN) { s = "length"; } if (f == PH_WID) { s = "width"; }
+    if (f == PH_SPEED) { s = "speed"; } if (f == PH_TORQUE) { s = "torque"; }
     if (f == PH_GRIP) { s = "side grip"; } if (f == PH_DRIVE) { s = "drive force"; }
     return s;
 }
 function physUnit(f: int) => char* {
     let s: char* = "kg";
-    if (f == PH_OX || f == PH_OY || f == PH_RAD) { s = "m"; }
+    if (f == PH_OX || f == PH_OY || f == PH_RAD || f == PH_LEN || f == PH_WID) { s = "m"; }
+    if (f == PH_VEL) { s = "m/s"; } if (f == PH_FORCE) { s = "N"; } if (f == PH_TRAVEL) { s = "m"; }
+    if (f == PH_SPEED) { s = "rad/s"; } if (f == PH_TORQUE) { s = "Nm"; }
     if (f == PH_GRIP || f == PH_DRIVE) { s = "N"; }
     return s;
 }
 function physDefault(k: int, f: int) => float {
     let v: float = 0.0;
+    if (k == BODY) {
+        if (f == PH_MASS) { v = 0.2; }
+        if (f == PH_LEN) { v = 0.14; }
+        if (f == PH_WID) { v = 0.1; }
+    }
+    if (k == HINGE) {
+        if (f == PH_SPEED) { v = 3.0; }
+        if (f == PH_TORQUE) { v = 0.1; }
+    }
+    if (k == SLIDER) {
+        if (f == PH_VEL) { v = 0.1; }
+        if (f == PH_FORCE) { v = 1.0; }
+        if (f == PH_TRAVEL) { v = 0.1; }
+    }
     if (k == WHEEL) {
         if (f == PH_MASS) { v = 0.05; }
         if (f == PH_RAD) { v = 0.02; }
@@ -347,6 +385,13 @@ function physRawOf(p: Part*, f: int) => float {
     if (f == PH_RAD) { v = p.phRad; }
     if (f == PH_GRIP) { v = p.phGrip; }
     if (f == PH_DRIVE) { v = p.phDrive; }
+    if (f == PH_LEN) { v = p.phLen; }
+    if (f == PH_WID) { v = p.phWid; }
+    if (f == PH_SPEED) { v = p.phSpeed; }
+    if (f == PH_TORQUE) { v = p.phTorque; }
+    if (f == PH_VEL) { v = p.phVel; }
+    if (f == PH_FORCE) { v = p.phForce; }
+    if (f == PH_TRAVEL) { v = p.phTravel; }
     return v;
 }
 // the value that counts: what was set, else the default of the kind

@@ -1,16 +1,4 @@
 // arena only: a list of the placed chips and boards, a floating window that looks inside one, and a swap between the two views.
-    // does this chip hold a wheel, at any depth
-    holdsWheel(cid: int, depth: int) => bool {
-        let d: Ch.ChipDef* = this.lib.find(cid);
-        if (d == nullptr || depth > 8) { return false; }
-        let found: bool = false;
-        for (let j: int = 0; j < (d.parts.len as int); j = j + 1) {
-            if (d.parts.data[j].kind == M.WHEEL) { found = true; }
-            if (d.parts.data[j].kind == M.SUB && this.holdsWheel(d.parts.data[j].cid, depth + 1)) { found = true; }
-        }
-        return found;
-    }
-
     isChipAt(i: int) => bool { return i >= 0 && i < (this.parts.len as int) && this.parts.data[i].kind == M.SUB; }
 
     // the chip the inset shows, following the path down. inst gets its instance number. nullptr = nothing to show
@@ -111,12 +99,18 @@
             }
             return true;
         }
-        // a running car is picked where it is now, not where it started
-        if (press && this.rig.running() && this.rig.car.ready && this.isChipAt(this.carPart)) {
-            let dx: float = win.mx - this.sx(this.rig.car.px() * 6299.2);
-            let dy: float = win.my - this.sy(0.0 - this.rig.car.py() * 6299.2);
-            let r: float = 0.08 * 6299.2 * this.zoom;
-            if (!this.vSwap && dx * dx + dy * dy <= r * r) { this.sel = this.carPart; return true; }
+        // a moving chip is picked where it is now, not where it started
+        if (press && !this.vSwap && this.rig.running() && this.rig.phys.ready) {
+            for (let n: int = 0; n < this.rig.phys.bodies; n = n + 1) {
+                let at: int = this.rig.phys.home[n];
+                if (!this.isChipAt(at)) { continue; }
+                let px: float; let py: float; let c: float; let s: float;
+                this.rig.phys.pose(n, &px, &py, &c, &s);
+                let dx: float = win.mx - this.sx(px * 6299.2);
+                let dy: float = win.my - this.sy(0.0 - py * 6299.2);
+                let r: float = 0.08 * 6299.2 * this.zoom;
+                if (dx * dx + dy * dy <= r * r) { this.sel = at; return true; }
+            }
         }
         if (this.vSwap && this.vTop >= 0 && win.mx > LEFT_W && win.my > TOP_H) {
             this.chipInput(win, LEFT_W, TOP_H, (win.width() as float) - LEFT_W, (win.height() as float) - TOP_H);

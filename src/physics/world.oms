@@ -1,0 +1,161 @@
+// src/physics/world.oms -- builds whatever bodies, wheels and motor hinges it is given. It knows nothing about cars or arms.
+// Units: metres, kg, radians, N, N*m. +x right, +y up. Motor and wheel commands are -1..1.
+module W = import "../../../yaphe-oms/yaphe-engine/src/world2d/World2D.oms";
+module Mt = import "standard/1/Math.oms";
+module H = import "../../../yaphe-oms/yaphe-engine/src/core/Handle.oms";
+
+const MAX_B: int = 64;
+const MAX_W: int = 64;
+const MAX_H: int = 64;
+const STEP: double = 0.004;
+
+struct Physics {
+    world: W.World2D*;
+    ready: bool = false;
+    owed: double = 0.0;
+
+    body: H.Handle[64];
+    bodies: int = 0;
+
+    wheel: H.Handle[64];
+    wheelPin: int[64];       // M+ slot, M- is slot + 1
+    wheels: int = 0;
+    wheelBody: int[64];      // which body, and where on it, for drawing
+    wlx: float[64];
+    wly: float[64];
+
+    hinge: H.Handle[64];
+    hingePin: int[64];       // motor slot, or -1 for a free hinge
+    hingeSpeed: float[64];   // rad/s at full command
+    hingeTorque: float[64];
+    hinges: int = 0;
+
+    inWorld: bool = false;   // an arena tab is open: only then is there a world
+    walls: int = 0;
+    wround: bool[64];
+    wcx: float[64]; wcy: float[64]; whx: float[64]; why: float[64]; wang: float[64];
+
+    hx: float[64];           // body half sizes, for drawing
+    hy: float[64];
+    sx: float[64];           // where each body was made
+    sy: float[64];
+    sang: float[64];
+    home: int[64];           // the board part that rides this body, or -1
+    tag: int[64];            // the caller's own number for a body, 0 = none
+
+    addWall(round: bool, x: float, y: float, hx: float, hy: float, ang: float) => void {
+        if (this.walls >= 64) { return; }
+        let n: int = this.walls;
+        this.wround[n] = round; this.wcx[n] = x; this.wcy[n] = y; this.whx[n] = hx; this.why[n] = hy; this.wang[n] = ang;
+        this.walls = n + 1;
+    }
+
+    clear() => void {
+        if (this.ready) { delete this.world; }
+        this.ready = false;
+        this.bodies = 0; this.wheels = 0; this.hinges = 0;
+        this.owed = 0.0;
+    }
+
+    // a fresh world holding the arena's walls
+    start() => void {
+        this.clear();
+        this.world = W.createTopDownWorld2D();
+        this.ready = true;
+        for (let n: int = 0; n < this.walls; n = n + 1) {
+            if (this.wround[n]) {
+                let def = W.BodyDef2D{ kind: W.BODY_STATIC, shape: W.SHAPE_CIRCLE, x: this.wcx[n], y: this.wcy[n], radius: this.whx[n] };
+                this.world.createBody(def);
+            } else {
+                this.world.createStaticBox(this.wcx[n], this.wcy[n], this.whx[n], this.why[n], this.wang[n]);
+            }
+        }
+    }
+
+    // a solid box of any size. Returns its number, or -1 when full
+    addBody(x: float, y: float, hx: float, hy: float, ang: float, mass: float) => int {
+        if (!this.ready || this.bodies >= MAX_B) { return -1; }
+        let density: float = mass / (4.0 * hx * hy);
+        let n: int = this.bodies;
+        this.body[n] = this.world.createBox(x, y, hx, hy, ang, density);
+        this.hx[n] = hx; this.hy[n] = hy;
+        this.sx[n] = x; this.sy[n] = y; this.sang[n] = ang;
+        this.home[n] = -1;
+        this.tag[n] = 0;
+        this.bodies = n + 1;
+        return n;
+    }
+
+    // fix body b to body a
+    weld(a: int, b: int, x: float, y: float) => void {
+        if (a < 0 || b < 0) { return; }
+        this.world.createWeld(this.body[a], this.body[b], x, y);
+    }
+
+    // lx, ly: position on the body, in the body's own frame
+    addWheel(b: int, pin: int, lx: float, ly: float, radius: float, drive: float, grip: float) => void {
+        if (b < 0 || b >= this.bodies || this.wheels >= MAX_W) { return; }
+        let def = W.wheelDef2D(lx, ly, radius, drive, 0.5, grip);
+        def.rolling = (drive * 2.0) as f32;
+        let n: int = this.wheels;
+        this.wheel[n] = this.world.createWheel(this.body[b], def);
+        this.wheelPin[n] = pin;
+        this.wheelBody[n] = b; this.wlx[n] = lx; this.wly[n] = ly;
+        this.wheels = n + 1;
+    }
+
+    // a hinge at world point (x, y). a = -1 pins body b to the floor. pin = -1 leaves it swinging freely
+    addHinge(a: int, b: int, x: float, y: float, pin: int, speed: float, torque: float) => void {
+        if (b < 0 || b >= this.bodies || a >= this.bodies || this.hinges >= MAX_H) { return; }
+        let base: H.Handle;
+        if (a < 0) { base = this.world.createStaticBox(x, y, 0.002, 0.002, 0.0); }
+        else { base = this.body[a]; }
+        let n: int = this.hinges;
+        this.hinge[n] = this.world.createRevolute(base, this.body[b], x, y);
+        this.hingePin[n] = pin;
+        this.hingeSpeed[n] = speed;
+        this.hingeTorque[n] = torque;
+        this.hinges = n + 1;
+    }
+
+    // body b slides relative to a along the angle ang, between 0 and travel metres. Driven like a hinge
+    addSlider(a: int, b: int, x: float, y: float, ang: float, pin: int, speed: float, force: float, travel: float) => void {
+        if (b < 0 || b >= this.bodies || a >= this.bodies || this.hinges >= MAX_H) { return; }
+        let base: H.Handle;
+        if (a < 0) { base = this.world.createStaticBox(x, y, 0.002, 0.002, 0.0); }
+        else { base = this.body[a]; }
+        let n: int = this.hinges;
+        this.hinge[n] = this.world.createPrismatic(base, this.body[b], x, y, Mt.cos(ang as double) as float,
+                                                   Mt.sin(ang as double) as float, 0.0, travel);
+        this.hingePin[n] = pin;
+        this.hingeSpeed[n] = speed;
+        this.hingeTorque[n] = force;
+        this.hinges = n + 1;
+    }
+
+    driveWheel(n: int, command: double) => void {
+        this.world.setWheelDrive(this.wheel[n], command as f32);
+    }
+
+    // at command 0 the motor holds still, like a geared motor
+    driveHinge(n: int, command: double) => void {
+        if (this.hingePin[n] < 0) { return; }
+        this.world.setJointMotor(this.hinge[n], (command as float) * this.hingeSpeed[n], this.hingeTorque[n]);
+    }
+
+    advance(seconds: double) => void {
+        if (!this.ready) { return; }
+        this.owed = this.owed + seconds;
+        while (this.owed >= STEP) {
+            this.world.step(STEP as f32);
+            this.owed = this.owed - STEP;
+        }
+    }
+
+    // where body n is now, for drawing
+    pose(n: int, x: float*, y: float*, c: float*, s: float*) => void {
+        let t = this.world.getTransform(this.body[n]);
+        x[0] = t.p.x as float; y[0] = t.p.y as float;
+        c[0] = t.q.c as float; s[0] = t.q.s as float;
+    }
+}

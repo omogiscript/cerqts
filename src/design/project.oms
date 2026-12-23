@@ -19,7 +19,7 @@ function readCircuit(root: J.JsonValue*, parts: L.List<M.Part>*, wires: L.List<M
                 p.pos = 0.5;
                 p.down = false;
                 p.cid = 0; p.lbl0 = 0; p.lbl1 = 0; p.see = 0.0;
-                p.phMass = 0.0; p.phOx = 0.0; p.phOy = 0.0; p.phRad = 0.0; p.phGrip = 0.0; p.phDrive = 0.0; p.phExp = 0;
+                p.phMass = 0.0; p.phOx = 0.0; p.phOy = 0.0; p.phRad = 0.0; p.phGrip = 0.0; p.phDrive = 0.0; p.phLen = 0.0; p.phWid = 0.0; p.phSpeed = 0.0; p.phTorque = 0.0; p.phVel = 0.0; p.phForce = 0.0; p.phTravel = 0.0; p.phExp = 0;
                 for (let k: int = 0; k < M.EXP_MAX; k = k + 1) { p.exv[k] = 0.0; }
                 p.posY = 0.5; p.rx = 0.5; p.ry = 0.5;
                 if (v.length() >= 6) {
@@ -47,6 +47,13 @@ function readCircuit(root: J.JsonValue*, parts: L.List<M.Part>*, wires: L.List<M
                     if (ph.length() >= 4) { p.phRad = ph.at(3).asNum(0.0) as float; }
                     if (ph.length() >= 5) { p.phGrip = ph.at(4).asNum(0.0) as float; }
                     if (ph.length() >= 6) { p.phDrive = ph.at(5).asNum(0.0) as float; }
+                    if (ph.length() >= 8) { p.phLen = ph.at(7).asNum(0.0) as float; }
+                    if (ph.length() >= 9) { p.phWid = ph.at(8).asNum(0.0) as float; }
+                    if (ph.length() >= 10) { p.phSpeed = ph.at(9).asNum(0.0) as float; }
+                    if (ph.length() >= 11) { p.phTorque = ph.at(10).asNum(0.0) as float; }
+                    if (ph.length() >= 12) { p.phVel = ph.at(11).asNum(0.0) as float; }
+                    if (ph.length() >= 13) { p.phForce = ph.at(12).asNum(0.0) as float; }
+                    if (ph.length() >= 14) { p.phTravel = ph.at(13).asNum(0.0) as float; }
                 }
                 parts.push(p);
             }

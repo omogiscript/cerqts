@@ -3,7 +3,7 @@
         this.sel = -1; this.selWire = -1; this.wireFrom = -1; this.drag = false; this.panning = false; this.held = -1; this.potDrag = -1; this.heldFlat = -1; this.facePot = -1;
         this.boxing = false; this.mark.clear();
         this.typing = TYPE_NONE; this.textLen = 0; this.text[0] = 0 as char;
-        this.vTop = -1; this.vSwap = false; this.vDrag = 0; this.carPart = -1;
+        this.vTop = -1; this.vSwap = false; this.vDrag = 0;
     }
 
     dropList(list: L.List<char*>*) => void {
@@ -66,6 +66,7 @@
             for (let k: int = 0; k < M.EXP_MAX; k = k + 1) { if (this.parts.data[i].exv[k] != 0.0) { lastEv = k; } }
             let hasPh: bool = this.parts.data[i].phMass != 0.0 || this.parts.data[i].phOx != 0.0 || this.parts.data[i].phOy != 0.0
                               || this.parts.data[i].phRad != 0.0 || this.parts.data[i].phGrip != 0.0 || this.parts.data[i].phDrive != 0.0
+                              || this.parts.data[i].phLen != 0.0 || this.parts.data[i].phWid != 0.0 || this.parts.data[i].phSpeed != 0.0 || this.parts.data[i].phTorque != 0.0 || this.parts.data[i].phVel != 0.0 || this.parts.data[i].phForce != 0.0 || this.parts.data[i].phTravel != 0.0
                               || this.parts.data[i].phExp != 0 || lastEv >= 0;
             if (this.parts.data[i].see > 0.0 || hasPh) { J.pushNum(p, this.parts.data[i].see as double); }
             if (hasPh) {                                   // an 11th element, only when a physical field was changed
@@ -81,6 +82,13 @@
                     J.pushNum(q, this.parts.data[i].phGrip as double);
                     J.pushNum(q, this.parts.data[i].phDrive as double);
                     J.pushNum(q, this.parts.data[i].phExp as double);
+                    J.pushNum(q, this.parts.data[i].phLen as double);
+                    J.pushNum(q, this.parts.data[i].phWid as double);
+                    J.pushNum(q, this.parts.data[i].phSpeed as double);
+                    J.pushNum(q, this.parts.data[i].phTorque as double);
+                    J.pushNum(q, this.parts.data[i].phVel as double);
+                    J.pushNum(q, this.parts.data[i].phForce as double);
+                    J.pushNum(q, this.parts.data[i].phTravel as double);
                 }
                 p.push(q);
             }

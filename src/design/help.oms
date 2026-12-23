@@ -22,6 +22,9 @@ function partName(k: int) => char* {
     if (k == M.SUPPLY) { s = "Power supply"; } if (k == M.DIODE) { s = "Diode"; } if (k == M.USB) { s = "USB power"; }
     if (k == M.KEY) { s = "Key"; }
     if (k == M.WHEEL) { s = "Wheel"; }
+    if (k == M.BODY) { s = "Body"; }
+    if (k == M.HINGE) { s = "Hinge"; }
+    if (k == M.SLIDER) { s = "Slider"; }
     if (k == M.RADIOTX) { s = "Radio TX"; } if (k == M.RADIORX) { s = "Radio RX"; }
     return s;
 }
@@ -40,6 +43,9 @@ function brief(k: int) => char* {
     if (k == M.OLED) { s = "128x64 I2C display, address 0x3C."; }
     if (k == M.STRIP) { s = "8 WS2812 colour pixels."; }
     if (k == M.ROBOT) { s = "Two-motor robot in a small arena (yaphe-engine). IN1/IN2/ENA and IN3/IN4/ENB drive the wheels like an L298; ENCA and ENCB pulse as the wheels turn."; }
+    if (k == M.BODY) { s = "A solid piece. Set mass, length and width in the Inspector (I), Props tab. Used when an arena runs."; }
+    if (k == M.HINGE) { s = "A motor hinge. Set offset, speed and torque in the Inspector (I), Props tab. Used when an arena runs."; }
+    if (k == M.SLIDER) { s = "A motor slider. Its chip's body slides forward from the joint, up to the travel set in the Props tab."; }
     if (k == M.WHEEL) { s = "A powered wheel. Select it and open the Inspector (I), Props tab: name it and set its mass, radius, grip and drive force; ex offers a field to the chip it is part of. Run an arena with your car chip in it: all wheels move one body, (M+ - M-) / 5 V is the drive."; }
     if (k == M.RADIOTX) { s = "Sends D0..D3 to every receiver on its channel. Needs power. Up/Down or Enter sets the channel."; }
     if (k == M.RADIORX) { s = "Q0..Q3 follow the transmitters on its channel. Needs power. Up/Down or Enter sets the channel."; }

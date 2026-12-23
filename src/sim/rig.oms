@@ -11,7 +11,8 @@ module Bz = import "devices/buzzer.oms";
 module D = import "devices/devices.oms";
 module O = import "devices/oled.oms";
 module Rb = import "devices/robot.oms";
-module Cr = import "devices/car.oms";
+module Mt = import "standard/1/Math.oms";
+module Ph = import "../physics/world.oms";
 module S = import "sim/spice.oms";
 module N = import "sim/netlist.oms";
 module M = import "design/model.oms";
@@ -76,7 +77,8 @@ struct Rig {
     rxI: L.List<int>;               // radio receiver output drivers, part * 4 + bit (-1 = none)
     rxR: L.List<int>;
     robots: int = 0;
-    car: Cr.Car;                    // the body the Wheel parts move
+    phys: Ph.Physics;               // the arena's bodies, wheels and hinges
+    pbody: L.List<int>;             // used while building them, per chip instance
     dev: L.List<int>;               // index of a part in shift, strip or oled; -1 = none left
     shifts: int = 0;
     strips: int = 0;

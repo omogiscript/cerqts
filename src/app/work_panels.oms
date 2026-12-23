@@ -215,6 +215,7 @@
         this.propsN = count;
         for (let i: int = 0; i < PROWS; i = i + 1) {
             let used: bool = i < count;
+            if (mode == 1 && used) { used = M.physHas(b.parts.data[b.sel].kind, i); }
             this.visRow(V_PROW0 + i, this.pRow[i], rowBase, used);
             if (used) {
                 let lab: char[40];

@@ -1,6 +1,8 @@
 # cerqts
 
-**Build a computer from the transistor-level ideas up, then run it.** cerqts is a desktop circuit and computer designer written entirely in [Omogiscript](https://github.com/omogiscript/omogiscript). Draw a circuit, write code for it and watch both run together, whether the brain is a real ATmega328P executing your compiled Arduino sketch or a CPU you designed yourself.
+**Design the chips, write the game, build the machine around it.** cerqts is a desktop circuit, computer and machine designer written entirely in [Omogiscript](https://github.com/omogiscript/omogiscript). Draw a circuit, write code for it and watch it run, whether the brain is a real ATmega328P executing your compiled Arduino sketch or a CPU you built from gates.
+
+It ships with a game console made only of logic parts, running a game with four chasers that speed up and aim ahead, an on-screen timer, a saved high-score table and sound. Every chip in it can be opened and watched while it runs.
 
 - **Real Arduino, real code.** A cycle-level ATmega328P core runs the HEX your sketch builds to, wired into an analog circuit solver with LEDs, servos, buzzers, an OLED, LED strips, shift registers, potentiometers and a scope.
 - **Your own architecture.** Build a CPU from gates, flip-flops, registers, an adder and memory, write its instruction set, and program it with an assembler you define. `computer8` is an 8-bit computer and the `console` examples are small game computers, all made of logic parts, and every one of them can be opened and read.
@@ -9,7 +11,24 @@
 - **Built to scale.** There are no fixed limits on chips, parts or nesting depth, and the editor stays usable on large circuits (zoom from the whole machine down to a single wire, with level of detail and a route cache).
 - **Real sizes.** Lengths are in millimetres, pins sit 2.54 mm apart, and a finished chip gets a DIP package or keeps the outline you drew.
 
-Next up is physics: parts that are also physical objects, so a motor driven by your circuit can turn a real wheel in a simulated world (see [yaphe-engine](https://github.com/omogiscript/yaphe-engine)). That is early work: today there is one stand-in robot part and a first Wheel part whose physical fields (mass, radius, grip, drive) you edit in the inspector's Props tab.
+Circuits can also move things. Put **Body**, **Wheel**, **Hinge** and **Slider** parts in chips, place them in an arena and drive them from your circuit. Nothing in the engine knows what a car or an arm is (physics by [yaphe-engine](https://github.com/omogiscript/yaphe-engine)). This is the newest part.
+
+## Things to try
+
+Copy any of these from **Examples** on the home screen.
+
+| Example | What it shows |
+| --- | --- |
+| [console8](examples/console8.md) | The full game console: its own CPU, game, menu, high scores kept between sessions, and sound |
+| [console](examples/console.md) to [console7](examples/console7.md) | The same machine built up level by level, from one movable diamond |
+| [computer8](examples/computer8.md) | An 8-bit computer from logic parts, with your own instruction set and assembler |
+| [plotter](examples/plotter.md) | That processor packed into one 18-pin chip and used in a new project |
+| [sketchpad](examples/sketchpad.md) | A small drawing toy with a gamepad |
+| remote_car | A four-wheeled car driven by radio |
+| arm | A two-joint arm made of two chips, one inside the other |
+| blink, pot_dimmer, oled_checker and more | Arduino sketches running on the simulated ATmega328P |
+
+To learn how the console was made, read [the guide to building a CPU and a game console](cerqts_consoles_and_cpus_guide.txt).
 
 ## Running it
 
@@ -20,12 +39,6 @@ Build and run `src/main.oms` with the Omogiscript engine, from the repository ro
 1. On the home screen, copy an example such as `blink`.
 2. Press **Code**, then **Build**, and go back to the circuit.
 3. Press **Run** (or Space).
-
-`computer8` is an 8-bit computer made from logic parts. It runs without a sketch; see [examples/computer8.md](examples/computer8.md).
-
-`console` is a small game computer: a CPU chip, a screen and four arrow keys, with a small diamond you move around. It also needs no sketch; see [examples/console.md](examples/console.md).
-
-`console2` is the next level: a bigger clone of the console chip with three mobs (two walk round a box, one bounces diagonally) that send you back to the start when they touch you; see [examples/console2.md](examples/console2.md). `console3` adds a mob that chases you; see [examples/console3.md](examples/console3.md). `console4` has four chasers with different rules and a frame counter; see [examples/console4.md](examples/console4.md).
 
 ## What works
 
@@ -39,6 +52,7 @@ Build and run `src/main.oms` with the Omogiscript engine, from the repository ro
 | Logic | Gates, flip-flop, clock, registers, adder, counter, mux, RAM, ROM, screen | Works |
 | Your own chips | Make chip, outline drawn on the workspace, displays on the face | Works |
 | Debugging | Pause, instruction and clock stepping, CPU inspector | Works |
+| Physics | Bodies, wheels, motor hinges and sliders, built from the chips in an arena | Early; sliders untested |
 | Look inside a chip | Live read-only view of its circuit | Works |
 | See through a chip | Its circuit drawn live inside its own shape, among the other parts | New |
 | SRAM viewer | SRAM tab in the inspector | Works |
@@ -124,7 +138,7 @@ Keyboard: D0..D7 hold the character code of the last key (Up 17, Down 18, Left 1
   src/code/       assembler, sketch build, host OS, text editor
   src/avr/        AVR core (cpu.oms + cpu/) and HEX loader
   src/tools/      demo runners (demo, s2, rc, oledwin)
-  examples/       sketches, circuits and the 8-bit computer (computer8.md)
+  examples/       sketches, circuits and the computers, consoles and machines
   chips/          saved chips
   docs/           plan
 ```

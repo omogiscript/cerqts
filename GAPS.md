@@ -1,7 +1,8 @@
 # GAPS
 
 ## Engine
-- (none logged yet)
+- Weld and slider joints: added to yaphe-engine (createWeld, createPrismatic), not compiled or run. A slider has no servo mode.
+- yaphe-engine bodies are boxes or circles only: drawn outlines cannot be a body yet.
 
 ## Standard library
 - (none logged yet)

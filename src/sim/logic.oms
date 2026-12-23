@@ -83,6 +83,7 @@ struct Logic {
     inst: L.List<M.Part>;       // every part after expanding chips
     topOf: L.List<int>;         // its top-level index, or -1
     stack: L.List<int>;         // instance numbers of the circuit being expanded; after build: analog index of each instance
+    parent: L.List<int>;         // per instance: the chip instance it sits in, -1 = on the board
     childBase: L.List<int>;     // per instance: instance of the first part inside it, -1 = not a chip
     useHead: L.List<int>;       // first reader entry of each net, -1 = none
     useGate: L.List<int>;       // reader entry: the gate
@@ -125,6 +126,7 @@ struct Logic {
         this.inst.push(p);
         this.topOf.push(top);
         this.childBase.push(-1);
+        this.parent.push(-1);
         let pins: int = M.pinsW(p.kind, M.widthOf(p.kind, p.val));
         if (p.kind == M.SUB) {
             let d: Ch.ChipDef* = lib.find(p.cid);
@@ -174,6 +176,7 @@ struct Logic {
         if (owner < (this.childBase.len as int)) { this.childBase.data[owner] = this.inst.len as int; }
         for (let i: u64 = 0; i < d.parts.len; i = i + 1) {
             let n: int = this.addInst(lib, d.parts.data[i], -1);
+            this.parent.data[n] = owner;
             this.stack.push(n);
             if (d.parts.data[i].kind == M.PIN) {
                 this.join(this.id(owner, pin), this.id(n, 0));
@@ -324,7 +327,7 @@ struct Logic {
         this.watch.clear(); this.eNet.clear(); this.eT.clear(); this.eV.clear();
         this.useHead.clear(); this.useGate.clear(); this.useNext.clear();
         this.work.clear(); this.clks.clear(); this.dffs.clear(); this.sws.clear(); this.keys.clear();
-        this.childBase.clear(); this.base.clear(); this.cnt.clear(); this.chain.clear(); this.brSlot.clear(); this.brNet.clear(); this.topNet.clear(); this.inst.clear(); this.topOf.clear(); this.stack.clear(); flat.clear(); flatW.clear();
+        this.childBase.clear(); this.parent.clear(); this.base.clear(); this.cnt.clear(); this.chain.clear(); this.brSlot.clear(); this.brNet.clear(); this.topNet.clear(); this.inst.clear(); this.topOf.clear(); this.stack.clear(); flat.clear(); flatW.clear();
         this.blockN = 0; this.brN = 0; this.tooBig = false; this.nLamp = 0;
         this.uf.push(0);
         let nTop: int = parts.len as int;

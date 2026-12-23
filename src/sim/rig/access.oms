@@ -42,30 +42,144 @@
         return m;
     }
 
-    // one body for all the Wheel parts in the (flattened) circuit. Offsets left at 0, 0 go left, right, left...
-    buildCar(parts: L.List<M.Part>*) => void {
-        this.car.clear();
-        if (!this.car.inWorld) { return; }      // a circuit tab runs the circuit only
-        let mass: float = 0.2;                  // the bare body
-        let wheels: int = 0;
-        for (let i: int = 0; i < this.nparts; i = i + 1) {
-            if (this.kind.data[i] != M.WHEEL) { continue; }
-            mass = mass + M.physNowOf(&parts.data[i], M.PH_MASS);
-            wheels = wheels + 1;
+    // the chip with a Body that instance i belongs to: itself or the nearest one out. -1 = none
+    pieceOf(i: int) => int {
+        let p: int = this.lg.parent.data[i];
+        while (p >= 0 && this.pbody.data[p] == -1) { p = this.lg.parent.data[p]; }
+        return p;
+    }
+
+    // the outermost chip around instance i, -1 when i is on the board itself
+    topChip(i: int) => int {
+        let p: int = this.lg.parent.data[i];
+        while (p >= 0 && this.lg.parent.data[p] >= 0) { p = this.lg.parent.data[p]; }
+        return p;
+    }
+
+    partOf(parts: L.List<M.Part>*, i: int) => M.Part* { return &parts.data[this.lg.flatOfInst(i)]; }
+
+    // Builds what the Body, Wheel and Hinge parts describe. A chip holding a Body is one piece; its wheels are on it,
+    // and its Hinge joins it to the piece around it, or to the floor. A nested piece with no Hinge is welded on.
+    // Wheels with no Body anywhere get a plain one per outermost chip.
+    buildPhysics(parts: L.List<M.Part>*) => void {
+        this.phys.clear();
+        if (!this.phys.inWorld || this.lg == nullptr) { return; }      // a circuit tab runs the circuit only
+        let n: int = this.lg.inst.len as int;
+        this.pbody.clear();
+        let loose: int = -1;                       // the first Body on the board itself
+        let any: bool = false;
+        for (let i: int = 0; i < n; i = i + 1) { this.pbody.push(-1); }
+        // pbody of a chip: -1 no Body, else (while collecting) the instance of its Body
+        for (let i: int = 0; i < n; i = i + 1) {
+            let k: int = this.lg.inst.data[i].kind;
+            if (k == M.WHEEL) { any = true; }
+            if (k != M.BODY) { continue; }
+            any = true;
+            let p: int = this.lg.parent.data[i];
+            if (p < 0) { if (loose < 0) { loose = i; } }
+            else if (this.pbody.data[p] == -1) { this.pbody.data[p] = i; }
         }
-        if (wheels == 0) { return; }
-        this.car.start(mass);
-        for (let i: int = 0; i < this.nparts; i = i + 1) {
-            if (this.kind.data[i] != M.WHEEL) { continue; }
-            let x: float = M.physNowOf(&parts.data[i], M.PH_OX);
-            let y: float = M.physNowOf(&parts.data[i], M.PH_OY);
+        if (!any) { return; }
+        this.phys.start();
+        let looseBody: int = -1;
+        if (loose >= 0) { looseBody = this.makePiece(parts, -1, loose); }
+        // outer chips come before the chips inside them, so a parent body always exists first
+        for (let p: int = 0; p < n; p = p + 1) {
+            let at: int = this.pbody.data[p];
+            if (at >= 0 && this.lg.inst.data[p].kind == M.SUB) { this.pbody.data[p] = -2 - this.makePiece(parts, p, at); }
+        }
+        // wheels
+        for (let i: int = 0; i < n; i = i + 1) {
+            if (this.lg.inst.data[i].kind != M.WHEEL) { continue; }
+            let p: int = this.pieceOf(i);
+            let b: int = looseBody;
+            if (p >= 0) { b = -2 - this.pbody.data[p]; }
+            else {
+                let t: int = this.topChip(i);
+                if (t >= 0) {
+                    if (this.pbody.data[t] == -1) { this.pbody.data[t] = -2 - this.makePiece(parts, t, -1); }
+                    b = -2 - this.pbody.data[t];
+                } else if (looseBody < 0) {
+                    looseBody = this.makePiece(parts, -1, -1 - i);
+                    b = looseBody;
+                }
+            }
+            if (b < 0) { continue; }
+            let wp: M.Part* = this.partOf(parts, i);
+            let x: float = M.physNowOf(wp, M.PH_OX);
+            let y: float = M.physNowOf(wp, M.PH_OY);
             if (x == 0.0 && y == 0.0) {
                 y = 0.045;
-                if (this.car.count % 2 == 1) { y = -0.045; }
+                if (this.phys.wheels % 2 == 1) { y = -0.045; }
             }
-            this.car.add(i * M.SLOTS, x, y, M.physNowOf(&parts.data[i], M.PH_RAD),
-                         M.physNowOf(&parts.data[i], M.PH_DRIVE), M.physNowOf(&parts.data[i], M.PH_GRIP));
+            this.phys.addWheel(b, this.lg.flatOfInst(i) * M.SLOTS, x, y, M.physNowOf(wp, M.PH_RAD),
+                               M.physNowOf(wp, M.PH_DRIVE), M.physNowOf(wp, M.PH_GRIP));
         }
+    }
+
+    // one body. p: its chip instance, -1 = the board. at: the Body instance, -1 = a plain body for chip p,
+    // below -1 = a plain body where the loose wheel (-1 - at) is
+    makePiece(parts: L.List<M.Part>*, p: int, at: int) => int {
+        let len: float = 0.14; let wid: float = 0.1; let mass: float = 0.2;
+        if (at >= 0) {
+            let bp: M.Part* = this.partOf(parts, at);
+            len = M.physNowOf(bp, M.PH_LEN); wid = M.physNowOf(bp, M.PH_WID); mass = M.physNowOf(bp, M.PH_MASS);
+        }
+        let n: int = this.lg.inst.len as int;
+        for (let i: int = 0; i < n; i = i + 1) {
+            if (this.lg.inst.data[i].kind != M.WHEEL) { continue; }
+            let q: int = this.pieceOf(i);
+            if (q < 0) { q = this.topChip(i); }
+            if (q == p) { mass = mass + M.physNowOf(this.partOf(parts, i), M.PH_MASS); }
+        }
+        // where it starts: on the board part that holds it
+        let home: int = p;
+        while (home >= 0 && this.lg.parent.data[home] >= 0) { home = this.lg.parent.data[home]; }
+        if (p < 0) { home = at; if (at < -1) { home = -1 - at; } }
+        let hp: M.Part* = this.partOf(parts, home);
+        let x: float = hp.x / 6299.2;
+        let y: float = 0.0 - hp.y / 6299.2;
+        let ang: float = 0.0 - (hp.rot as float) * 1.5707963;
+
+        let hinge: int = -1;
+        for (let i: int = 0; p >= 0 && i < n; i = i + 1) {
+            if (hinge < 0 && (this.lg.inst.data[i].kind == M.HINGE || this.lg.inst.data[i].kind == M.SLIDER) && this.pieceOf(i) == p) { hinge = i; }
+        }
+        let outer: int = -1;
+        if (p >= 0) { outer = this.pieceOf(p); }
+        let base: int = -1;
+        if (outer >= 0) { base = -2 - this.pbody.data[outer]; }
+        let jx: float = x; let jy: float = y;
+        if (hinge >= 0 || base >= 0) {
+            // the joint sits at the hinge's offset from the outer body (or from the chip), and this body starts there
+            if (base >= 0) { x = this.phys.sx[base]; y = this.phys.sy[base]; ang = this.phys.sang[base]; }
+            let ox: float = 0.0; let oy: float = 0.0;
+            if (hinge >= 0) {
+                ox = M.physNowOf(this.partOf(parts, hinge), M.PH_OX);
+                oy = M.physNowOf(this.partOf(parts, hinge), M.PH_OY);
+            }
+            let c: float = Mt.cos(ang as double) as float;
+            let s: float = Mt.sin(ang as double) as float;
+            jx = x + c * ox - s * oy;
+            jy = y + s * ox + c * oy;
+            x = jx + c * len * 0.5;
+            y = jy + s * len * 0.5;
+        }
+        let b: int = this.phys.addBody(x, y, len * 0.5, wid * 0.5, ang, mass);
+        if (b < 0) { return -1; }
+        if (p >= 0) { this.phys.tag[b] = this.lg.inst.data[p].cid; }
+        if (p >= 0 && outer < 0) { this.phys.home[b] = home; }
+        if (p < 0 && at >= 0) { this.phys.home[b] = at; }
+        if (hinge >= 0) {
+            let hg: M.Part* = this.partOf(parts, hinge);
+            let pin: int = this.lg.flatOfInst(hinge) * M.SLOTS;
+            if (hg.kind == M.SLIDER) {
+                this.phys.addSlider(base, b, jx, jy, ang, pin, M.physNowOf(hg, M.PH_VEL), M.physNowOf(hg, M.PH_FORCE), M.physNowOf(hg, M.PH_TRAVEL));
+            } else {
+                this.phys.addHinge(base, b, jx, jy, pin, M.physNowOf(hg, M.PH_SPEED), M.physNowOf(hg, M.PH_TORQUE));
+            }
+        } else if (base >= 0) { this.phys.weld(base, b, jx, jy); }
+        return b;
     }
 
     robotAt(n: int) => Rb.Robot* {

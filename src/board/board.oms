@@ -142,7 +142,6 @@ struct Board {
     insidePath: L.List<int>;          // part index at each level, starting with the top-level chip
     insideDepth: int = 0;
     // the arena's list and floating window (inset.oms)
-    carPart: int = -1;           // the placed chip that rides the car
     vTop: int = -1;              // the placed chip in the window, -1 = closed
     vPath: int[8]; vDepth: int = 0; vUnder: int = -1;
     vX: float = 0.0; vY: float = 0.0; vZ: float = 1.0; vFit: bool = false;

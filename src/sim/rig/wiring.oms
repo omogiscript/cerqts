@@ -221,7 +221,7 @@
             let k: int = parts.data[i].kind;
             this.kind.data[i] = k;
             for (let p: int = 0; p < M.pins(k); p = p + 1) {
-                if ((k != M.ATMEGA && k != M.XTAL && k != M.SEG7 && k != M.HC595 && k != M.WHEEL) || this.nl.isWired(i * M.SLOTS + p)) { this.nl.nodeOf(i * M.SLOTS + p); }
+                if ((k != M.ATMEGA && k != M.XTAL && k != M.SEG7 && k != M.HC595 && k != M.WHEEL && k != M.HINGE && k != M.SLIDER) || this.nl.isWired(i * M.SLOTS + p)) { this.nl.nodeOf(i * M.SLOTS + p); }
             }
         }
         if (this.probeSlot >= 0 && this.probeSlot / M.SLOTS < np) { this.nl.nodeOf(this.probeSlot); }
@@ -342,7 +342,7 @@
             let hasElem: bool = k == M.RES || k == M.LED || k == M.CAP || k == M.BTN || k == M.POT;
             if (hasElem && this.elem.data[i] < 0) { full = true; }
         }
-        this.buildCar(parts);
+        this.buildPhysics(parts);
         // servos and buzzers follow the edges of the source of their signal, which 1 ms solves cannot show
         this.taps = 0;
         if (this.lg != nullptr) { for (let n: int = 0; n < (this.lg.watch.len as int); n = n + 1) { this.lg.watch.data[n] = 0; } }

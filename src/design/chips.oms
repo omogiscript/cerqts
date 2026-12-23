@@ -121,7 +121,7 @@ struct Library {
                 partLabel(k, d.parts.data[j].lbl0, d.parts.data[j].lbl1, j, &own as char*);
                 if (M.isPhysical(k)) {
                     for (let f: int = 0; f < M.PH_N; f = f + 1) {
-                        if ((bits & (1 << f)) != 0 && e.n < M.EXP_MAX) {
+                        if (M.physHas(k, f) && (bits & (1 << f)) != 0 && e.n < M.EXP_MAX) {
                             let dst: char* = (&e.names as char*) + e.n * M.EXP_NAME;
                             Io.snprintf(dst, M.EXP_NAME, "%s %s", &own as char*, M.physName(f));
                             e.fields[e.n] = f;

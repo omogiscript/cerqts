@@ -20,13 +20,18 @@
         if (this.insideOpen) { this.insideFrame(win, pen); return; }
 
         if (this.fitFrames > 0) { this.fit(win); this.fitFrames = this.fitFrames - 1; }
-        // while running, the car's chip is drawn where the car is; its saved position is put back below
-        let rides: bool = this.world && this.rig.running() && this.rig.car.ready && this.isChipAt(this.carPart);
-        let homeX: float = 0.0; let homeY: float = 0.0;
-        if (rides) {
-            homeX = this.parts.data[this.carPart].x; homeY = this.parts.data[this.carPart].y;
-            this.parts.data[this.carPart].x = this.rig.car.px() * 6299.2;
-            this.parts.data[this.carPart].y = 0.0 - this.rig.car.py() * 6299.2;
+        // while running, a chip with a body is drawn where the body is; its saved position is put back below
+        let rides: int = 0;
+        if (this.world && this.rig.running() && this.rig.phys.ready) { rides = this.rig.phys.bodies; }
+        let homeX: float[64]; let homeY: float[64];
+        for (let n: int = 0; n < rides; n = n + 1) {
+            let at: int = this.rig.phys.home[n];
+            if (at < 0 || at >= (this.parts.len as int)) { continue; }
+            homeX[n] = this.parts.data[at].x; homeY[n] = this.parts.data[at].y;
+            let px: float; let py: float; let c: float; let s: float;
+            this.rig.phys.pose(n, &px, &py, &c, &s);
+            this.parts.data[at].x = px * 6299.2;
+            this.parts.data[at].y = 0.0 - py * 6299.2;
         }
         let z: float = this.zoom;
         // dotted grid that pans and zooms with the circuit. It is always drawn: zoomed out, the spacing doubles until
@@ -62,6 +67,10 @@
                     pen.strokeRoundRect(x - w - 6.0, y - h - 6.0, w * 2.0 + 12.0, h * 2.0 + 12.0, 9.0, 1.5, 0xFFD54FFF);
                 }
             }
+            // a moving chip is drawn by drawCar as its turned body, not as an upright box. See-through ones stay as they are
+            let moved: bool = false;
+            for (let n: int = 0; n < rides; n = n + 1) { if (this.rig.phys.home[n] == i) { moved = true; } }
+            if (moved && this.parts.data[i].see == 0.0) { continue; }
             if (w < 3.0 && h < 3.0 && k != M.SUB) {          // far out a part is a dot
                 pen.fillRect(x - 1.0, y - 1.0, 2.0, 2.0, 0x8A90A8FF);
                 continue;
@@ -97,6 +106,9 @@
             if (k == M.RADIOTX) { col = 0x1F4E5AFF; label = "TX"; }
             if (k == M.RADIORX) { col = 0x1F4E5AFF; label = "RX"; }
             if (k == M.WHEEL) { col = 0x2B2F3AFF; label = "WH"; }
+            if (k == M.BODY) { col = 0x4A4F5CFF; label = "BODY"; }
+            if (k == M.HINGE) { col = 0x5A4A2AFF; label = "HG"; }
+            if (k == M.SLIDER) { col = 0x3A5A4AFF; label = "SL"; }
             if (M.isDigital(k)) {
                 col = 0x26304AFF; label = "";
                 if (z < 0.7) {                       // zoomed out the names are unreadable, so each gate type gets its own tint
@@ -354,37 +366,51 @@
         this.drawCar(win, pen);
         this.panels(win, pen);
         this.insetDraw(win, pen);
-        if (rides) { this.parts.data[this.carPart].x = homeX; this.parts.data[this.carPart].y = homeY; }
+        for (let n: int = 0; n < rides; n = n + 1) {
+            let at: int = this.rig.phys.home[n];
+            if (at >= 0 && at < (this.parts.len as int)) { this.parts.data[at].x = homeX[n]; this.parts.data[at].y = homeY[n]; }
+        }
         if (this.profile) { this.timing(pen, frameMs, now, tPrep, tSim, tParts, tWires); }
     }
 
     // F3: milliseconds per phase of a frame (averaged), and how much the canvas was asked to draw. "frame" is the time
     // between frames as you see it; "cpu" is this function alone, so frame much larger than cpu means the wait is outside it
+    // bodies and wheels are drawn on the arena itself; up is +y
     drawCar(win: C.Win*, pen: C.Pen2D*) => void {
-        if (!this.world || !this.rig.running() || !this.rig.car.ready) { return; }
-        let sc: float = 6299.2 * this.zoom;                     // the car is drawn on the arena itself; up is +y
+        if (!this.world || !this.rig.running() || !this.rig.phys.ready) { return; }
+        let sc: float = 6299.2 * this.zoom;
         let x: float = this.sx(0.0);
         let y: float = this.sy(0.0);
-        let px: float = this.rig.car.px();
-        let py: float = this.rig.car.py();
-        let c: float = this.rig.car.rc();
-        let s: float = this.rig.car.rs();
-        let ax: float = x + (px + c * 0.07 - s * 0.05) * sc;    // front left
-        let ay: float = y - (py + s * 0.07 + c * 0.05) * sc;
-        let bx: float = x + (px + c * 0.07 + s * 0.05) * sc;    // front right
-        let by: float = y - (py + s * 0.07 - c * 0.05) * sc;
-        let cx: float = x + (px - c * 0.07 + s * 0.05) * sc;    // back right
-        let cy: float = y - (py - s * 0.07 - c * 0.05) * sc;
-        let dx: float = x + (px - c * 0.07 - s * 0.05) * sc;    // back left
-        let dy: float = y - (py - s * 0.07 + c * 0.05) * sc;
-        pen.line(ax, ay, bx, by, 3.0, 0xFFB454FF);
-        pen.line(bx, by, cx, cy, 2.0, 0xE8ECF8FF);
-        pen.line(cx, cy, dx, dy, 2.0, 0xE8ECF8FF);
-        pen.line(dx, dy, ax, ay, 2.0, 0xE8ECF8FF);
-        for (let n: int = 0; n < this.rig.car.count; n = n + 1) {
-            let lx: float = this.rig.car.wx[n];
-            let ly: float = this.rig.car.wy[n];
-            pen.circle(x + (px + c * lx - s * ly) * sc, y - (py + s * lx + c * ly) * sc, 4.0, 0x35C2D6FF);
+        for (let n: int = 0; n < this.rig.phys.bodies; n = n + 1) {
+            let px: float; let py: float; let c: float; let s: float;
+            this.rig.phys.pose(n, &px, &py, &c, &s);
+            let hx: float = this.rig.phys.hx[n];
+            let hy: float = this.rig.phys.hy[n];
+            let ax: float = x + (px + c * hx - s * hy) * sc;    // front left
+            let ay: float = y - (py + s * hx + c * hy) * sc;
+            let bx: float = x + (px + c * hx + s * hy) * sc;    // front right
+            let by: float = y - (py + s * hx - c * hy) * sc;
+            let cx: float = x + (px - c * hx + s * hy) * sc;    // back right
+            let cy: float = y - (py - s * hx - c * hy) * sc;
+            let dx: float = x + (px - c * hx - s * hy) * sc;    // back left
+            let dy: float = y - (py - s * hx + c * hy) * sc;
+            pen.fillTriangle(ax, ay, bx, by, cx, cy, 0x202226D0);
+            pen.fillTriangle(ax, ay, cx, cy, dx, dy, 0x202226D0);
+            pen.line(ax, ay, bx, by, 3.0, 0xFFB454FF);
+            pen.line(bx, by, cx, cy, 2.0, 0xE8ECF8FF);
+            pen.line(cx, cy, dx, dy, 2.0, 0xE8ECF8FF);
+            pen.line(dx, dy, ax, ay, 2.0, 0xE8ECF8FF);
+            for (let w: int = 0; w < this.rig.phys.wheels; w = w + 1) {
+                if (this.rig.phys.wheelBody[w] != n) { continue; }
+                let lx: float = this.rig.phys.wlx[w];
+                let ly: float = this.rig.phys.wly[w];
+                pen.circle(x + (px + c * lx - s * ly) * sc, y - (py + s * lx + c * ly) * sc, 4.0, 0x35C2D6FF);
+            }
+            let d: Ch.ChipDef* = this.lib.find(this.rig.phys.tag[n]);
+            if (d != nullptr && this.zoom >= 0.1) {
+                let name: char* = &d.name as char*;
+                pen.text(x + px * sc - pen.textWidth(name, 1.0) / 2.0, y - py * sc - 6.0, name, 0xE8ECF8FF);
+            }
         }
     }
 

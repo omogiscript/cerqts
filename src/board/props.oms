@@ -8,6 +8,13 @@
         if (f == M.PH_RAD) { v = this.parts.data[i].phRad; }
         if (f == M.PH_GRIP) { v = this.parts.data[i].phGrip; }
         if (f == M.PH_DRIVE) { v = this.parts.data[i].phDrive; }
+        if (f == M.PH_LEN) { v = this.parts.data[i].phLen; }
+        if (f == M.PH_WID) { v = this.parts.data[i].phWid; }
+        if (f == M.PH_SPEED) { v = this.parts.data[i].phSpeed; }
+        if (f == M.PH_TORQUE) { v = this.parts.data[i].phTorque; }
+        if (f == M.PH_VEL) { v = this.parts.data[i].phVel; }
+        if (f == M.PH_FORCE) { v = this.parts.data[i].phForce; }
+        if (f == M.PH_TRAVEL) { v = this.parts.data[i].phTravel; }
         return v;
     }
 
@@ -25,6 +32,13 @@
         if (f == M.PH_RAD) { this.parts.data[i].phRad = v; }
         if (f == M.PH_GRIP) { this.parts.data[i].phGrip = v; }
         if (f == M.PH_DRIVE) { this.parts.data[i].phDrive = v; }
+        if (f == M.PH_LEN) { this.parts.data[i].phLen = v; }
+        if (f == M.PH_WID) { this.parts.data[i].phWid = v; }
+        if (f == M.PH_SPEED) { this.parts.data[i].phSpeed = v; }
+        if (f == M.PH_TORQUE) { this.parts.data[i].phTorque = v; }
+        if (f == M.PH_VEL) { this.parts.data[i].phVel = v; }
+        if (f == M.PH_FORCE) { this.parts.data[i].phForce = v; }
+        if (f == M.PH_TRAVEL) { this.parts.data[i].phTravel = v; }
     }
 
     // plain number with an optional leading minus; 1000000000 means "not a number"

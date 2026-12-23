@@ -59,17 +59,22 @@
         return d;
     }
 
-    // Wheel parts: (M+ - M-) / 5 V is the drive command -1..1, then the body moves
-    driveWheels(took: i64) => void {
-        if (!this.car.ready) { return; }
-        for (let n: int = 0; n < this.car.count; n = n + 1) {
-            let b: int = this.car.slot[n];
-            let d: double = (this.vIf(b) - this.vIf(b + 1)) / 5.0;
-            if (d > 1.0) { d = 1.0; }
-            if (d < -1.0) { d = -1.0; }
-            this.car.drive(n, d);
+    // (M+ - M-) / 5 V as a motor command -1..1
+    motorAt(slot: int) => double {
+        let d: double = (this.vIf(slot) - this.vIf(slot + 1)) / 5.0;
+        if (d > 1.0) { d = 1.0; }
+        if (d < -1.0) { d = -1.0; }
+        return d;
+    }
+
+    // feed the wheel and hinge motors from the circuit, then move the world
+    drivePhysics(took: i64) => void {
+        if (!this.phys.ready) { return; }
+        for (let n: int = 0; n < this.phys.wheels; n = n + 1) { this.phys.driveWheel(n, this.motorAt(this.phys.wheelPin[n])); }
+        for (let n: int = 0; n < this.phys.hinges; n = n + 1) {
+            if (this.phys.hingePin[n] >= 0) { this.phys.driveHinge(n, this.motorAt(this.phys.hingePin[n])); }
         }
-        this.car.advance((took as double) / 1000000000.0);
+        this.phys.advance((took as double) / 1000000000.0);
     }
 
     // radio: each receiver gets the OR of what the powered transmitters on its channel read at the last solve
@@ -254,7 +259,7 @@
         this.driveShifts();
         this.driveRadios(parts);
         this.driveRobots(took);
-        this.driveWheels(took);
+        this.drivePhysics(took);
 
         // gate outputs drive the circuit
         if (this.lg != nullptr) {
