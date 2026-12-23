@@ -1,4 +1,4 @@
-// src/devices/car.oms -- one body in a small arena, moved by the Wheel parts of the circuit being run.
+// src/devices/car.oms -- one body in the open arena tab, moved by the Wheel parts of the circuit being run.
 // The car is not a part: it is whatever wheels the project (and the chips inside it) holds.
 module W = import "../../../yaphe-oms/yaphe-engine/src/world2d/World2D.oms";
 module H = import "../../../yaphe-oms/yaphe-engine/src/core/Handle.oms";
@@ -15,6 +15,18 @@ struct Car {
     count: int = 0;
     owed: double = 0.0;      // seconds not yet stepped
     ready: bool = false;
+    inWorld: bool = false;   // an arena tab is open: only then is there a car
+    walls: int = 0;
+    wround: bool[64];
+    wcx: float[64]; wcy: float[64]; whx: float[64]; why: float[64]; wang: float[64];
+    startX: float = 0.0; startY: float = 0.0; startAng: float = 0.0;
+
+    addWall(round: bool, x: float, y: float, hx: float, hy: float, ang: float) => void {
+        if (this.walls >= 64) { return; }
+        let n: int = this.walls;
+        this.wround[n] = round; this.wcx[n] = x; this.wcy[n] = y; this.whx[n] = hx; this.why[n] = hy; this.wang[n] = ang;
+        this.walls = n + 1;
+    }
 
     clear() => void {
         if (this.ready) { delete this.world; }
@@ -23,16 +35,19 @@ struct Car {
         this.owed = 0.0;
     }
 
-    // a fresh body and arena (1.6 x 1.0 m, one box), facing +x on the left. mass in kg
+    // a fresh body among the arena's walls, at the start pose. mass in kg
     start(mass: float) => void {
         this.world = W.createTopDownWorld2D();
-        this.world.createStaticBox(0.0, 0.55, 0.85, 0.05, 0.0);
-        this.world.createStaticBox(0.0, -0.55, 0.85, 0.05, 0.0);
-        this.world.createStaticBox(-0.85, 0.0, 0.05, 0.6, 0.0);
-        this.world.createStaticBox(0.85, 0.0, 0.05, 0.6, 0.0);
-        this.world.createStaticBox(0.25, 0.1, 0.1, 0.1, 0.0);
         let density: float = mass / (0.14 * 0.10);
-        this.body = this.world.createBox(-0.5, 0.0, 0.07, 0.05, 0.0, density as f32);
+        for (let n: int = 0; n < this.walls; n = n + 1) {
+            if (this.wround[n]) {
+                let def = W.BodyDef2D{ kind: W.BODY_STATIC, shape: W.SHAPE_CIRCLE, x: this.wcx[n], y: this.wcy[n], radius: this.whx[n] };
+                this.world.createBody(def);
+            } else {
+                this.world.createStaticBox(this.wcx[n], this.wcy[n], this.whx[n], this.why[n], this.wang[n]);
+            }
+        }
+        this.body = this.world.createBox(this.startX, this.startY, 0.07, 0.05, this.startAng, density as f32);
         this.ready = true;
     }
 

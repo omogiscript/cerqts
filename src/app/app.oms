@@ -34,6 +34,10 @@ struct App {
     confirm: int = -1;           // project waiting for a second Delete click
     board: B.Board;
     doc: char[48];               // open tab: the project name, or <project>.<sub>
+    onWorld: bool = false;       // the open sub-project is an arena (.world)
+    wantWorld: bool = false;     // the name being typed is for a new arena
+    worlds: char[768];           // 16 full names, "<project>.<arena>"
+    worldN: int = 0;
     onSub: bool = false;
     message: char* = "";
     build: Sk.Builder;

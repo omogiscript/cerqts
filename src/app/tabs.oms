@@ -2,22 +2,27 @@
     mainDoc() => void {
         Io.snprintf(&this.doc as char*, NAME_LEN, "%s", &this.current as char*);
         this.onSub = false;
+        this.onWorld = false;
+        this.board.world = false;
         this.board.selfHash = 0;
         this.board.docHash = Ch.nameHash(&this.current as char*);
     }
 
     docPath(out: char*) => void {
-        if (this.onSub) { Io.snprintf(out, 128, "chips/%s.chip", &this.doc as char*); }
+        if (this.onWorld) { Io.snprintf(out, 128, "chips/%s.world", &this.doc as char*); }
+        else if (this.onSub) { Io.snprintf(out, 128, "chips/%s.chip", &this.doc as char*); }
         else { this.path(&this.current as char*, out); }
     }
 
     // save the open tab, then load another: name = a sub-project's full name, nullptr = main
-    openTab(name: char*) => void {
+    openTab(name: char*, world: bool) => void {
         if (this.save()) {
             if (name == nullptr) { this.mainDoc(); }
             else {
                 Io.snprintf(&this.doc as char*, NAME_LEN, "%s", name);
                 this.onSub = true;
+                this.onWorld = world;
+                this.board.world = world;
                 this.board.selfHash = Ch.nameHash(&this.doc as char*);
                 this.board.docHash = this.board.selfHash;
             }
@@ -39,7 +44,45 @@
         return this.current[i] == 0 as char && s[i] == 46 as char;
     }
 
-    // add the entered name as a new empty sub-project and switch to it
+    // the arenas of this project: chips/<project>.<name>.world. The chip library only reads *.chip, so they never show as parts
+    scanWorlds() => void {
+        this.worldN = 0;
+        let es: L.List<Fs.Entry>;
+        if (Fs.scan("chips", &es)) {
+            for (let i: u64 = 0; i < es.len; i = i + 1) {
+                let s: char* = es.data[i].name.cstr();
+                let n: int = 0;
+                while (s[n] != 0 as char) { n = n + 1; }
+                let isWorld: bool = n > 6 && n - 6 < NAME_LEN && s[n-6] == 46 as char && s[n-5] == 119 as char && s[n-4] == 111 as char && s[n-3] == 114 as char && s[n-2] == 108 as char && s[n-1] == 100 as char;
+                if (!es.data[i].isDir && isWorld && this.isSub(s) && this.worldN < 16) {
+                    let d: char* = (&this.worlds as char*) + this.worldN * NAME_LEN;
+                    for (let k: int = 0; k < n - 6; k = k + 1) { d[k] = s[k]; }
+                    d[n - 6] = 0 as char;
+                    this.worldN = this.worldN + 1;
+                }
+            }
+            Fs.freeEntries(&es);
+        }
+    }
+
+    // "+ Arena": no name to type, the first free one of arena, arena2, ... (app.oms calls addTab on the next frame)
+    newWorld() => void {
+        for (let k: int = 1; k <= 99; k = k + 1) {
+            if (k == 1) { Io.snprintf(&this.board.text as char*, 64, "arena"); }
+            else { Io.snprintf(&this.board.text as char*, 64, "arena%d", k); }
+            let a: char[160];
+            Io.snprintf(&a as char*, 160, "chips/%s.%s.world", &this.current as char*, &this.board.text as char*);
+            let b: char[160];
+            Io.snprintf(&b as char*, 160, "chips/%s.%s.chip", &this.current as char*, &this.board.text as char*);
+            if (!Fs.exists(&a as char*) && !Fs.exists(&b as char*)) {
+                this.wantWorld = true;
+                this.board.newTab = true;
+                return;
+            }
+        }
+    }
+
+    // add the entered name as a new sub-project (or arena) and switch to it
     addTab() => void {
         this.board.newTab = false;
         let full: char[128];
@@ -48,18 +91,26 @@
         while (full[n] != 0 as char) { n = n + 1; }
         let p: char[160];
         Io.snprintf(&p as char*, 160, "chips/%s.chip", &full as char*);
+        let other: char[160];
+        Io.snprintf(&other as char*, 160, "chips/%s.world", &full as char*);
+        let taken: bool = Fs.exists(&p as char*) || Fs.exists(&other as char*);
+        if (this.wantWorld) { Io.snprintf(&p as char*, 160, "%s", &other as char*); }
         if (n >= NAME_LEN) { this.board.note = "That name is too long"; }
-        else if (Fs.exists(&p as char*)) { this.board.note = "A tab with that name already exists"; }
+        else if (taken) { this.board.note = "A tab with that name already exists"; }
         else if (this.save()) {
             Fs.createDirAll("chips");
             // start from an empty board, written straight to the new file
             this.board.clear();
+            if (this.wantWorld) { this.board.newArena(); }
             if (this.board.save(&p as char*)) {
                 Io.snprintf(&this.doc as char*, NAME_LEN, "%s", &full as char*);
                 this.onSub = true;
+                this.onWorld = this.wantWorld;
+                this.board.world = this.wantWorld;
                 this.board.selfHash = Ch.nameHash(&this.doc as char*);
                 this.board.docHash = this.board.selfHash;
                 this.board.lib.reload();
+                this.scanWorlds();
             } else {
                 let back: char[128];
                 this.docPath(&back as char*);

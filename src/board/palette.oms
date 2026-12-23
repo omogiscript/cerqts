@@ -10,7 +10,7 @@ const TAB_BLOCKS: int = 3;
 // entries in a built-in tab; 0 for Chips
 function count(tab: int) => int {
     let n: int = 0;
-    if (tab == TAB_PARTS) { n = 21; }
+    if (tab == TAB_PARTS) { n = 23; }
     if (tab == TAB_GATES) { n = 13; }
     if (tab == TAB_BLOCKS) { n = 9; }
     return n;
@@ -25,6 +25,7 @@ function label(tab: int, i: int) => char* {
         if (i == 12) { s = "ATmega328P"; } if (i == 13) { s = "Crystal"; } if (i == 14) { s = "5V regulator"; } if (i == 15) { s = "Joystick"; }
         if (i == 16) { s = "Power supply"; } if (i == 17) { s = "Diode"; } if (i == 18) { s = "USB power"; } if (i == 19) { s = "Robot car"; }
         if (i == 20) { s = "Wheel"; }
+        if (i == 21) { s = "Radio TX"; } if (i == 22) { s = "Radio RX"; }
     }
     if (tab == TAB_GATES) {
         if (i == 0) { s = "Switch"; } if (i == 1) { s = "Lamp"; } if (i == 2) { s = "Clock"; } if (i == 3) { s = "NAND"; }
@@ -50,6 +51,7 @@ function kind(tab: int, i: int) => int {
         if (i == 12) { k = M.ATMEGA; } if (i == 13) { k = M.XTAL; } if (i == 14) { k = M.REG; } if (i == 15) { k = M.JOY; }
         if (i == 16) { k = M.SUPPLY; } if (i == 17) { k = M.DIODE; } if (i == 18) { k = M.USB; } if (i == 19) { k = M.ROBOT; }
         if (i == 20) { k = M.WHEEL; }
+        if (i == 21) { k = M.RADIOTX; } if (i == 22) { k = M.RADIORX; }
     }
     if (tab == TAB_GATES) {
         if (i == 0) { k = M.SW; } if (i == 1) { k = M.LAMP; } if (i == 2) { k = M.CLK; } if (i == 3) { k = M.NAND; }

@@ -216,6 +216,7 @@
     // the lowest zoom the wheel allows: a fortieth of the zoom that fits the whole circuit, so the circuit can shrink to a dot
     // with plenty of room around it to build on. A small circuit stops at 0.1, and nothing goes below 0.0002
     minZoom(win: C.Win*) => float {
+        if (this.world) { return 0.005; }                      // an arena is metres wide: 6299 units each
         let x0: float = 0.0;
         let y0: float = 0.0;
         let x1: float = 0.0;

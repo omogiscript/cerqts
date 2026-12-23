@@ -165,7 +165,7 @@ struct Work {
     // viewport toolbar: the tab strip on the left, the tools on the right
     vbar: UI.Node*; row2: UI.Node*; bCode: UI.Node*; bMake: UI.Node*; bDraw: UI.Node*; bInspect: UI.Node*;
     // tab strip
-    tabRow: UI.Node*; tMain: UI.Node*; tabs: UI.Node*[16]; tPlus: UI.Node*;
+    tabRow: UI.Node*; tMain: UI.Node*; tabs: UI.Node*[16]; tPlus: UI.Node*; tArena: UI.Node*;
     // left dock: the Add button and the recent parts
     pal: UI.Node*; bAdd: UI.Node*; recNone: UI.Node*; recent: UI.Node*[8];
     recKind: int[8]; recN: int = 0;
@@ -316,6 +316,7 @@ struct Work {
             this.shown[V_TAB0 + k] = 2;
         }
         this.tPlus = this.btn(this.tabRow, "+", "tab");
+        this.tArena = this.btn(this.tabRow, "+ Arena", "tab");
         let vs: UI.Node* = this.vbar.spacer(1.0);
         this.row2 = this.vbar.row();
         this.row2.gap = 8.0;
@@ -742,6 +743,7 @@ struct Work {
         if (this.mCancel.pressed) { b.askMake = false; }
         if (this.tMain.pressed) { act = W_TAB; this.pick = -2; }
         if (this.tPlus.pressed) { act = W_TAB; this.pick = -3; }
+        if (this.tArena.pressed) { act = W_TAB; this.pick = -4; }
         for (let k: int = 0; k < TABS; k = k + 1) {
             if (this.tabs[k].pressed) { act = W_TAB; this.pick = this.tabLibOf(v, k); }
         }

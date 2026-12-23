@@ -32,6 +32,15 @@
                     v.tabN = v.tabN + 1;
                 }
             }
+            for (let w: int = 0; w < this.worldN; w = w + 1) {
+                if (v.tabN >= Wk.TABS) { break; }
+                let name: char* = (&this.worlds as char*) + w * NAME_LEN;
+                v.tabLabel[v.tabN] = name + n + 1;
+                v.tabLib[v.tabN] = -10 - w;
+                v.tabOn[v.tabN] = 0;
+                if (this.onWorld && Ch.nameHash(name) == this.board.selfHash) { v.tabOn[v.tabN] = 1; }
+                v.tabN = v.tabN + 1;
+            }
         }
 
         if (v.mode == Wk.MODE_CODE) {
@@ -121,8 +130,14 @@
 
     // a click on a tab: pick = -2 Main, -3 new tab, else the library index of the chip
     tabAct(pick: int) => void {
-        if (pick == -2 && this.onSub) { this.openTab(nullptr); }
+        if (pick == -2 && this.onSub) { this.openTab(nullptr, false); }
+        if (pick <= -10) {
+            let w: char* = (&this.worlds as char*) + (-10 - pick) * NAME_LEN;
+            if (!this.onWorld || Ch.nameHash(w) != this.board.selfHash) { this.openTab(w, true); }
+        }
+        if (pick == -4) { this.newWorld(); }
         if (pick == -3) {
+            this.wantWorld = false;
             this.board.typing = B.TYPE_TAB;
             this.board.textLen = 0;
             this.board.text[0] = 0 as char;
@@ -130,7 +145,7 @@
         if (pick >= 0 && this.board.lib.chips.data[pick].hash != this.board.selfHash) {
             let full: char[48];      // the library reloads on save, so copy the name first
             Io.snprintf(&full as char*, NAME_LEN, "%s", &this.board.lib.chips.data[pick].name as char*);
-            this.openTab(&full as char*);
+            this.openTab(&full as char*, false);
         }
     }
 

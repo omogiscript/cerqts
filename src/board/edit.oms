@@ -172,6 +172,11 @@
             } else if (k == M.SUPPLY) {
                 this.snapshot();
                 this.parts.data[this.sel].val = stepSupply(this.parts.data[this.sel].val as double, dir) as float;
+            } else if (M.isRadio(k)) {
+                this.snapshot();
+                let v: double = this.parts.data[this.sel].val as double + 1.0;
+                if (dir < 0) { v = v - 2.0; }
+                this.parts.data[this.sel].val = clampValue(k, v) as float;
             } else if (k == M.CLK) {
                 this.snapshot();
                 let v: double = this.parts.data[this.sel].val as double;

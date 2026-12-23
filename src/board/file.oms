@@ -26,6 +26,22 @@
         this.panX = 300.0; this.panY = 250.0; this.zoom = 1.0;
     }
 
+    // a new arena: 1.6 x 1.0 m of walls and one box, as ordinary rectangles you can move or delete.
+    // 6299.2 board units are one metre (16 units = 2.54 mm)
+    wall(x: float, y: float, w: float, h: float) => void {
+        let s: F.Shape;
+        s.t = F.S_RECT; s.c = 5; s.fill = 1; s.ang = 0.0; s.rad = 0.0; s.lw = 0.0; s.a = 0; s.b = 0; s.a2 = 0; s.b2 = 0;
+        s.x = x * 6299.2; s.y = y * 6299.2; s.w = w * 6299.2; s.h = h * 6299.2;
+        this.art.shapes.push(s);
+        this.art.on = true;
+    }
+    newArena() => void {
+        this.wall(-0.9, -0.6, 1.8, 0.1); this.wall(-0.9, 0.5, 1.8, 0.1);
+        this.wall(-0.9, -0.5, 0.1, 1.0); this.wall(0.8, -0.5, 0.1, 1.0);
+        this.wall(0.15, -0.2, 0.2, 0.2);
+        this.panX = 700.0; this.panY = 450.0; this.zoom = 0.1;
+    }
+
     // ---- save / load (version 2 adds value and wiper to each part; version 1 files still load) ----
     toText(out: Str.String*) => void {
         let root: J.JsonValue* = J.newObject();

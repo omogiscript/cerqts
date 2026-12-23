@@ -209,6 +209,8 @@
         this.updateClock(parts);
         this.shifts = 0; this.strips = 0; this.oleds = 0; this.robots = 0;
         this.qI.clear(); this.qR.clear(); this.rbI.clear(); this.rbR.clear();
+        this.rxI.clear(); this.rxR.clear();
+        while ((this.rxI.len as int) < np * 4) { this.rxI.push(-1); this.rxR.push(-1); }
 
         // a pin that only feeds gates still needs a solver node
         if (this.lg != nullptr) {
@@ -268,6 +270,25 @@
                             this.qI.data[n * Q_N + q] = this.ckt.add(4, node, 0, 0.0);
                             this.qR.data[n * Q_N + q] = this.ckt.add(0, node, 0, 1000000000.0);
                             if (this.qR.data[n * Q_N + q] < 0) { full = true; }
+                        }
+                    }
+                }
+            } else if (k == M.RADIOTX) {
+                // the module's own pull-downs, so an open button reads low
+                for (let q: int = 0; q < 4; q = q + 1) {
+                    if (this.nl.isWired(b + q)) {
+                        let node: int = this.nl.nodeOf(b + q);
+                        if (node > 0 && this.ckt.add(0, node, 0, 100000.0) < 0) { full = true; }
+                    }
+                }
+            } else if (k == M.RADIORX) {
+                for (let q: int = 0; q < 4; q = q + 1) {
+                    if (this.nl.isWired(b + q)) {
+                        let node: int = this.nl.nodeOf(b + q);
+                        if (node > 0) {
+                            this.rxI.data[i * 4 + q] = this.ckt.add(4, node, 0, 0.0);
+                            this.rxR.data[i * 4 + q] = this.ckt.add(0, node, 0, 1000000000.0);
+                            if (this.rxR.data[i * 4 + q] < 0) { full = true; }
                         }
                     }
                 }

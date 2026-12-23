@@ -45,6 +45,7 @@ function baseHalfW(k: int) => float {
     if (k == M.STRIP) { w = 80.0; }
     if (k == M.ROBOT) { w = 80.0; }
     if (k == M.HC595) { w = 32.0; }
+    if (M.isRadio(k)) { w = 32.0; }
     if (k == M.LED) { w = 20.0; }
     if (k == M.GND) { w = 16.0; }
     if (k == M.POT) { w = 36.0; }
@@ -69,6 +70,7 @@ function baseHalfH(k: int, bits: int) => float {
     if (k == M.STRIP) { h = 22.0; }
     if (k == M.ROBOT) { h = 60.0; }
     if (k == M.HC595) { h = 90.0; }
+    if (M.isRadio(k)) { h = 48.0; }
     if (k == M.LED) { h = 16.0; }
     if (k == M.GND) { h = 16.0; }
     if (k == M.POT) { h = 16.0; }
@@ -103,6 +105,10 @@ function pinDx(k: int, n: int, bits: int) => float {
     if (k == M.STRIP) { dx = -80.0; }
     if (k == M.ROBOT) { dx = -80.0; if (n >= 8) { dx = 80.0; } }
     if (k == M.HC595) { dx = -32.0; if ((n >= 3 && n <= 10) || n == 15) { dx = 32.0; } }
+    if (M.isRadio(k)) {                    // data on the left of a transmitter, on the right of a receiver
+        dx = -32.0; if (n >= 4) { dx = 32.0; }
+        if (k == M.RADIORX) { dx = 0.0 - dx; }
+    }
     if (k == M.ATMEGA) { dx = -24.0; if (n >= 14) { dx = 24.0; } }     // DIP: pins 1..14 down the left, 15..28 up the right
     if (k == M.REG || k == M.USB) { dx = -30.0; if (n == 1) { dx = 0.0; } if (n == 2) { dx = 30.0; } }
     if (k == M.PIN) { dx = 0.0; }          // the part is the connector
@@ -136,6 +142,11 @@ function pinDy(k: int, n: int, bits: int) => float {
         if (n >= 5) { dy = -30.0 + ((n - 5) as float) * 20.0; }
     }
     if (k == M.OLED) { dy = -48.0; }
+    if (M.isRadio(k)) {
+        dy = -36.0 + (n as float) * 18.0;
+        if (n == 4) { dy = -18.0; }
+        if (n == 5) { dy = 18.0; }
+    }
     if (k == M.STRIP) { dy = -16.0 + (n as float) * 16.0; }
     if (k == M.ROBOT) {
         dy = -49.0 + (n as float) * 14.0;                                   // IN1 .. GND down the left
@@ -307,6 +318,7 @@ function clampValue(k: int, v: double) => double {
     if (k == M.XTAL) { if (out < 1000.0) { out = 1000.0; } if (out > 24000000.0) { out = 24000000.0; } }
     if (k == M.CLK) { if (out < 0.1) { out = 0.1; } if (out > 20000.0) { out = 20000.0; } }
     if (k == M.SUPPLY) { if (out > 24.0) { out = 24.0; } }
+    if (M.isRadio(k)) { if (out < 1.0) { out = 1.0; } if (out > 8.0) { out = 8.0; } }
     if (k == M.REG) { if (out < 1.0) { out = 1.0; } if (out > 12.0) { out = 12.0; } }
     return out;
 }

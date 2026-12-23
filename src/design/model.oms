@@ -61,6 +61,9 @@ const SUPPLY: int = 43;  // power supply or battery: 0 +, 1 -.  val = volts
 const DIODE: int = 44;   // silicon rectifier: 0 A, 1 K
 const ROBOT: int = 46;   // robot car (yaphe-engine): 0 IN1, 1 IN2, 2 ENA, 3 IN3, 4 IN4, 5 ENB, 6 VM, 7 GND, 8 ENCA out, 9 ENCB out
 const WHEEL: int = 47;   // powered wheel (physics): 0 M+, 1 M-. Has physical fields (see physName); no electrical or physical behaviour yet
+const RADIOTX: int = 48; // radio transmitter: 0..3 D0..D3 in, 4 VCC, 5 GND.  val = channel
+const RADIORX: int = 49; // radio receiver: 0..3 Q0..Q3 out, 4 VCC, 5 GND.  val = channel
+function isRadio(k: int) => bool { return k == RADIOTX || k == RADIORX; }
 const USB: int = 45;     // USB power input: 0 VIN (sense), 1 GND, 2 5V. Off while VIN is above 6.6 V, 500 mA limit
 function isBlock(k: int) => bool { return k >= REG8 && k <= LCD; }
 // Register, adder, counter, mux and hex display can be 8, 16 or 32 bits wide; the width is kept in Part.val.
@@ -135,6 +138,7 @@ function mmW(k: int) => float {
     if (k == STRIP) { v = 51.0; }
     if (k == ROBOT) { v = 60.0; }
     if (k == HC595) { v = 7.62; }
+    if (k == RADIOTX || k == RADIORX) { v = 18.0; }
     if (k == ATMEGA) { v = 7.62; }
     if (k == XTAL) { v = 11.0; }
     if (k == REG) { v = 10.0; }
@@ -160,6 +164,7 @@ function mmH(k: int) => float {
     if (k == STRIP) { v = 10.0; }
     if (k == ROBOT) { v = 45.0; }
     if (k == HC595) { v = 19.3; }
+    if (k == RADIOTX || k == RADIORX) { v = 16.0; }
     if (k == ATMEGA) { v = 34.8; }
     if (k == XTAL) { v = 4.7; }
     if (k == REG) { v = 4.5; }
@@ -186,6 +191,7 @@ function pins(kind: int) => int {
     if (kind == STRIP) { n = 3; }
     if (kind == ROBOT) { n = 10; }
     if (kind == HC595) { n = 16; }
+    if (isRadio(kind)) { n = 6; }
     if (kind == ATMEGA) { n = 28; }
     if (kind == REG || kind == USB) { n = 3; }
     if (kind == PIN || kind == CLK || kind == SW || kind == LAMP || kind == KEY) { n = 1; }
@@ -267,6 +273,11 @@ function pinName(kind: int, i: int) => char* {
     if (kind == SUPPLY) { s = "+"; if (i == 1) { s = "-"; } }
     if (kind == DIODE) { s = "A"; if (i == 1) { s = "K"; } }
     if (kind == USB) { s = "VIN"; if (i == 1) { s = "GND"; } if (i == 2) { s = "5V"; } }
+    if (isRadio(kind)) {
+        s = "D0"; if (i == 1) { s = "D1"; } if (i == 2) { s = "D2"; } if (i == 3) { s = "D3"; }
+        if (kind == RADIORX) { s = "Q0"; if (i == 1) { s = "Q1"; } if (i == 2) { s = "Q2"; } if (i == 3) { s = "Q3"; } }
+        if (i == 4) { s = "VCC"; } if (i == 5) { s = "GND"; }
+    }
     if (kind == WHEEL) { s = "M+"; if (i == 1) { s = "M-"; } }
     return s;
 }
@@ -354,6 +365,7 @@ function defaultVal(kind: int) => float {
     if (kind == REG || kind == USB) { v = 5.0; }
     if (kind == SUPPLY) { v = 9.0; }
     if (kind == CLK) { v = 2.0; }
+    if (isRadio(kind)) { v = 1.0; }
     return v;
 }
 

@@ -72,6 +72,32 @@
         this.car.advance((took as double) / 1000000000.0);
     }
 
+    // radio: each receiver gets the OR of what the powered transmitters on its channel read at the last solve
+    driveRadios(parts: L.List<M.Part>*) => void {
+        for (let i: int = 0; i < this.nparts; i = i + 1) {
+            if (this.kind.data[i] != M.RADIORX) { continue; }
+            let channel: int = parts.data[i].val as int;
+            let bits: int = 0;
+            for (let j: int = 0; j < this.nparts; j = j + 1) {
+                if (this.kind.data[j] != M.RADIOTX || !this.powered.data[j] || (parts.data[j].val as int) != channel) { continue; }
+                for (let q: int = 0; q < 4; q = q + 1) {
+                    if (this.vIf(j * M.SLOTS + q) > 2.5) { bits = bits | (1 << q); }
+                }
+            }
+            for (let q: int = 0; q < 4; q = q + 1) {
+                let e: int = this.rxI.data[i * 4 + q];
+                let r: int = this.rxR.data[i * 4 + q];
+                if (e < 0 || r < 0) { continue; }
+                this.ckt.val[e] = 0.0;
+                this.ckt.val[r] = 1000000000.0;
+                if (this.powered.data[i]) {
+                    this.ckt.val[r] = 25.0;
+                    if ((bits & (1 << q)) != 0) { this.ckt.val[e] = 5.0 / 25.0; }
+                }
+            }
+        }
+    }
+
     // robot cars: motor commands in, one slice of physics, encoder levels out
     driveRobots(took: i64) => void {
         for (let i: int = 0; i < this.nparts; i = i + 1) {
@@ -226,6 +252,7 @@
             this.decodeLogic();
         }
         this.driveShifts();
+        this.driveRadios(parts);
         this.driveRobots(took);
         this.driveWheels(took);
 
@@ -279,6 +306,7 @@
             if (this.kind.data[i] == M.HC595) { this.powered.data[i] = this.supplied(b + 11, b + 12); }
             if (this.kind.data[i] == M.OLED) { this.powered.data[i] = this.supplied(b, b + 1); }
             if (this.kind.data[i] == M.STRIP) { this.powered.data[i] = this.supplied(b + 1, b + 2); }
+            if (M.isRadio(this.kind.data[i])) { this.powered.data[i] = this.supplied(b + 4, b + 5); }
             if (this.kind.data[i] == M.ROBOT) { this.powered.data[i] = this.supplied(b + 6, b + 7); }
         }
 

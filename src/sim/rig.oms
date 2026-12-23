@@ -73,6 +73,8 @@ struct Rig {
     robot: L.List<Rb.Robot*>;       // robot cars (yaphe-engine), one per Robot car part
     rbI: L.List<int>;               // robot encoder drivers, robot * 2 + side (0 = ENCA, 1 = ENCB)
     rbR: L.List<int>;
+    rxI: L.List<int>;               // radio receiver output drivers, part * 4 + bit (-1 = none)
+    rxR: L.List<int>;
     robots: int = 0;
     car: Cr.Car;                    // the body the Wheel parts move
     dev: L.List<int>;               // index of a part in shift, strip or oled; -1 = none left

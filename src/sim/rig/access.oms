@@ -45,6 +45,7 @@
     // one body for all the Wheel parts in the (flattened) circuit. Offsets left at 0, 0 go left, right, left...
     buildCar(parts: L.List<M.Part>*) => void {
         this.car.clear();
+        if (!this.car.inWorld) { return; }      // a circuit tab runs the circuit only
         let mass: float = 0.2;                  // the bare body
         let wheels: int = 0;
         for (let i: int = 0; i < this.nparts; i = i + 1) {

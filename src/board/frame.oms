@@ -82,6 +82,8 @@
             if (k == M.SUPPLY) { col = 0x2E6B3AFF; label = "DC"; }
             if (k == M.DIODE) { col = 0x202226FF; label = "D"; }
             if (k == M.USB) { col = 0x6B7080FF; label = "USB"; }
+            if (k == M.RADIOTX) { col = 0x1F4E5AFF; label = "TX"; }
+            if (k == M.RADIORX) { col = 0x1F4E5AFF; label = "RX"; }
             if (k == M.WHEEL) { col = 0x2B2F3AFF; label = "WH"; }
             if (M.isDigital(k)) {
                 col = 0x26304AFF; label = "";
@@ -273,6 +275,11 @@
                 fmtVal(k, this.parts.data[i].val as double, &t as char*);
                 pen.text(x - w, y + h + 4.0, &t as char*, 0xB0B4C8FF);
             }
+            if (z >= 0.5 && M.isRadio(k)) {
+                let t: char[24];
+                Io.snprintf(&t as char*, 24, "ch %d", this.parts.data[i].val as int);
+                pen.text(x - w, y + h + 4.0, &t as char*, 0xB0B4C8FF);
+            }
             if (M.isBlock(k) && this.rig.running()) { this.drawBlock(pen, i, x, y, z); }
             for (let p: int = 0; p < this.pinCount(i); p = p + 1) {
                 let px: float = this.pinX(i * M.SLOTS + p, false);
@@ -340,12 +347,10 @@
     // F3: milliseconds per phase of a frame (averaged), and how much the canvas was asked to draw. "frame" is the time
     // between frames as you see it; "cpu" is this function alone, so frame much larger than cpu means the wait is outside it
     drawCar(win: C.Win*, pen: C.Pen2D*) => void {
-        if (!this.rig.running() || !this.rig.car.ready) { return; }
-        let sc: float = 200.0;                                  // pixels per metre; up is +y
-        let x: float = (win.width() as float) * 0.5;
-        let y: float = (win.height() as float) - 180.0;
-        pen.fillRect(x - 0.8 * sc, y - 0.5 * sc, 1.6 * sc, 1.0 * sc, 0x16241CFF);
-        pen.fillRect(x + 0.15 * sc, y - 0.2 * sc, 0.2 * sc, 0.2 * sc, 0x5A6076FF);
+        if (!this.world || !this.rig.running() || !this.rig.car.ready) { return; }
+        let sc: float = 6299.2 * this.zoom;                     // the car is drawn on the arena itself; up is +y
+        let x: float = this.sx(0.0);
+        let y: float = this.sy(0.0);
         let px: float = this.rig.car.px();
         let py: float = this.rig.car.py();
         let c: float = this.rig.car.rc();

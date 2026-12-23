@@ -119,12 +119,14 @@
         if (this.sel >= 0) {
             if (this.hit(win, 265)) { this.adjust(1); }           // Up
             if (this.hit(win, 264)) { this.adjust(-1); }          // Down
-        } else {                                                   // nothing selected: scroll the view
-            if (this.hit(win, 265)) { this.panY = this.panY + 64.0; }
-            if (this.hit(win, 264)) { this.panY = this.panY - 64.0; }
         }
-        if (this.hit(win, 263)) { this.panX = this.panX + 64.0; }     // Left
-        if (this.hit(win, 262)) { this.panX = this.panX - 64.0; }     // Right
+        // arrows move the view like a camera while held. In small steps: a jump of whole grid spacings leaves the dots looking still
+        if (!this.rig.running()) {                                 // while running, the keys belong to the circuit
+            if (this.sel < 0 && win.keyDown(265)) { this.panY = this.panY + 10.0; }    // Up
+            if (this.sel < 0 && win.keyDown(264)) { this.panY = this.panY - 10.0; }    // Down
+            if (win.keyDown(263)) { this.panX = this.panX + 10.0; }                    // Left
+            if (win.keyDown(262)) { this.panX = this.panX - 10.0; }                    // Right
+        }
         if (this.hit(win, 87)) { this.straight = !this.straight; }    // W: wire style
         if (this.hit(win, 292)) { this.profile = !this.profile; }     // F3: timing readout
         if (this.hit(win, 70)) { this.fit(win); }                   // F: show the whole circuit
@@ -165,7 +167,7 @@
         if (this.hit(win, 73)) { this.inspecting = !this.inspecting; }  // I: inspector
         if (this.hit(win, 257) && this.sel >= 0) {                  // Enter: type a value
             let k: int = this.parts.data[this.sel].kind;
-            if (k == M.RES || k == M.CAP || k == M.XTAL || k == M.REG || k == M.SUPPLY || k == M.CLK) { this.startTyping(TYPE_VALUE); }
+            if (k == M.RES || k == M.CAP || k == M.XTAL || k == M.REG || k == M.SUPPLY || k == M.CLK || M.isRadio(k)) { this.startTyping(TYPE_VALUE); }
             if (bindable(k)) { this.startTyping(TYPE_KEY); this.note = "Press a key or a combination such as Ctrl+A (Backspace: none, Esc: cancel)"; }
             if (k == M.PIN || Lg.isProgramMemory(k)) { this.startTyping(TYPE_LABEL); }
         }
@@ -228,11 +230,40 @@
         return ok;
     }
 
+    // hand the car its arena: every rectangle and circle becomes solid, and the car starts on the first placed chip (else wheel)
+    syncArena() => void {
+        this.rig.car.inWorld = this.world;
+        this.rig.car.walls = 0;
+        this.rig.car.startX = -0.5; this.rig.car.startY = 0.0; this.rig.car.startAng = 0.0;
+        if (!this.world) { return; }
+        for (let i: int = 0; i < (this.art.shapes.len as int); i = i + 1) {
+            let s: F.Shape* = &this.art.shapes.data[i];
+            if (s.t == F.S_RECT) {
+                let hw: float = s.w * 0.5; let hh: float = s.h * 0.5;
+                let cx: float = s.x + hw; let cy: float = s.y + hh;
+                if (hw < 0.0) { hw = 0.0 - hw; }
+                if (hh < 0.0) { hh = 0.0 - hh; }
+                this.rig.car.addWall(false, cx / 6299.2, 0.0 - cy / 6299.2, hw / 6299.2, hh / 6299.2, 0.0 - s.ang * 0.0174533);
+            } else if (s.t == F.S_CIRCLE) {
+                this.rig.car.addWall(true, s.x / 6299.2, 0.0 - s.y / 6299.2, s.w / 6299.2, s.w / 6299.2, 0.0);
+            }
+        }
+        let at: int = -1;
+        for (let i: int = (this.parts.len as int) - 1; i >= 0; i = i - 1) { if (this.parts.data[i].kind == M.WHEEL) { at = i; } }
+        for (let i: int = (this.parts.len as int) - 1; i >= 0; i = i - 1) { if (this.parts.data[i].kind == M.SUB) { at = i; } }
+        if (at >= 0) {
+            this.rig.car.startX = this.parts.data[at].x / 6299.2;
+            this.rig.car.startY = 0.0 - this.parts.data[at].y / 6299.2;
+            this.rig.car.startAng = 0.0 - (this.parts.data[at].rot as float) * 1.5707963;
+        }
+    }
+
     // Run loads projects/<name>.hex when it exists, else the built-in demo
     toggle() => void {
         if (this.rig.running()) { this.rig.stop(); }
         else {
             if (!this.buildProgram()) { this.note = &this.asmError as char*; return; }
+            this.syncArena();
             this.lg.reset();                     // power-on: flip-flops cleared, ROM file re-read
             let ok: bool = false;
             this.note = "";
