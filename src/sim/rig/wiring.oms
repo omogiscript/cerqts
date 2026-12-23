@@ -321,6 +321,7 @@
             let hasElem: bool = k == M.RES || k == M.LED || k == M.CAP || k == M.BTN || k == M.POT;
             if (hasElem && this.elem.data[i] < 0) { full = true; }
         }
+        this.buildCar(parts);
         // servos and buzzers follow the edges of the source of their signal, which 1 ms solves cannot show
         this.taps = 0;
         if (this.lg != nullptr) { for (let n: int = 0; n < (this.lg.watch.len as int); n = n + 1) { this.lg.watch.data[n] = 0; } }

@@ -59,6 +59,19 @@
         return d;
     }
 
+    // Wheel parts: (M+ - M-) / 5 V is the drive command -1..1, then the body moves
+    driveWheels(took: i64) => void {
+        if (!this.car.ready) { return; }
+        for (let n: int = 0; n < this.car.count; n = n + 1) {
+            let b: int = this.car.slot[n];
+            let d: double = (this.vIf(b) - this.vIf(b + 1)) / 5.0;
+            if (d > 1.0) { d = 1.0; }
+            if (d < -1.0) { d = -1.0; }
+            this.car.drive(n, d);
+        }
+        this.car.advance((took as double) / 1000000000.0);
+    }
+
     // robot cars: motor commands in, one slice of physics, encoder levels out
     driveRobots(took: i64) => void {
         for (let i: int = 0; i < this.nparts; i = i + 1) {
@@ -214,6 +227,7 @@
         }
         this.driveShifts();
         this.driveRobots(took);
+        this.driveWheels(took);
 
         // gate outputs drive the circuit
         if (this.lg != nullptr) {

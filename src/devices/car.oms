@@ -1,0 +1,66 @@
+// src/devices/car.oms -- one body in a small arena, moved by the Wheel parts of the circuit being run.
+// The car is not a part: it is whatever wheels the project (and the chips inside it) holds.
+module W = import "../../../yaphe-oms/yaphe-engine/src/world2d/World2D.oms";
+module H = import "../../../yaphe-oms/yaphe-engine/src/core/Handle.oms";
+
+const CAR_WHEELS: int = 16;
+
+struct Car {
+    world: W.World2D*;
+    body: H.Handle;
+    wheel: H.Handle[16];
+    slot: int[16];           // the wheel's M+ pin slot; M- is slot + 1
+    wx: float[16];           // where each wheel sits on the body, metres (+x forward, +y left)
+    wy: float[16];
+    count: int = 0;
+    owed: double = 0.0;      // seconds not yet stepped
+    ready: bool = false;
+
+    clear() => void {
+        if (this.ready) { delete this.world; }
+        this.ready = false;
+        this.count = 0;
+        this.owed = 0.0;
+    }
+
+    // a fresh body and arena (1.6 x 1.0 m, one box), facing +x on the left. mass in kg
+    start(mass: float) => void {
+        this.world = W.createTopDownWorld2D();
+        this.world.createStaticBox(0.0, 0.55, 0.85, 0.05, 0.0);
+        this.world.createStaticBox(0.0, -0.55, 0.85, 0.05, 0.0);
+        this.world.createStaticBox(-0.85, 0.0, 0.05, 0.6, 0.0);
+        this.world.createStaticBox(0.85, 0.0, 0.05, 0.6, 0.0);
+        this.world.createStaticBox(0.25, 0.1, 0.1, 0.1, 0.0);
+        let density: float = mass / (0.14 * 0.10);
+        this.body = this.world.createBox(-0.5, 0.0, 0.07, 0.05, 0.0, density as f32);
+        this.ready = true;
+    }
+
+    add(pin: int, x: float, y: float, radius: float, drive: float, grip: float) => void {
+        if (!this.ready || this.count >= CAR_WHEELS) { return; }
+        let def = W.wheelDef2D(x as f32, y as f32, radius as f32, drive as f32, 0.5, grip as f32);
+        let n: int = this.count;
+        this.wheel[n] = this.world.createWheel(this.body, def);
+        this.slot[n] = pin;
+        this.wx[n] = x;
+        this.wy[n] = y;
+        this.count = n + 1;
+    }
+
+    drive(n: int, command: double) => void {
+        this.world.setWheelDrive(this.wheel[n], command as f32);
+    }
+
+    advance(seconds: double) => void {
+        this.owed = this.owed + seconds;
+        while (this.owed >= 0.004) {
+            this.world.step(0.004);
+            this.owed = this.owed - 0.004;
+        }
+    }
+
+    px() => float { let t = this.world.getTransform(this.body); return t.p.x as float; }
+    py() => float { let t = this.world.getTransform(this.body); return t.p.y as float; }
+    rc() => float { let t = this.world.getTransform(this.body); return t.q.c as float; }
+    rs() => float { let t = this.world.getTransform(this.body); return t.q.s as float; }
+}

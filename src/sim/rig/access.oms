@@ -42,6 +42,31 @@
         return m;
     }
 
+    // one body for all the Wheel parts in the (flattened) circuit. Offsets left at 0, 0 go left, right, left...
+    buildCar(parts: L.List<M.Part>*) => void {
+        this.car.clear();
+        let mass: float = 0.2;                  // the bare body
+        let wheels: int = 0;
+        for (let i: int = 0; i < this.nparts; i = i + 1) {
+            if (this.kind.data[i] != M.WHEEL) { continue; }
+            mass = mass + M.physNowOf(&parts.data[i], M.PH_MASS);
+            wheels = wheels + 1;
+        }
+        if (wheels == 0) { return; }
+        this.car.start(mass);
+        for (let i: int = 0; i < this.nparts; i = i + 1) {
+            if (this.kind.data[i] != M.WHEEL) { continue; }
+            let x: float = M.physNowOf(&parts.data[i], M.PH_OX);
+            let y: float = M.physNowOf(&parts.data[i], M.PH_OY);
+            if (x == 0.0 && y == 0.0) {
+                y = 0.045;
+                if (this.car.count % 2 == 1) { y = -0.045; }
+            }
+            this.car.add(i * M.SLOTS, x, y, M.physNowOf(&parts.data[i], M.PH_RAD),
+                         M.physNowOf(&parts.data[i], M.PH_DRIVE), M.physNowOf(&parts.data[i], M.PH_GRIP));
+        }
+    }
+
     robotAt(n: int) => Rb.Robot* {
         while ((this.robot.len as int) <= n) { let f: Rb.Robot* = nullptr; this.robot.push(f); }
         let m: Rb.Robot* = this.robot.data[n];

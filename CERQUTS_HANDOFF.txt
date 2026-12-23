@@ -286,3 +286,7 @@ SUGGESTED FIRST STEP: the physical fields and the Properties tab on ONE part (a 
 depends on them. Then: exposed fields; the world tab with shapes; placing a chip; running one car; the rig change for several.
 
 Not yet: range sensor, a way to edit the arena, resetting the robot without changing the wiring, sound of motors, VM current draw (the motors draw no current).
+
+WHEELS DRIVE A BODY (23 December 2026, NOT COMPILED): src/devices/car.oms. On Run every Wheel in the flattened circuit is put on one
+top-down body (0.14 x 0.10 m) in a fixed arena; drive = (M+ - M-) / 5 V. Example: examples/car.omni. Not done: max speed field (fixed
+0.5 m/s), body shape from the outline, exposed values on placed chips, world tab, several cars.

@@ -332,12 +332,43 @@
             pen.strokeRoundRect(bx, by, bw, bh, 1.0, 1.0, 0x4B7BF2FF);
         }
 
+        this.drawCar(win, pen);
         this.panels(win, pen);
         if (this.profile) { this.timing(pen, frameMs, now, tPrep, tSim, tParts, tWires); }
     }
 
     // F3: milliseconds per phase of a frame (averaged), and how much the canvas was asked to draw. "frame" is the time
     // between frames as you see it; "cpu" is this function alone, so frame much larger than cpu means the wait is outside it
+    drawCar(win: C.Win*, pen: C.Pen2D*) => void {
+        if (!this.rig.running() || !this.rig.car.ready) { return; }
+        let sc: float = 200.0;                                  // pixels per metre; up is +y
+        let x: float = (win.width() as float) * 0.5;
+        let y: float = (win.height() as float) - 180.0;
+        pen.fillRect(x - 0.8 * sc, y - 0.5 * sc, 1.6 * sc, 1.0 * sc, 0x16241CFF);
+        pen.fillRect(x + 0.15 * sc, y - 0.2 * sc, 0.2 * sc, 0.2 * sc, 0x5A6076FF);
+        let px: float = this.rig.car.px();
+        let py: float = this.rig.car.py();
+        let c: float = this.rig.car.rc();
+        let s: float = this.rig.car.rs();
+        let ax: float = x + (px + c * 0.07 - s * 0.05) * sc;    // front left
+        let ay: float = y - (py + s * 0.07 + c * 0.05) * sc;
+        let bx: float = x + (px + c * 0.07 + s * 0.05) * sc;    // front right
+        let by: float = y - (py + s * 0.07 - c * 0.05) * sc;
+        let cx: float = x + (px - c * 0.07 + s * 0.05) * sc;    // back right
+        let cy: float = y - (py - s * 0.07 - c * 0.05) * sc;
+        let dx: float = x + (px - c * 0.07 - s * 0.05) * sc;    // back left
+        let dy: float = y - (py - s * 0.07 + c * 0.05) * sc;
+        pen.line(ax, ay, bx, by, 3.0, 0xFFB454FF);
+        pen.line(bx, by, cx, cy, 2.0, 0xE8ECF8FF);
+        pen.line(cx, cy, dx, dy, 2.0, 0xE8ECF8FF);
+        pen.line(dx, dy, ax, ay, 2.0, 0xE8ECF8FF);
+        for (let n: int = 0; n < this.rig.car.count; n = n + 1) {
+            let lx: float = this.rig.car.wx[n];
+            let ly: float = this.rig.car.wy[n];
+            pen.circle(x + (px + c * lx - s * ly) * sc, y - (py + s * lx + c * ly) * sc, 4.0, 0x35C2D6FF);
+        }
+    }
+
     timing(pen: C.Pen2D*, frameMs: float, t0: i64, tPrep: i64, tSim: i64, tParts: i64, tWires: i64) => void {
         let tEnd: i64 = Time.monotonicNs() as i64;
         this.pfFrame = this.pfFrame * 0.9 + frameMs * 0.1;

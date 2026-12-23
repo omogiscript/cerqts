@@ -39,7 +39,7 @@ function brief(k: int) => char* {
     if (k == M.OLED) { s = "128x64 I2C display, address 0x3C."; }
     if (k == M.STRIP) { s = "8 WS2812 colour pixels."; }
     if (k == M.ROBOT) { s = "Two-motor robot in a small arena (yaphe-engine). IN1/IN2/ENA and IN3/IN4/ENB drive the wheels like an L298; ENCA and ENCB pulse as the wheels turn."; }
-    if (k == M.WHEEL) { s = "A powered wheel. Select it and open the Inspector (I), Props tab: name it and set its mass, radius, grip and drive force; ex offers a field to the chip it is part of. No motion yet."; }
+    if (k == M.WHEEL) { s = "A powered wheel. Select it and open the Inspector (I), Props tab: name it and set its mass, radius, grip and drive force; ex offers a field to the chip it is part of. On Run, all wheels move one body: (M+ - M-) / 5 V is the drive."; }
     if (k == M.HC595) { s = "Shift register: serial in, 8 outputs, OE (low = on), MR (low = clear) and QH' for chaining."; }
     if (k == M.ATMEGA) { s = "The bare chip. Needs power; add a crystal for speed."; }
     if (k == M.XTAL) { s = "Sets the clock speed of a bare ATmega328P."; }

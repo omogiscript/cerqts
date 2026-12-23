@@ -79,3 +79,5 @@
 - Wheel part (kind 47) and the Inspector's Props tab: first step, compiled. The wheel has no behaviour; its six fields (mass, offset x / y, radius, grip, drive) are saved as an 11th element of the part's array, so a project that changes one does not load in older builds.
 - Physics design agreed, rest not built: world tabs (a sub-project kind that holds shapes and placed chips, run on its own), physical fields on parts with exposed fields on chips, a Properties tab, and independent circuits per placed chip (today the rig runs one AVR chip's state, devices read the first chip only, four AVR chips at most). See CERQUTS_HANDOFF.txt section 8.
 - Needs the yaphe-engine package (`os pkg add yaphe --path ...`). Robot arena is fixed (1.6 x 1.0 m, one obstacle). Motors draw no current from VM; VM only has to be above 4 V. No range sensor yet. Encoder levels change at slice ends (1 ms). The robot resets only when the circuit is rebuilt.
+
+- Wheels (not compiled): one fixed-size body and arena, max speed fixed at 0.5 m/s, exposed wheel values are ignored.
