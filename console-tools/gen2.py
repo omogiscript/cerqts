@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gen import B, pack, nameHash, ROOT, PIN, SUB, NAND, AND, OR, NOR, XOR, NOT, DFF, CLK, REG8, ADD8, CNT8, HEXD, ROM32, SCREEN, KEY
 MUX8 = 33
 RAM32 = 36
+BUZZ, GND = 8, 3
 HZ = 3000                  # the clock of the examples: level 6 counts tenths of a second as HZ / 10 clocks
 q_is_pin = lambda q: q[0] == PIN
 def chipname(level): return 'console%d.gamecpu' % level
@@ -18,6 +19,7 @@ def chipname(level): return 'console%d.gamecpu' % level
 def chip(level=2, counts=None, probe=None):
     chase = level >= 3
     hud = level >= 6                         # level 6: the time and a menu drawn on the screen by the chip itself
+    snd = level >= 8                         # level 8: event sounds on a buzzer (a sound clock in, a tone out)
     rules = level >= 7                       # level 7: chasers that speed up with the time, and Pinky aims ahead of the player
     sb = level >= 5                          # level 5: a table of the ten longest runs, kept in two RAM32 parts (a file each)
     big = level >= 4                         # level 4: five sprites (3-bit select), NEAR / RANDOM conditions, frame counter
@@ -55,12 +57,12 @@ def chip(level=2, counts=None, probe=None):
         for j in range(44):
             for i in range(47):
                 cx, cy = OX + 32 + CW * i, OY + 26 + CH * j
-                if cy + 22 > 1880: continue
+                if cy + 22 > (2040 if snd else 1880): continue
                 if any(cx - 28 - 8 < b[1] and b[0] < cx + 28 + 8 and cy - 22 - 8 < b[3] and b[2] < cy + 22 + 8 for b in fixed): continue
                 cells.append((0 if cx >= 600 else 1, j, i, cx, cy))
         cells.sort(); cells = [(x, y) for _, _, _, x, y in cells]
         PACK = {}; at = 0
-        for g in ('inv', 'hit', 'chs', 'run', 'misc', 'dec', 'flag', 'sb', 'bcd', 'bl', 'rl'):
+        for g in ('inv', 'hit', 'chs', 'run', 'misc', 'dec', 'flag', 'sb', 'bcd', 'bl', 'rl', 'sn'):
             n = counts.get(g, 0); PACK[g] = cells[at:at + n]; at += n
             assert len(PACK[g]) == n, 'no room for the gates of group %s' % g
         for g in PACK: PACK[g].reverse()
@@ -89,8 +91,8 @@ def chip(level=2, counts=None, probe=None):
     # pins: inputs on the left, outputs on the right. They are spaced so that the face comes out small (closest pins 160 apart
     # inside = 16 on the face, scale 0.1), and the outline is drawn round the pins only, not round the whole circuit
     INX, OUTX, CY = -1250, 1900, 700
-    ins  = ['CLK', 'R', 'L', 'D', 'U']
-    outs = ['X%d' % i for i in range(6)] + ['Y%d' % i for i in range(6)] + ['C0', 'C1', 'WE']
+    ins  = ['CLK', 'R', 'L', 'D', 'U'] + (['SCLK'] if snd else [])
+    outs = ['X%d' % i for i in range(6)] + ['Y%d' % i for i in range(6)] + ['C0', 'C1', 'WE'] + (['SND'] if snd else [])
     for i, n in enumerate(ins):  c.add('in_' + n,  PIN, INX, CY + 256 * (i - 2), 0, 0, *pack(n))
     for i, n in enumerate(outs): c.add('out_' + n, PIN, OUTX, CY - 280 + 160 * (i - 7) + 280, 0, 0, *pack(n))
     CLKr = ('in_CLK', 0)
@@ -436,6 +438,66 @@ def chip(level=2, counts=None, probe=None):
         we = sg_(AND, sw, nclk)
         for r in ('sbH', 'sbL'): wire(we, (r, 31))
         for i in range(8): wire(('sreg', 18 + i), ('sbL', 15 + i)); wire(('sreg', 26 + i), ('sbH', 15 + i))
+        if snd:
+            # ---- level 8: sounds. Four events (the game starts, a chaser tier is reached, you are caught, you are in the table) each start a
+            # pattern of up to 8 steps (divisor, length) read from the .bin; the tone is a square wave from a counter that is reset when it
+            # equals the divisor, so it is SND_HZ / (2 * (divisor + 1)). Everything here is clocked by the sound clock (SCLK, which must not
+            # be slower than CLK: the events are levels of the game's clock). ----
+            from program2 import SND_SU, SND_BASE
+            sn = lambda *a: gate(*a, g='sn')
+            SC = ('in_SCLK', 0)
+            c.add('sdv', CNT8, 520, 1850, 16); c.add('tcn', CNT8, 660, 1850, 0); c.add('rsd', ROM32, 800, 1850); c.add('rsl', ROM32, 940, 1850)
+            names_ = ('act', 'id0', 'id1', 'st0', 'st1', 'st2', 'lc0', 'lc1', 'lc2', 'lc3', 'sq', 'pd', 'pb', 'pc0', 'pc1', 'made')
+            for nm in names_: dff(nm, 'sn')
+            q = lambda nm: (nm, 2)
+            act, sq, made_q = q('act'), q('sq'), q('made')
+            idq = [q('id0'), q('id1')]; stq = [q('st%d' % k) for k in range(3)]; lcq = [q('lc%d' % k) for k in range(4)]
+            # a tick every 1/16 second
+            wire(SC, ('sdv', 16))
+            tk = tree(AND, [('sdv', 19 + i) if (SND_SU - 1) >> i & 1 else sn(NOT, ('sdv', 19 + i)) for i in range(max(1, (SND_SU - 1).bit_length()))], 'sn')
+            # the events: a new game (the restart flag rises), a run is over and its time is not 0 (the table insert has just finished),
+            # the tier of the chasers goes up (a 2 bit count of the 15, 30 and 60 second signals), and whether the run is in the table
+            wire(dead_q, ('pd', 0)); wire(busy, ('pb', 0))
+            e_start = sn(AND, dead_q, sn(NOT, q('pd')))
+            e_res = sn(AND, sn(AND, sn(NOT, busy), q('pb')), tree(OR, bcd, 'sn'))
+            tc1, tc0 = t30, sn(XOR, sn(XOR, t15, t30), t60)
+            wire(tc0, ('pc0', 0)); wire(tc1, ('pc1', 0))
+            e_tier = sn(AND, sn(OR, tc1, tc0), sn(OR, sn(XOR, tc1, q('pc1')), sn(XOR, tc0, q('pc0'))))
+            wire(sn(AND, sn(NOT, dead_q), sn(OR, made_q, sw)), ('made', 0)); wire(CLKr, ('made', 1))      # a write into the table: this run is in it
+            newev = sn(OR, sn(OR, e_start, e_tier), e_res)
+            idn = [sn(OR, e_tier, sn(AND, e_res, made_q)), e_res]                                         # 0 start, 1 tier, 2 caught, 3 in the table
+            wire(sn(OR, tk, newev), ('sdv', 18))                                                            # the units start counting again with each event
+            # the current step of the current pattern
+            for r, base in (('rsd', SND_BASE), ('rsl', SND_BASE + 64)):
+                for k in range(3): wire(stq[k], (r, k))
+                for k in range(2): wire(idq[k], (r, 3 + k))
+                for b in range(15):
+                    if base >> b & 1: wire(one, (r, b))
+            div = [('rsd', 15 + i) for i in range(8)]; ln = [('rsl', 15 + i) for i in range(4)]
+            # the tone
+            tq = [('tcn', 11 + i) for i in range(8)]
+            match = sn(NOT, tree(OR, [sn(XOR, tq[i], div[i]) for i in range(8)], 'sn'))
+            rest = sn(NOT, tree(OR, div, 'sn'))
+            wire(SC, ('tcn', 8))
+            wire(sn(AND, sn(AND, act, sn(NOT, rest)), sn(XOR, sq, match)), ('sq', 0))
+            # the sequence: every tick adds to the length counter; when it reaches the step's length the next step starts; a length of 15 ends
+            eqlc = sn(NOT, tree(OR, [sn(XOR, lcq[i], ln[i]) for i in range(4)], 'sn'))
+            adv = sn(AND, sn(AND, act, tk), eqlc)
+            stop = sn(OR, tree(AND, ln, 'sn'), sn(AND, adv, tree(AND, stq, 'sn')))
+            wire(sn(OR, sn(OR, sn(OR, match, sn(NOT, act)), newev), adv), ('tcn', 10))                          # the tone counter starts again at each new step
+            wire(sn(OR, newev, sn(AND, act, sn(NOT, stop))), ('act', 0))
+            nclr, carry = sn(NOT, sn(OR, newev, adv)), sn(AND, act, tk)
+            for k in range(4):
+                wire(sn(AND, nclr, sn(XOR, lcq[k], carry)), ('lc%d' % k, 0))
+                if k < 3: carry = sn(AND, lcq[k], carry)
+            nnew, carry = sn(NOT, newev), adv
+            for k in range(3):
+                wire(sn(AND, nnew, sn(XOR, stq[k], carry)), ('st%d' % k, 0))
+                if k < 2: carry = sn(AND, stq[k], carry)
+            for k in range(2): wire(sn(OR, sn(AND, newev, idn[k]), sn(AND, nnew, idq[k])), ('id%d' % k, 0))
+            for nm in names_:
+                if nm != 'made': wire(SC, (nm, 1))
+            wire(sq, ('out_SND', 0))
         # ---- the blitter: draws 4 x 8 pixel cells, one pixel in every clock that the program is not plotting ----
         from program2 import HUD_BASE, FONT_BASE, HUD_CELLS
         for i in range(5): dff('bp%d' % i, 'bl')
@@ -517,7 +579,7 @@ def chip(level=2, counts=None, probe=None):
         w = 16 if q[4] == 16 else 32 if q[4] == 32 else 8
         rows = {REG8: w + 2, ADD8: 2 * w + 1, CNT8: w + 3, MUX8: 2 * w + 1, HEXD: w, ROM32: 15, SCREEN: 15, RAM32: 24}[k]
         return 44, max(10 + 6 * rows, 100 if k == SCREEN else 0)
-    FX0, FX1, FY0, FY1 = -1180, 1830, -440, 1880
+    FX0, FX1, FY0, FY1 = -1180, 1830, -440, (2040 if snd else 1880)
     boxes = [(q[1] - half(q)[0], q[1] + half(q)[0], q[2] - half(q)[1], q[2] + half(q)[1]) for q in c.parts]
     for i, (l, r, t, b) in enumerate(boxes):
         if big and not counts: break          # first pass: every gate is at one spot, nothing to check
@@ -569,16 +631,19 @@ def example(level, hz=3000):
     e.add('clk', CLK, -400, -160, hz)
     e.add('cpu', SUB, -100, 0, 0, nameHash(chipname(level)))
     e.add('scr', SCREEN, 300, 0)
+    if level >= 8: e.add('bz', BUZZ, 300, 200); e.add('gnd', GND, 380, 260)       # the sound: a buzzer on the SND pin
     for i, (n, code) in enumerate((('R', 262), ('L', 263), ('D', 264), ('U', 265))):
         e.add('k' + n, KEY, -400, -60 + 60*i, 0, 0, code)
     e.w('clk', 0, 'cpu', 0)
     for i, n in enumerate('RLDU'): e.w('k' + n, 0, 'cpu', 1 + i)
-    for i in range(15): e.w('cpu', 5 + i, 'scr', i)
+    if level >= 8: e.w('clk', 0, 'cpu', 5)                                          # the sound clock: the same clock (use a faster one for true notes and set SND_HZ)
+    for i in range(15): e.w('cpu', (6 if level >= 8 else 5) + i, 'scr', i)
+    if level >= 8: e.w('cpu', 21, 'bz', 0); e.w('bz', 1, 'gnd', 0)
     return {'version': 3, 'panX': 640, 'panY': 380, 'zoom': 0.9, 'parts': e.parts, 'wires': e.wires}
 
 if __name__ == '__main__':
     from program2 import asm_text, assemble
-    for level in (2, 3, 4, 5, 6, 7):
+    for level in (2, 3, 4, 5, 6, 7, 8):
         c, cb = chip(level)
         path = ROOT + '/chips/' + chipname(level) + '.chip'
         if '--chip' in sys.argv or not os.path.exists(path):   # the chip in the repo may have been edited in the app: only rewrite it when asked

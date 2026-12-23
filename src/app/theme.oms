@@ -79,4 +79,31 @@ function apply(ui: UI.Ui*) => void {
     ui.addCss(".alist { height: 280px; overflow: auto; background-color: #12141C; border: 1px solid #2A2F40; border-radius: 7px; padding: 4px; margin: 0px 0px 10px 0px; }");
     ui.addCss(".adesc { height: 54px; overflow: hidden; }");
     ui.addCss(".rec { margin: 8px 0px 0px 2px; }");
+
+        // inspector, draw palette and the pills (app/work_panels.oms)
+    ui.addCss(".insp { position: fixed; top: 96px; right: 8px; bottom: 120px; width: 320px; background-color: #12141C; border: 1px solid #2A2F40; border-radius: 8px; padding: 8px; box-sizing: border-box; overflow: hidden; }");
+    ui.addCss(".ihead { align-items: center; flex-shrink: 0; }");
+    ui.addCss(".ititle { color: #E8ECF8; white-space: nowrap; }");
+    ui.addCss(".ibar { align-items: center; flex-shrink: 0; margin: 6px 0px 0px 0px; }");
+    ui.addCss(".ibody { flex-grow: 1; min-height: 0px; }");
+    ui.addCss(".iprops { flex-grow: 1; min-height: 0px; overflow: auto; margin: 6px 0px 0px 0px; }");
+    ui.addCss(".sbtn { background-color: #1E2230; color: #E8ECF8; border: 1px solid #2A2F40; border-radius: 5px; height: 24px; line-height: 22px; box-sizing: border-box; padding: 0px 6px; flex-shrink: 0; }");
+    ui.addCss(".sbtn:hover { background-color: #2B3148; }");
+    ui.addCss(".prow { align-items: center; flex-shrink: 0; }");
+    ui.addCss(".plab { width: 70px; overflow: hidden; white-space: nowrap; color: #9A9AB0; }");
+    ui.addCss(".pwide { width: 130px; }");
+    ui.addCss(".pval { width: 92px; overflow: hidden; white-space: nowrap; }");
+    ui.addCss(".punit { width: 36px; color: #666A7A; white-space: nowrap; }");
+    ui.addCss(".pex { width: 30px; }");
+    ui.addCss(".pdef { width: 36px; }");
+    ui.addCss(".ph { margin: 2px 0px; }");
+    ui.addCss(".faint { color: #666A7A; }");
+    ui.addCss(".dpal { overflow: auto; }");
+    ui.addCss(".dw { width: 118px; flex-shrink: 0; }");
+    ui.addCss(".dh { width: 57px; padding: 0px; }");
+    ui.addCss(".sw { width: 24px; height: 22px; padding: 0px; border-radius: 4px; box-sizing: border-box; flex-shrink: 0; }");
+    ui.addCss(".pill { background-color: #3563D9; color: #FFFFFF; border: 0px solid #3563D9; border-radius: 12px; height: 24px; line-height: 24px; box-sizing: border-box; padding: 0px 10px; flex-shrink: 0; white-space: nowrap; }");
+    ui.addCss(".pill:hover { background-color: #4B7BF2; }");
+    ui.addCss(".pillq { width: 24px; padding: 0px; }");
+    ui.addCss(".sbtn.on { background-color: #3563D9; }");
 }

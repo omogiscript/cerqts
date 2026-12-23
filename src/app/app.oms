@@ -94,6 +94,7 @@ struct App {
         this.fillView(&v);
         let act: int = this.work.run(win, &v, &this.board);
         this.board.uiMouse = this.work.wantsMouse();         // read by the board on the next frame
+        this.work.overlay(win, pen, &v, &this.board);        // CPU / SRAM text inside the inspector panel
         if (!this.coding && this.leaving == 0) { this.board.paletteTip(win, pen, this.work.hoverKind, this.work.hoverChip); }
         this.doAct(act, win);
         if (this.leaving == 0) {

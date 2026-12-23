@@ -12,6 +12,7 @@ chips/*
 !chips/console5.*.chip
 !chips/console6.*.chip
 !chips/console7.*.chip
+!chips/console8.*.chip
 !chips/gamepads.*.chip
 tools/
 src/build/

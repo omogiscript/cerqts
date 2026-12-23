@@ -116,6 +116,31 @@ LEVELS[4] = [
 LEVELS[5] = LEVELS[4]
 LEVELS[6] = LEVELS[4]
 LEVELS[7] = LEVELS[4]
+LEVELS[8] = LEVELS[4]
+
+# ---- level 8: event sounds. The chip plays short patterns on a buzzer: a pattern is up to 8 steps of (divisor, length) kept after the
+# program like the font: the divisors at SND_BASE + 8 * event + step, the lengths (in 1/16 s, minus one; 15 ends the pattern) 64 bytes on.
+# The tone is SND_HZ / (2 * N): at the game's own 3000 Hz that gives 750, 500, 375, 300, 250 ... Hz; a faster sound clock gives true notes. ----
+SND_HZ = 3000
+SND_SU = round(SND_HZ / 16)                 # clocks of the sound clock in one length unit (1/16 s)
+SND_BASE = 1280
+EV_START, EV_TIER, EV_LOSE, EV_WIN = 0, 1, 2, 3        # the events
+PATTERNS = {                                # (frequency in Hz, 0 for a rest; length in 1/16 s)
+    EV_START: [(300, 2), (375, 2), (500, 2), (750, 4)],                                   # the game begins: going up
+    EV_TIER:  [(500, 1), (0, 1), (750, 3)],                                               # the chasers got faster: two quick beeps
+    EV_LOSE:  [(750, 2), (500, 2), (375, 2), (300, 2), (250, 2), (200, 2), (150, 4)],     # you were caught: going down
+    EV_WIN:   [(375, 2), (500, 2), (750, 2), (0, 1), (750, 2), (500, 1), (750, 5)]}       # you are in the table
+def snd_div(freq):
+    return 0 if freq == 0 else max(1, round(SND_HZ / (2 * freq))) - 1      # the divisor register holds N - 1; 0 is a rest
+def snd_bytes():
+    d = {}
+    for ev in range(4):
+        steps = PATTERNS[ev]
+        for st in range(8):
+            f, ln = steps[st] if st < len(steps) else (0, 0)
+            d[SND_BASE + 8 * ev + st] = snd_div(f)
+            d[SND_BASE + 64 + 8 * ev + st] = (ln - 1) if st < len(steps) else 15
+    return d
 
 # ---- level 6: text on the screen. The chip draws 4 x 8 pixel cells (a 3 x 5 glyph and a blank column and rows) from data kept after the
 # program in the .bin: a layout (4 bytes per cell: position, source, 2 spare) at HUD_BASE and a font (8 bytes per glyph) at FONT_BASE ----
@@ -336,7 +361,7 @@ def header(level, used):
         ';   level 4 adds   _NR / _FR  the player is near (within 8 on both axes) / far     _RR _RL _RD _RU  this frame\'s random direction is right / left / down / up',
         ';            _YR _YL _YD _YU  the chase, but the Y gap is closed first (the plain _CR _CL _CD _CU close X first)',
         ';            SEL chooses sprite 0..4 (0 the player, 1..4 the chasers); player flag 0 restarts the frame counter (SETF1 0 in the hit routine)', '']
-    return ['; console%d: level %d, %s. Built from console by gamecpu%d.' % (level, level, {2: 'dodge', 3: 'chase', 4: 'four chasers', 5: 'four chasers and a table of the ten longest runs', 6: 'four chasers, the time on the screen and a menu with the table', 7: 'chasers that speed up and one that aims ahead, the time and a menu'}[level], level),
+    return ['; console%d: level %d, %s. Built from console by gamecpu%d.' % (level, level, {2: 'dodge', 3: 'chase', 4: 'four chasers', 5: 'four chasers and a table of the ten longest runs', 6: 'four chasers, the time on the screen and a menu with the table', 7: 'chasers that speed up and one that aims ahead, the time and a menu', 8: 'console7 with sounds on a buzzer'}[level], level),
             '; Edit, save, then Stop and Run.  Each instruction is 4 bytes: ext, opcode, argument, condition (see the .lanes line).',
             '.lanes 24576 0 8192 16384', '',
             ';   opcode   bit 0 ADDX   X = X + argument            bit 4 SETF  write a flag of the sprite (it has four, 0 to 3)',
@@ -363,7 +388,8 @@ def asm_text(level):
         out.append(fmt(p[1], p[2]) if p[0] == 'ins' else p[1])
     if level >= 6:                       # the layout and the font: raw bytes after the last instruction (they go to the flat addresses)
         n = sum(1 for p in P if p[0] == 'ins'); data = hud_bytes(); top = max(data) + 1
-        out += ['', '; ---- data after the program (flat addresses): the cells of the text on the screen at %d (4 bytes each: position, source) and the font at %d ----' % (HUD_BASE, FONT_BASE)]
+        if level >= 8: data.update(snd_bytes()); top = max(data) + 1
+        out += ['', '; ---- data after the program (flat addresses): the cells of the text on the screen at %d (4 bytes each: position, source), the font at %d%s ----' % (HUD_BASE, FONT_BASE, (' and the sound patterns at %d (divisors) and %d (lengths)' % (SND_BASE, SND_BASE + 64)) if level >= 8 else '')]
         assert n <= HUD_BASE
         vals = [data.get(a, 0) for a in range(n, top)]
         for i in range(0, len(vals), 16): out.append('.byte ' + ', '.join(str(v) for v in vals[i:i + 16]))
@@ -408,6 +434,6 @@ def assemble(src):
     return bytes(out.get(i, 0) for i in range(top)), labels, pc
 
 if __name__ == '__main__':
-    for level in (2, 3, 4, 5, 6, 7):
+    for level in (2, 3, 4, 5, 6, 7, 8):
         t = asm_text(level); binary, labels, n = assemble(t)
         print(level, n, 'instructions', labels, 'ops', len([l for l in t.split('\n') if l.startswith('.op')]))

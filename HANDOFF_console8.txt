@@ -1,0 +1,14 @@
+Notes for CERQUTS_HANDOFF.txt and GAPS.md about console8 (paste them in; a separate file so that the patch does not clash with your own edits). Needs console7.
+
+== CERQUTS_HANDOFF.txt (the Console section) ==
+  console8       chips/console8.gamecpu.chip, examples/console8.{omni,asm,bin,md} (new; console2 to console7 unchanged): console7 plus event sounds on a buzzer. Two new pins: input SCLK (the sound clock, pin 5,
+                the outputs move up by one) and output SND (pin 21); the face is 24 units taller and the fit check allows y up to 2040 (snd = level >= 8). The board has a clock that feeds CLK and SCLK, and a BUZZ
+                (kind 8, pin 0 +, pin 1 -) with a GND (kind 3): the - to GND is a guess.
+                Sound: everything on the sound side is clocked by SCLK (it must not be slower than CLK). sdv (CNT w=16) gives a tick every SND_SU = SND_HZ/16 clocks (restarted by each event). tcn (CNT w=8) counts up and is reset
+                when it equals the step's divisor (or at a new step / event / when not playing); the DFF sq toggles on a match, so f = SND_HZ / (2 (div + 1)); div 0 is a rest. Patterns: ROMs rsd / rsl read the .bin at
+                1280 (divisors) and 1344 (lengths) + 8 * event + step; length field = units - 1, 15 ends. Events: 0 start (rise of the 'dead' flag), 1 tier (the 2-bit count t15+t30+t60 goes up to a value other than 0),
+                2 caught, 3 caught and in the table (the fall of 'busy' with a time that is not 0; 'made' is set by sw, a table write, and cleared by 'dead'). A new event restarts the pattern (last wins).
+                Constants in program2.py: SND_HZ = 3000, PATTERNS (frequency in Hz, length in 1/16 s). A faster sound clock: wire a second CLK part to SCLK, set SND_HZ, regenerate.
+                Checked on sim.py only (toggles of sq: start 670, table jingle 1128 against 670 and 1127 expected); the tier and the plain 'caught' sounds were not checked; not heard.
+== GAPS.md ==
+- Console8: not heard. Does the buzzer play from the SND pin with the GND wiring of console8.omni? Are the 3000 Hz beeps acceptable? Does the app run a fast SCLK (48 kHz) for true notes? Check the tier sound (15, 30, 60 s) and the plain 'caught' sound.

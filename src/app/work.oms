@@ -15,6 +15,10 @@ module Th = import "app/theme.oms";
 module Pal = import "board/palette.oms";
 module Help = import "design/help.oms";
 module CStr = import "standard/1/c/string.oms";
+module Io = import "standard/1/c/console.oms";
+module M = import "design/model.oms";
+module F = import "design/face.oms";
+module Ch = import "design/chips.oms";
 
 const MODE_CIRCUIT: int = 0;
 const MODE_INSIDE: int = 1;         // looking inside a placed chip
@@ -71,6 +75,25 @@ const V_HOMEB: int = 170;           // the < Home button
 const V_MODES: int = 171;           // the Circuit mode tab
 const V_REC0: int = 172;            // V_REC0 + r for the dock's recent parts (8)
 const V_RECNONE: int = 180;
+// work_panels.oms: indexes into Work.shown (V_INS .. V_PHINT2 stay together) and its pool sizes
+const V_INS: int = 181;
+const V_IBAR: int = 182;
+const V_IBODY: int = 183;
+const V_IPROPS: int = 184;
+const V_PNAME: int = 185;
+const V_PHINT2: int = 186;
+const V_DPAL: int = 187;
+const V_DFACE: int = 188;
+const V_PILLS: int = 189;
+const V_PIN: int = 190;
+const V_PSEE: int = 191;
+const V_PROW0: int = 192;           // + i, PROWS of each
+const V_PDEF0: int = 208;
+const V_PUNIT0: int = 224;
+const V_LAST: int = 240;
+const PROWS: int = 16;              // Props tab rows
+const PLAB_LEN: int = 40;
+const PVAL_LEN: int = 32;
 const REC_MAX: int = 8;
 const FILES_MAX: int = 24;
 const FILE_LEN: int = 32;
@@ -159,8 +182,24 @@ struct Work {
     dHelp: UI.Node*; hTop: UI.Node*[5]; hClose: UI.Node*; hPart: UI.Node*; hBrief: UI.Node*; hLine: UI.Node*[9];
     // leave dialog
     dlg: UI.Node*; dName: UI.Node*; dSave: UI.Node*; dDiscard: UI.Node*; dCancel: UI.Node*;
+    // work_panels.oms: inspector
+    ins: UI.Node*; iHead: UI.Node*; iCpu: UI.Node*; iSram: UI.Node*; iProps: UI.Node*;
+    iBar: UI.Node*; iStart: UI.Node*; iStack: UI.Node*; iBody: UI.Node*; iPane: UI.Node*;
+    pT: UI.Node*; pH: UI.Node*[3]; pNameRow: UI.Node*; pName: UI.Node*; pNote: UI.Node*;
+    pRow: UI.Node*[16]; pLab: UI.Node*[16]; pVal: UI.Node*[16]; pUnit: UI.Node*[16]; pEx: UI.Node*[16]; pDef: UI.Node*[16];
+    // draw mode palette and the pills
+    dpal: UI.Node*; dTool: UI.Node*[5]; dFill: UI.Node*; dSwRow: UI.Node*; dSw: UI.Node*[16];
+    dRad: UI.Node*; dLw: UI.Node*; dDel: UI.Node*; dCopy: UI.Node*; dFace: UI.Node*; dSnap: UI.Node*; dDone: UI.Node*;
+    pills: UI.Node*; pHelp: UI.Node*; pIn: UI.Node*; pSee: UI.Node*;
+    // what those show now
+    sPLab: char[640]; sPVal: char[512]; sPValOn: int[16]; sPExOn: int[16];
+    sPName: char[32]; sPNameOn: int = 0; sPNote: char[96]; sTitle: char[48];
+    sPropsMode: int = -1; propsN: int = 0; sInsTab: int = -1; insOn: bool = false; insTab: int = 0;
+    sTool: int = -1; sColor: int = -1; sFill: int = -1;
+    sRad: char[24]; sLw: char[24]; sFaceL: char[16]; sSnap: char[16];
+    sSee: int = 0; sPillX: int = 0; sPillY: int = 0;
     // what the nodes show now (0 = not set yet)
-    shown: int[190];
+    shown: int[240];
     sMode: int = 0;
     sHome: int = 0; sRun: int = 0; sProbe: int = 0; sPause: int = 0; sInfoBad: int = 0; sMainOn: int = 0;
     sTabOn: int[16];
@@ -176,6 +215,8 @@ struct Work {
     sPal: char[4608];                // PAL_MAX * PAL_LEN
     sCat: int = -1;
     sHelpTopic: int = -1; sHelpKind: int = -2;
+
+    include "work_panels.oms"
 
     // ---- helpers ----
     // the viewport toolbar: fixed under the title bar, from the left dock to the right edge (left = B.LEFT_W)
@@ -412,12 +453,16 @@ struct Work {
         for (let i: int = 0; i < PAL_MAX; i = i + 1) { this.sPal[i * PAL_LEN] = 0 as char; this.sPalOn[i] = 0; }
         for (let r: int = 0; r < REC_MAX; r = r + 1) { this.sRec[r * PAL_LEN] = 0 as char; }
         this.recN = 0; this.selI = 0 - 1; this.sDesc = 0 - 99;
+        this.resetPanels();
+        for (let i: int = V_INS; i < V_LAST; i = i + 1) { this.shown[i] = 0; }
+        this.buildPanels(root);                        // after the reset: it marks its hidden pool rows
         this.cur = nullptr;
         this.live = true;
     }
 
     // push the state into the nodes, only where it changed
     sync(v: View*, b: B.Board*) => void {
+        this.syncPanels(v, b);
         let circuit: bool = v.mode == MODE_CIRCUIT;
         let inside: bool = v.mode == MODE_INSIDE;
         let code: bool = v.mode == MODE_CODE;
@@ -650,7 +695,7 @@ struct Work {
         if (!this.live) { this.build(win); }
         this.sync(v, b);
         let turn: float = win.wheelY();
-        if (turn != 0.0 && this.ui.wantsMouse()) { this.ui.wheel(0.0 - turn * 32.0); }    // scrolls the palette list under the mouse
+        if (turn != 0.0 && this.ui.wantsMouse() && !this.wheelInspector(win, b, turn)) { this.ui.wheel(0.0 - turn * 32.0); }    // scrolls the palette list under the mouse
         this.ui.frame();
         this.bar.update();
         // a clicked button keeps focus, and Space / Enter would click it again: Space is the board's Run key
@@ -658,6 +703,7 @@ struct Work {
 
         let act: int = W_NONE;
         this.pick = 0;
+        this.runPanels(win, b);
         if (this.home.pressed) { act = W_HOME; }
         if (this.back.pressed) { b.insideBack(); }
         if (this.run.pressed) { b.toggle(); }
