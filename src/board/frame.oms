@@ -3,7 +3,10 @@
     frame(win: C.Win*, pen: C.Pen2D*) => void {
         this.rig.grow(this.parts.len as int);
         this.accBus = 0; this.accRoute = 0; this.accMiss = 0; this.accReset = 0; this.accNotFound = 0; this.accGeo = 0;   // the route time budget is per frame
-        if (!this.insideOpen) { this.input(win); }
+        if (!this.insideOpen) {
+            if (this.insetInput(win)) { this.uiMouse = true; }
+            this.input(win);
+        }
         let now: i64 = Time.monotonicNs() as i64;
         let dt: i64 = now - this.last;
         this.last = now;
@@ -16,6 +19,15 @@
         let tSim: i64 = Time.monotonicNs() as i64;
         if (this.insideOpen) { this.insideFrame(win, pen); return; }
 
+        if (this.fitFrames > 0) { this.fit(win); this.fitFrames = this.fitFrames - 1; }
+        // while running, the car's chip is drawn where the car is; its saved position is put back below
+        let rides: bool = this.world && this.rig.running() && this.rig.car.ready && this.isChipAt(this.carPart);
+        let homeX: float = 0.0; let homeY: float = 0.0;
+        if (rides) {
+            homeX = this.parts.data[this.carPart].x; homeY = this.parts.data[this.carPart].y;
+            this.parts.data[this.carPart].x = this.rig.car.px() * 6299.2;
+            this.parts.data[this.carPart].y = 0.0 - this.rig.car.py() * 6299.2;
+        }
         let z: float = this.zoom;
         // dotted grid that pans and zooms with the circuit. It is always drawn: zoomed out, the spacing doubles until
         // the dots are at least 20 px apart (every dot is still on the pin pitch), so there are never more than a few
@@ -341,6 +353,8 @@
 
         this.drawCar(win, pen);
         this.panels(win, pen);
+        this.insetDraw(win, pen);
+        if (rides) { this.parts.data[this.carPart].x = homeX; this.parts.data[this.carPart].y = homeY; }
         if (this.profile) { this.timing(pen, frameMs, now, tPrep, tSim, tParts, tWires); }
     }
 

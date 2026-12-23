@@ -1,5 +1,6 @@
 // the Code view
     openCode() => void {
+        this.keepView();
         if (!this.build.busy) { this.build.setProject(&this.current as char*, this.board.chipNumber()); }
         this.canBuild = Hs.canBuild();
         this.toolsOk = this.canBuild && Hs.cliFound();

@@ -70,7 +70,30 @@
             Io.snprintf(&src as char*, 128, "examples/%s.bin", name);
             Io.snprintf(&dst as char*, 128, "projects/%s.bin", name);
             if (Fs.exists(&src as char*)) { ok = ok && Sk.copyFile(&src as char*, &dst as char*); }
-            if (ok && sketch) { this.message = "Copied. Open it, press Code, then Build, then go back and Run."; }
+            // sub-tabs shipped with the example: examples/<name>.<tab>.chip and .world go to chips/
+            let tabs: int = 0;
+            let es: L.List<Fs.Entry>;
+            if (Fs.scan("examples", &es)) {
+                for (let i: u64 = 0; i < es.len; i = i + 1) {
+                    let s: char* = es.data[i].name.cstr();
+                    let n: int = 0;
+                    while (name[n] != 0 as char && s[n] == name[n]) { n = n + 1; }
+                    if (name[n] != 0 as char || s[n] != 46 as char) { continue; }
+                    let len: int = n;
+                    while (s[len] != 0 as char) { len = len + 1; }
+                    let chip: bool = len > n + 5 && s[len-5] == 46 as char && s[len-4] == 99 as char && s[len-3] == 104 as char && s[len-2] == 105 as char && s[len-1] == 112 as char;
+                    let world: bool = len > n + 6 && s[len-6] == 46 as char && s[len-5] == 119 as char && s[len-4] == 111 as char && s[len-3] == 114 as char && s[len-2] == 108 as char && s[len-1] == 100 as char;
+                    if (es.data[i].isDir || (!chip && !world)) { continue; }
+                    Fs.createDirAll("chips");
+                    Io.snprintf(&src as char*, 128, "examples/%s", s);
+                    Io.snprintf(&dst as char*, 128, "chips/%s", s);
+                    if (!Fs.exists(&dst as char*)) { ok = ok && Sk.copyFile(&src as char*, &dst as char*); }
+                    tabs = tabs + 1;
+                }
+                Fs.freeEntries(&es);
+            }
+            if (ok && tabs > 0 && !sketch) { this.message = "Copied. Open it, pick the arena tab and press Run."; }
+            else if (ok && sketch) { this.message = "Copied. Open it, press Code, then Build, then go back and Run."; }
             else if (ok) { this.message = "Copied. Open it and press Run."; }
             else { this.message = "Could not copy that example"; }
             this.refresh();
@@ -106,6 +129,7 @@
     open(name: char*) => void {
         Io.snprintf(&this.current as char*, NAME_LEN, "%s", name);
         this.mainDoc();
+        this.viewN = 0;
         this.board.lib.reload();
         this.scanWorlds();
         let p: char[128];
@@ -126,6 +150,7 @@
                 } else { this.board.load(&p as char*); }   // damaged recovery copy: load() had cleared the board, so reload the project
             }
         }
+        this.useView();
     }
 
     create() => void {
@@ -137,6 +162,7 @@
             Fs.createDirAll("projects");
             Io.snprintf(&this.current as char*, NAME_LEN, "%s", &this.typed as char*);
             this.mainDoc();
+            this.viewN = 0;
             this.board.lib.reload();
             this.scanWorlds();
             this.board.clear();

@@ -3,6 +3,7 @@
         this.sel = -1; this.selWire = -1; this.wireFrom = -1; this.drag = false; this.panning = false; this.held = -1; this.potDrag = -1; this.heldFlat = -1; this.facePot = -1;
         this.boxing = false; this.mark.clear();
         this.typing = TYPE_NONE; this.textLen = 0; this.text[0] = 0 as char;
+        this.vTop = -1; this.vSwap = false; this.vDrag = 0; this.carPart = -1;
     }
 
     dropList(list: L.List<char*>*) => void {

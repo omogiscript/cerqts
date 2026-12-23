@@ -244,33 +244,52 @@
         return z;
     }
 
-    // centre the circuit and zoom so all of it is visible
+    // centre everything (parts and drawn shapes) in the free part of the window, with a margin, and zoom so all of it shows
     fit(win: C.Win*) => void {
-        let x0: float = 0.0;
-        let y0: float = 0.0;
-        let x1: float = 0.0;
-        let y1: float = 0.0;
+        let x0: float = 1000000000.0;
+        let y0: float = 1000000000.0;
+        let x1: float = -1000000000.0;
+        let y1: float = -1000000000.0;
         for (let i: int = 0; i < (this.parts.len as int); i = i + 1) {
             let l: float = this.parts.data[i].x - this.halfW(i) - 30.0;
             let r: float = this.parts.data[i].x + this.halfW(i) + 30.0;
             let t: float = this.parts.data[i].y - this.halfH(i) - 30.0;
             let b: float = this.parts.data[i].y + this.halfH(i) + 30.0;
-            if (i == 0 || l < x0) { x0 = l; }
-            if (i == 0 || r > x1) { x1 = r; }
-            if (i == 0 || t < y0) { y0 = t; }
-            if (i == 0 || b > y1) { y1 = b; }
+            if (l < x0) { x0 = l; }
+            if (r > x1) { x1 = r; }
+            if (t < y0) { y0 = t; }
+            if (b > y1) { y1 = b; }
         }
-        let areaW: float = (win.width() as float) - 130.0;
-        let areaH: float = (win.height() as float) - 100.0;
-        let z: float = 1.0;
-        if (this.parts.len > 0) {
-            z = areaW / (x1 - x0);
-            if (areaH / (y1 - y0) < z) { z = areaH / (y1 - y0); }
-            if (z > 1.5) { z = 1.5; }
-            if (z < 0.0002) { z = 0.0002; }
+        for (let i: int = 0; i < (this.art.shapes.len as int); i = i + 1) {
+            let q: F.Shape* = &this.art.shapes.data[i];
+            let l: float = q.x;
+            let t: float = q.y;
+            let r: float = q.x + q.w;                       // rect and line: w, h run from x, y
+            let b: float = q.y + q.h;
+            if (q.t == F.S_CIRCLE) { l = q.x - q.w; r = q.x + q.w; t = q.y - q.w; b = q.y + q.w; }
+            if (q.t == F.S_TEXT) { r = q.x; b = q.y; }      // x, y is the middle; the margin covers the letters
+            if (r < l) { let k: float = l; l = r; r = k; }
+            if (b < t) { let k: float = t; t = b; b = k; }
+            if (l < x0) { x0 = l; }
+            if (r > x1) { x1 = r; }
+            if (t < y0) { y0 = t; }
+            if (b > y1) { y1 = b; }
         }
+        // between the left dock, the toolbar and the two hint lines, less a margin on every side
+        let areaW: float = (win.width() as float) - LEFT_W - 120.0;
+        let areaH: float = (win.height() as float) - TOP_H - 190.0;
+        let midX: float = LEFT_W + 60.0 + areaW * 0.5;
+        let midY: float = TOP_H + 60.0 + areaH * 0.5;
+        if (x1 < x0) {                                       // nothing there yet
+            this.zoom = 1.0; this.panX = midX; this.panY = midY;
+            return;
+        }
+        let z: float = areaW / (x1 - x0);
+        if (areaH / (y1 - y0) < z) { z = areaH / (y1 - y0); }
+        if (z > 1.5) { z = 1.5; }
+        if (z < 0.0002) { z = 0.0002; }
         this.zoom = z;
-        this.panX = 130.0 + areaW * 0.5 - (x0 + x1) * 0.5 * z;
-        this.panY = 100.0 + areaH * 0.5 - (y0 + y1) * 0.5 * z;
+        this.panX = midX - (x0 + x1) * 0.5 * z;
+        this.panY = midY - (y0 + y1) * 0.5 * z;
     }
 

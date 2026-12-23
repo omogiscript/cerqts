@@ -58,6 +58,28 @@ function partLabel(kind: int, lbl0: int, lbl1: int, j: int, out: char*) => void 
     else { Io.snprintf(out, 16, "chip%d", j + 1); }
 }
 
+// A chip with no pins and no face gets a plain box round its circuit, so it can be seen through without Make chip.
+// Nothing connects to it, so no wire moves.
+function boxFace(d: ChipDef*) => void {
+    let x0: float = d.parts.data[0].x; let x1: float = x0;
+    let y0: float = d.parts.data[0].y; let y1: float = y0;
+    for (let i: u64 = 1; i < d.parts.len; i = i + 1) {
+        let x: float = d.parts.data[i].x; let y: float = d.parts.data[i].y;
+        if (x < x0) { x0 = x; }
+        if (x > x1) { x1 = x; }
+        if (y < y0) { y0 = y; }
+        if (y > y1) { y1 = y; }
+    }
+    let w: float = (x1 - x0) * 0.5 + 90.0;       // 90 covers the largest half part
+    let h: float = (y1 - y0) * 0.5 + 90.0;
+    let k: float = 1.0;
+    if (w * k > F.MAX_HALF) { k = F.MAX_HALF / w; }
+    if (h * k > F.MAX_HALF) { k = F.MAX_HALF / h; }
+    d.face.on = true; d.face.board = false; d.face.placed = true;
+    d.face.ox = (x0 + x1) * 0.5; d.face.oy = (y0 + y1) * 0.5;
+    d.face.k = k; d.face.w = w * k; d.face.h = h * k;
+}
+
 struct Library {
     chips: L.List<ChipDef*>;
     count: int = 0;
@@ -167,6 +189,7 @@ struct Library {
                         d.pins = d.pins + 1;
                     }
                 }
+                if (d.pins == 0 && !d.face.on && d.parts.len > 0) { boxFace(d); }
                 this.count = this.count + 1;
                 root.free();
                 CMem.free(root as void*);

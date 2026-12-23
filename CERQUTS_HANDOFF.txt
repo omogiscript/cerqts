@@ -287,6 +287,21 @@ depends on them. Then: exposed fields; the world tab with shapes; placing a chip
 
 Not yet: range sensor, a way to edit the arena, resetting the robot without changing the wiring, sound of motors, VM current draw (the motors draw no current).
 
+REMOTE CAR EXAMPLE (NOT COMPILED): examples/remote_car.omni plus sub-tabs remote_car.car.chip, remote_car.remote.chip and
+remote_car.arena.world; copyExample copies the sub-tabs into chips/. Open the arena tab, Run, drive with the arrows.
+Arrows pan the workspace in the arrow's direction when not running.
+
+VIEWS (NOT COMPILED): a tab is fitted (parts and drawn shapes) when first opened in a session; App.keepView / useView
+remember pan and zoom per tab and across the Code view until the project is closed. Cause of the Code -> Circuit reset not found.
+
+FOUR WHEELS (NOT COMPILED): remote_car.car.chip has four wheels at (+-0.04, +-0.055), grip 0.12 N, drive 0.4 N (skid steer: with the
+default 6 N grip it cannot turn). car.oms gives every wheel rolling resistance 2 * drive, so the car stops when released and tops out
+near 0.25 m/s. Numbers checked only on a Python copy of stepWheels, without collisions.
+
+ARENA INSPECT (NOT COMPILED): board/inset.oms. In an arena: list of placed chips (Solid / See / Inside), floating look-inside window
+(move, resize, fold, close, Back, Swap with the arena), and the car's chip is drawn riding the car. Nested chips: click them in the
+window. A chip with no pins gets a box face (chips.oms boxFace) so it can be seen through. The swapped small arena assumes the default arena size.
+
 WHEELS DRIVE A BODY (23 December 2026, NOT COMPILED): src/devices/car.oms. On Run every Wheel in the flattened circuit is put on one
 top-down body (0.14 x 0.10 m) in a fixed arena; drive = (M+ - M-) / 5 V. Example: examples/car.omni. Not done: max speed field (fixed
 0.5 m/s), body shape from the outline, exposed values on placed chips, world tab, several cars.

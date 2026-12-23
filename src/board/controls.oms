@@ -29,7 +29,7 @@
                 if (!win.ctrlDown() && this.hit(win, 86)) { this.toggleSee(); return; }  // V
             }
         }
-        if ((win.rightDown() && !win.rightPressed()) || (this.panning && win.mouseDown())) {
+        if (!this.uiMouse && ((win.rightDown() && !win.rightPressed()) || (this.panning && win.mouseDown()))) {
             this.panX = this.panX + (mx - this.lastX);
             this.panY = this.panY + (my - this.lastY);
         }
@@ -120,12 +120,12 @@
             if (this.hit(win, 265)) { this.adjust(1); }           // Up
             if (this.hit(win, 264)) { this.adjust(-1); }          // Down
         }
-        // arrows move the view like a camera while held. In small steps: a jump of whole grid spacings leaves the dots looking still
+        // held arrows drag the workspace the way the arrow points. In small steps: a jump of whole grid spacings leaves the dots looking still
         if (!this.rig.running()) {                                 // while running, the keys belong to the circuit
-            if (this.sel < 0 && win.keyDown(265)) { this.panY = this.panY + 10.0; }    // Up
-            if (this.sel < 0 && win.keyDown(264)) { this.panY = this.panY - 10.0; }    // Down
-            if (win.keyDown(263)) { this.panX = this.panX + 10.0; }                    // Left
-            if (win.keyDown(262)) { this.panX = this.panX - 10.0; }                    // Right
+            if (this.sel < 0 && win.keyDown(265)) { this.panY = this.panY - 10.0; }    // Up
+            if (this.sel < 0 && win.keyDown(264)) { this.panY = this.panY + 10.0; }    // Down
+            if (win.keyDown(263)) { this.panX = this.panX - 10.0; }                    // Left
+            if (win.keyDown(262)) { this.panX = this.panX + 10.0; }                    // Right
         }
         if (this.hit(win, 87)) { this.straight = !this.straight; }    // W: wire style
         if (this.hit(win, 292)) { this.profile = !this.profile; }     // F3: timing readout
@@ -250,7 +250,9 @@
         }
         let at: int = -1;
         for (let i: int = (this.parts.len as int) - 1; i >= 0; i = i - 1) { if (this.parts.data[i].kind == M.WHEEL) { at = i; } }
-        for (let i: int = (this.parts.len as int) - 1; i >= 0; i = i - 1) { if (this.parts.data[i].kind == M.SUB) { at = i; } }
+        this.carPart = -1;
+        for (let i: int = (this.parts.len as int) - 1; i >= 0; i = i - 1) { if (this.parts.data[i].kind == M.SUB && this.holdsWheel(this.parts.data[i].cid, 0)) { this.carPart = i; } }
+        if (this.carPart >= 0) { at = this.carPart; }
         if (at >= 0) {
             this.rig.car.startX = this.parts.data[at].x / 6299.2;
             this.rig.car.startY = 0.0 - this.parts.data[at].y / 6299.2;

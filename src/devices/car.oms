@@ -54,6 +54,7 @@ struct Car {
     add(pin: int, x: float, y: float, radius: float, drive: float, grip: float) => void {
         if (!this.ready || this.count >= CAR_WHEELS) { return; }
         let def = W.wheelDef2D(x as f32, y as f32, radius as f32, drive as f32, 0.5, grip as f32);
+        def.rolling = (drive * 2.0) as f32;      // the motor brakes: with no command the wheel slows instead of coasting for ever
         let n: int = this.count;
         this.wheel[n] = this.world.createWheel(this.body, def);
         this.slot[n] = pin;

@@ -8,6 +8,29 @@
         this.board.docHash = Ch.nameHash(&this.current as char*);
     }
 
+    viewAt(key: int) => int {
+        let at: int = -1;
+        for (let i: int = 0; i < this.viewN; i = i + 1) { if (this.viewKey[i] == key) { at = i; } }
+        return at;
+    }
+
+    keepView() => void {
+        if (this.board.fitFrames > 0) { return; }        // not fitted yet: nothing worth keeping
+        let key: int = Ch.nameHash(&this.doc as char*);
+        let i: int = this.viewAt(key);
+        if (i < 0 && this.viewN < 64) { i = this.viewN; this.viewN = this.viewN + 1; }
+        if (i < 0) { return; }
+        this.viewKey[i] = key; this.viewX[i] = this.board.panX; this.viewY[i] = this.board.panY; this.viewZ[i] = this.board.zoom;
+    }
+
+    // the view this tab was left with, else fit it
+    useView() => void {
+        let i: int = this.viewAt(Ch.nameHash(&this.doc as char*));
+        this.board.fitFrames = 0;
+        if (i < 0) { this.board.fitFrames = 3; }
+        else { this.board.panX = this.viewX[i]; this.board.panY = this.viewY[i]; this.board.zoom = this.viewZ[i]; }
+    }
+
     docPath(out: char*) => void {
         if (this.onWorld) { Io.snprintf(out, 128, "chips/%s.world", &this.doc as char*); }
         else if (this.onSub) { Io.snprintf(out, 128, "chips/%s.chip", &this.doc as char*); }
@@ -16,6 +39,7 @@
 
     // save the open tab, then load another: name = a sub-project's full name, nullptr = main
     openTab(name: char*, world: bool) => void {
+        this.keepView();
         if (this.save()) {
             if (name == nullptr) { this.mainDoc(); }
             else {
@@ -34,6 +58,7 @@
             if (got) { this.board.dirty = true; this.board.note = "Recovered unsaved changes. Ctrl+S keeps them"; }
             else if (!this.board.load(&p as char*)) { this.board.note = "Could not read that tab"; }
             this.board.flatKey = 0;
+            this.useView();
         } else { this.board.note = "Could not save this tab"; }
     }
 
@@ -85,6 +110,7 @@
     // add the entered name as a new sub-project (or arena) and switch to it
     addTab() => void {
         this.board.newTab = false;
+        this.keepView();
         let full: char[128];
         Io.snprintf(&full as char*, 128, "%s.%s", &this.current as char*, &this.board.text as char*);
         let n: int = 0;
@@ -111,6 +137,7 @@
                 this.board.docHash = this.board.selfHash;
                 this.board.lib.reload();
                 this.scanWorlds();
+                this.useView();
             } else {
                 let back: char[128];
                 this.docPath(&back as char*);

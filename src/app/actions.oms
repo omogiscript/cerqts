@@ -160,7 +160,7 @@
     doAct(act: int, win: C.Win*) => void {
         if (act == Wk.W_HOME) {
             if (this.coding) {
-                if (this.editor.save(this.src())) { this.coding = false; }
+                if (this.editor.save(this.src())) { this.coding = false; this.useView(); }
             }
             else if (this.build.busy) { this.board.note = "Wait for the build to finish"; }
             else if (this.unsaved()) { this.leaving = 1; }

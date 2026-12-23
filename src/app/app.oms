@@ -67,6 +67,10 @@ struct App {
     asmFailed: bool = false;
     asmLine: int = 0;            // line of the assembler's error, 0 = none
 
+    // where each tab was left, for as long as the project is open (keyed by the tab's name)
+    viewKey: int[64]; viewX: float[64]; viewY: float[64]; viewZ: float[64];
+    viewN: int = 0;
+
     include "projects.oms"
     include "screens.oms"
     include "code_view.oms"
