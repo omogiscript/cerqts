@@ -148,6 +148,7 @@
         }
         // drawing: a chip pin is dragged by its pad, to place it on the outline
         if (this.drawMode && pin >= 0 && this.parts.data[pin / M.SLOTS].kind == M.PIN) { part = pin / M.SLOTS; pin = -1; }
+        if (this.sideDraw && pin >= 0) { part = pin / M.SLOTS; pin = -1; }      // no wiring from the side
         if (pin < 0 && !this.drawMode && !this.probeMode && this.rig.running() && this.pressFace(mx, my)) { return; }
         let live: bool = false;
         if (part >= 0 && this.rig.running()) {

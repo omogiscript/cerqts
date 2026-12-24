@@ -37,10 +37,12 @@ struct Physics {
     wjoint: H.Handle[64];
     wpin2: int[64];          // side view: the second pin of two wheels that share one place, or -1
     wtorque: float[64];
+    upSet: bool = false;     // side view: the next wheel has its own height, `up` above the body's middle
+    up: float = 0.0;
     inWorld: bool = false;   // an arena tab is open: only then is there a world
     walls: int = 0;
-    wround: bool[64];
-    wcx: float[64]; wcy: float[64]; whx: float[64]; why: float[64]; wang: float[64];
+    wround: bool[256];
+    wcx: float[256]; wcy: float[256]; whx: float[256]; why: float[256]; wang: float[256];
 
     hx: float[64];           // body half sizes, for drawing
     hy: float[64];
@@ -51,7 +53,7 @@ struct Physics {
     tag: int[64];            // the caller's own number for a body, 0 = none
 
     addWall(round: bool, x: float, y: float, hx: float, hy: float, ang: float) => void {
-        if (this.walls >= 64) { return; }
+        if (this.walls >= 256) { return; }
         let n: int = this.walls;
         this.wround[n] = round; this.wcx[n] = x; this.wcy[n] = y; this.whx[n] = hx; this.why[n] = hy; this.wang[n] = ang;
         this.walls = n + 1;
@@ -142,8 +144,10 @@ struct Physics {
         if (r < 0.012) { r = 0.012; }
         let c: float = Mt.cos(this.sang[b] as double) as float;
         let s: float = Mt.sin(this.sang[b] as double) as float;
-        let x: float = this.sx[b] + c * lx + s * this.hy[b];
-        let y: float = this.sy[b] + s * lx - c * this.hy[b];
+        let h: float = 0.0 - this.hy[b];
+        if (this.upSet) { h = this.up; }
+        let x: float = this.sx[b] + c * lx - s * h;
+        let y: float = this.sy[b] + s * lx + c * h;
         let def = W.BodyDef2D{ kind: 2, shape: W.SHAPE_CIRCLE, x: x, y: y, radius: r, friction: 1.0, density: 0.02 / (3.14159 * r * r) };
         let n: int = this.wheels;
         this.wheel[n] = this.world.createBody(def);

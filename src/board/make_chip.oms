@@ -119,6 +119,7 @@
 
     // Combine was pressed
     askChip(name: char*) => void {
+        this.setSide(false);
         this.makeName = name;
         this.note = "";
         this.finishChip(this.keepsSize());

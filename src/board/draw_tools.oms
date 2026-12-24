@@ -275,6 +275,7 @@
 
     // the outline under the parts, and marks on the parts that show on the face
     artDraw(pen: C.Pen2D*) => void {
+        if (this.sideDraw) { pen.line(0.0, this.sy(0.0), 8000.0, this.sy(0.0), 1.0, 0x5BC8FA80); }      // height 0
         F.draw(pen, &this.art, this.panX, this.panY, this.zoom, 0);
         if (this.drawMode && this.artSel >= 0 && this.artSel < (this.art.shapes.len as int)) {
             F.drawShape(pen, &this.art, this.artSel as u64, this.panX, this.panY, this.zoom, 0, 0xFFD54F99);

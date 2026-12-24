@@ -55,6 +55,9 @@ function readCircuit(root: J.JsonValue*, parts: L.List<M.Part>*, wires: L.List<M
                     if (ph.length() >= 13) { p.phForce = ph.at(12).asNum(0.0) as float; }
                     if (ph.length() >= 14) { p.phTravel = ph.at(13).asNum(0.0) as float; }
                 }
+                let zs: J.JsonValue* = root.get("sideZ");
+                p.sz = 0.0;
+                if (zs != nullptr && i < zs.length()) { p.sz = zs.at(i).asNum(0.0) as float; }
                 parts.push(p);
             }
         }

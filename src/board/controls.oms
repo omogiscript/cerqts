@@ -68,6 +68,7 @@
                 if (!this.moved) { this.snapshot(); this.moved = true; }
                 if (this.marked(this.sel)) {             // the rest of the group moves with it
                     let mvx: float = nx - this.parts.data[this.sel].x;
+                    if (this.sideDraw) { mvx = 0.0; }
                     let mvy: float = ny - this.parts.data[this.sel].y;
                     for (let i: int = 0; i < (this.parts.len as int); i = i + 1) {
                         if (i != this.sel && this.marked(i)) {
@@ -82,6 +83,7 @@
                     this.snapPart(this.sel, &at as float*);
                     nx = at[0]; ny = at[1];
                 }
+                if (this.sideDraw) { nx = this.parts.data[this.sel].x; }      // front to back is set in Top view
                 this.parts.data[this.sel].x = nx;
                 this.parts.data[this.sel].y = ny;
             }
@@ -244,6 +246,14 @@
                 if (hw < 0.0) { hw = 0.0 - hw; }
                 if (hh < 0.0) { hh = 0.0 - hh; }
                 this.rig.phys.addWall(false, cx / 6299.2, 0.0 - cy / 6299.2, hw / 6299.2, hh / 6299.2, 0.0 - s.ang * 0.0174533);
+            } else if (s.t == F.S_LINE) {          // a drawn line is solid too: a thin box, for track and ramps
+                let half: float = s.lw * 0.5;
+                if (half < 19.0) { half = 19.0; }
+                let len: float = Mt.sqrt((s.w * s.w + s.h * s.h) as double) as float;
+                if (len > 0.0) {
+                    this.rig.phys.addWall(false, (s.x + s.w * 0.5) / 6299.2, 0.0 - (s.y + s.h * 0.5) / 6299.2,
+                                          (len * 0.5 + half) / 6299.2, half / 6299.2, Mt.atan2((0.0 - s.h) as double, s.w as double) as float);
+                }
             } else if (s.t == F.S_CIRCLE) {
                 this.rig.phys.addWall(true, s.x / 6299.2, 0.0 - s.y / 6299.2, s.w / 6299.2, s.w / 6299.2, 0.0);
             }
@@ -252,6 +262,7 @@
 
     // Run loads projects/<name>.hex when it exists, else the built-in demo
     toggle() => void {
+        this.setSide(false);
         if (this.rig.running()) { this.rig.stop(); }
         else {
             if (!this.buildProgram()) { this.note = &this.asmError as char*; return; }

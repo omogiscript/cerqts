@@ -1,5 +1,6 @@
 // delete, select, copy, paste, resize
     erase() => void {
+        if (this.sideDraw) { this.note = "Switch to Top to remove parts"; return; }
         if (this.markCount() > 0) { this.eraseMarked(); }
         else if (this.selWire >= 0) {
             this.snapshot();
@@ -113,7 +114,7 @@
     }
 
     paste(mx: float, my: float) => void {
-        if (this.clipP.len > 0 && !this.pasteLoops()) {
+        if (!this.sideDraw && this.clipP.len > 0 && !this.pasteLoops()) {
             this.snapshot();
             let base: int = this.parts.len as int;
             let dx: float = (mx - this.panX) / this.zoom - this.clipP.data[0].x;

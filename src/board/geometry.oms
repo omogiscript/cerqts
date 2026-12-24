@@ -138,8 +138,10 @@
 
     // ---- editing ----
     add(kind: int, win: C.Win*) => void {
+        if (this.sideDraw) { this.note = "Switch to Top to add parts"; return; }
         this.snapshot();
         let p: M.Part;
+        p.sz = 0.0;
         p.kind = kind;
         p.val = M.defaultVal(kind);
         p.pos = 0.5;

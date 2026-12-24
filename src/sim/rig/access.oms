@@ -114,6 +114,15 @@
                 x = (wp.x - face.face.ox) * face.face.k / 6299.2;
                 y = 0.0 - (wp.y - face.face.oy) * face.face.k / 6299.2;
             }
+            // from the side, a chip with a side picture mounts the wheel where it was drawn
+            this.phys.upSet = false;
+            let pic: Ch.ChipDef* = this.sideOf(this.lg.parent.data[i]);
+            if (pic != nullptr) {
+                x = (wp.x - pic.sideX) * pic.sideK / 6299.2;
+                this.phys.up = 0.0 - (wp.sz - pic.sideY) * pic.sideK / 6299.2;
+                this.phys.upSet = true;
+                if (y == 0.0) { y = 0.045; }
+            }
             if (x == 0.0 && y == 0.0) {
                 y = 0.045;
                 if (this.phys.wheels % 2 == 1) { y = -0.045; }
@@ -128,6 +137,14 @@
         let d: Ch.ChipDef* = nullptr;
         if (p >= 0 && this.lg.lib != nullptr) { d = this.lg.lib.find(this.lg.inst.data[p].cid); }
         if (d != nullptr && !(d.face.on && d.face.shapes.len > 0)) { d = nullptr; }
+        return d;
+    }
+
+    // chip instance p's definition when the arena is a side one and it has a side picture
+    sideOf(p: int) => Ch.ChipDef* {
+        let d: Ch.ChipDef* = nullptr;
+        if (this.phys.side && p >= 0 && this.lg.lib != nullptr) { d = this.lg.lib.find(this.lg.inst.data[p].cid); }
+        if (d != nullptr && d.sideFace.shapes.len == 0) { d = nullptr; }
         return d;
     }
 
@@ -151,6 +168,13 @@
         if (face != nullptr) { len = face.face.w * 2.0 / 6299.2; wid = face.face.h * 2.0 / 6299.2; }
         // from the side the top drawing gives only the length: the height is the Body's width, or a thin plate
         if (this.phys.side) { wid = 0.03; if (at >= 0) { wid = M.physNowOf(this.partOf(parts, at), M.PH_WID); } }
+        let pic: Ch.ChipDef* = this.sideOf(p);
+        if (pic != nullptr) {
+            wid = pic.sideH * 2.0 / 6299.2;
+            if (face == nullptr) { len = pic.sideW * 2.0 / 6299.2; }
+            if (wid < 0.005) { wid = 0.005; }
+            if (len < 0.005) { len = 0.005; }
+        }
         // where it starts: on the board part that holds it
         let home: int = p;
         while (home >= 0 && this.lg.parent.data[home] >= 0) { home = this.lg.parent.data[home]; }

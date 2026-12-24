@@ -126,6 +126,9 @@ struct Board {
     boxY: float = 0.0;
     face: F.Face;                // this project's look when used as a chip
     art: F.Face;                 // the outline drawn on the workspace (and which parts show on the face)
+    sideDraw: bool = false;      // Draw mode, Side view: each part's y and sz are swapped, and so are art and sideArt
+    sideArt: F.Face;
+    topPanY: float = 0.0;
     drawMode: bool = false;      // the palette holds the drawing tools
     artTool: int = 0;            // 0 move, 1 rectangle, 2 line, 3 circle, 4 text
     artColor: int = 0;

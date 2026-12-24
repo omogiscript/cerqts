@@ -1,5 +1,6 @@
 // the drawing: face, spots, shapes, snapping
     toggleDraw() => void {
+        this.setSide(false);
         this.drawMode = !this.drawMode;
         this.artTool = 0; this.artSel = -1; this.artMoving = false; this.artDrawing = false; this.artHandle = -1;
         this.wireFrom = -1; this.helpOpen = false;

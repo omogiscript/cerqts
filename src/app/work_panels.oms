@@ -81,6 +81,7 @@
         this.dpal = root.column();
         this.dpal.setAttr("class", "palette dpal");
         this.dpal.gap = 4.0;
+        this.dView = this.btn(this.dpal, "View: Top", "btn dw");
         for (let t: int = 0; t < 5; t = t + 1) { this.dTool[t] = this.btn(this.dpal, this.toolName(t), "btn dw"); }
         this.dFill = this.btn(this.dpal, "Outline", "btn dw");
         this.dSwRow = this.dpal.row();
@@ -264,6 +265,7 @@
         }
         if (this.sFill != b.artFill) {
             this.sFill = b.artFill;
+            if (b.sideDraw) { this.dView.setText("View: Side"); } else { this.dView.setText("View: Top"); }
             if (b.artFill == 1) { this.dFill.setText("Solid"); } else { this.dFill.setText("Outline"); }
         }
         if (this.sColor != b.artColor) {
@@ -353,6 +355,7 @@
         if (this.dCopy.pressed) { b.artCopy(); }
         if (this.dFace.pressed) { b.toggleSpot(); }
         if (this.dSnap.pressed) { b.freeDraw = !b.freeDraw; }
+        if (this.dView.pressed) { b.setSide(!b.sideDraw); }
         if (this.dDone.pressed) { b.toggleDraw(); }
         // pills
         if (this.pHelp.pressed) { b.openHelp(); }

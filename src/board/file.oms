@@ -23,6 +23,8 @@
         this.insideOpen = false;
         F.reset(&this.face);
         F.reset(&this.art);
+        F.reset(&this.sideArt);
+        this.sideDraw = false;
         this.side = false;
         this.fw = "built-in demo"; this.note = "";
         this.panX = 300.0; this.panY = 250.0; this.zoom = 1.0;
@@ -52,11 +54,46 @@
     }
 
     // ---- save / load (version 2 adds value and wiper to each part; version 1 files still load) ----
+    // trade places: part heights with part y, side shapes with top shapes. Twice puts everything back
+    sideSwap() => void {
+        for (let i: u64 = 0; i < this.parts.len; i = i + 1) {
+            let y: float = this.parts.data[i].y;
+            this.parts.data[i].y = this.parts.data[i].sz;
+            this.parts.data[i].sz = y;
+        }
+        let a: u64 = this.art.shapes.len;
+        let b: u64 = this.sideArt.shapes.len;
+        let both: u64 = a; if (b < a) { both = b; }
+        for (let i: u64 = 0; i < both; i = i + 1) {
+            let q: F.Shape = this.art.shapes.data[i];
+            this.art.shapes.data[i] = this.sideArt.shapes.data[i];
+            this.sideArt.shapes.data[i] = q;
+        }
+        for (let i: u64 = both; i < a; i = i + 1) { let q: F.Shape = this.art.shapes.data[i]; this.sideArt.shapes.push(q); }
+        for (let i: u64 = both; i < b; i = i + 1) { let q: F.Shape = this.sideArt.shapes.data[i]; this.art.shapes.push(q); }
+        this.art.shapes.len = b;
+        this.sideArt.shapes.len = a;
+    }
+
+    setSide(on: bool) => void {
+        if (on == this.sideDraw || (on && (this.world || !this.drawMode))) { return; }
+        this.sideSwap();
+        this.sideDraw = on;
+        this.sel = -1; this.selWire = -1; this.wireFrom = -1; this.drag = false; this.mark.clear();
+        this.artSel = -1; this.artTool = 0; this.artMoving = false; this.artDrawing = false; this.artHandle = -1;
+        if (on) { this.topPanY = this.panY; this.panY = 400.0; this.note = "Drag parts up or down to set their height"; }
+        else { this.panY = this.topPanY; this.note = ""; }
+    }
+
+    // always writes the top view in the usual places, whichever view is open
     toText(out: Str.String*) => void {
+        let flipped: bool = this.sideDraw;
+        if (flipped) { this.sideSwap(); }
         let root: J.JsonValue* = J.newObject();
         J.setNum(root, "version", 3.0);
         J.setNum(root, "panX", this.panX as double);
-        J.setNum(root, "panY", this.panY as double);
+        let py: float = this.panY; if (flipped) { py = this.topPanY; }
+        J.setNum(root, "panY", py as double);
         J.setNum(root, "zoom", this.zoom as double);
         let ps: J.JsonValue* = J.newArray();
         for (let i: u64 = 0; i < this.parts.len; i = i + 1) {
@@ -119,7 +156,19 @@
             this.art.on = true;
             F.writeFaceAs(&this.art, root, "art");
         }
+        let tall: bool = false;
+        for (let i: u64 = 0; i < this.parts.len; i = i + 1) { if (this.parts.data[i].sz != 0.0) { tall = true; } }
+        if (tall) {
+            let zs: J.JsonValue* = J.newArray();
+            for (let i: u64 = 0; i < this.parts.len; i = i + 1) { J.pushNum(zs, this.parts.data[i].sz as double); }
+            root.set("sideZ", zs);
+        }
+        if (this.sideArt.shapes.len > 0) {
+            this.sideArt.on = true;
+            F.writeFaceAs(&this.sideArt, root, "sideArt");
+        }
         J.stringify(root, out, true);
+        if (flipped) { this.sideSwap(); }
         root.free();
         CMem.free(root as void*);
     }
@@ -142,6 +191,8 @@
                 this.side = J.getNum(root, "side", 0.0) > 0.5;
                 F.readFace(&this.face, root);
                 F.readFaceFrom(&this.art, root, "art");
+                F.readFaceFrom(&this.sideArt, root, "sideArt");
+                if (this.sideDraw) { this.sideSwap(); this.panY = 400.0; }      // undo while in Side view
                 this.artSel = -1;
                 this.flatKey = 0;
             }

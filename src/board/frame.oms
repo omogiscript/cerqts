@@ -326,6 +326,7 @@
         }
         let tParts: i64 = Time.monotonicNs() as i64;
         let wireN: int = this.wires.len as int;
+        if (this.sideDraw) { wireN = 0; }      // wiring is a Top view matter
         if (z < 0.05) { wireN = 0; }                         // far out wires are left out (and so are their routes)
         for (let i: int = 0; i < wireN; i = i + 1) {
             let a: int = this.wires.data[i].a * M.SLOTS + this.wires.data[i].ap;
@@ -402,7 +403,15 @@
             let dx: float = x + (px - c * hx - s * hy) * sc;    // back left
             let dy: float = y - (py - s * hx + c * hy) * sc;
             let own: bool = this.rig.phys.side || this.rig.phys.home[n] < 0;       // no chip drawn here already: fill and name the body
-            if (own) {
+            let side: Ch.ChipDef* = this.lib.find(this.rig.phys.tag[n]);
+            let pic: bool = this.rig.phys.side && side != nullptr && side.sideFace.shapes.len > 0;
+            if (pic) {
+                let first: u32 = pen.vcount;
+                let mx: float = x + px * sc; let my: float = y - py * sc;
+                F.draw(pen, &side.sideFace, mx, my, this.zoom, 0);
+                pen.turnSince(first, mx, my, c, s);
+            }
+            if (own && !pic) {
                 pen.fillTriangle(ax, ay, bx, by, cx, cy, 0x202226D0);
                 pen.fillTriangle(ax, ay, cx, cy, dx, dy, 0x202226D0);
             }
@@ -417,10 +426,12 @@
                 }
                 continue;
             }
-            pen.line(ax, ay, bx, by, 3.0, 0xFFB454FF);
-            pen.line(bx, by, cx, cy, 2.0, 0xE8ECF8FF);
-            pen.line(cx, cy, dx, dy, 2.0, 0xE8ECF8FF);
-            pen.line(dx, dy, ax, ay, 2.0, 0xE8ECF8FF);
+            if (!pic) {
+                pen.line(ax, ay, bx, by, 3.0, 0xFFB454FF);
+                pen.line(bx, by, cx, cy, 2.0, 0xE8ECF8FF);
+                pen.line(cx, cy, dx, dy, 2.0, 0xE8ECF8FF);
+                pen.line(dx, dy, ax, ay, 2.0, 0xE8ECF8FF);
+            }
             for (let w: int = 0; w < this.rig.phys.wheels; w = w + 1) {
                 if (this.rig.phys.wheelBody[w] != n) { continue; }
                 let lx: float = this.rig.phys.wlx[w];
@@ -429,14 +440,19 @@
                     let wx: float; let wy: float; let wc: float; let ws: float;
                     this.rig.phys.wheelPose(w, &wx, &wy, &wc, &ws);
                     let r: float = this.rig.phys.wrad[w] * sc;
-                    pen.circle(x + wx * sc, y - wy * sc, r, 0x08090CFF);
-                    pen.line(x + wx * sc, y - wy * sc, x + wx * sc + wc * r, y - wy * sc - ws * r, 2.0, 0x8B8F9AFF);
+                    let ox: float = x + wx * sc; let oy: float = y - wy * sc;
+                    pen.circle(ox, oy, r, 0x8B8F9AFF);            // tyre edge
+                    pen.circle(ox, oy, r * 0.9, 0x2B2F3AFF);      // tyre
+                    pen.circle(ox, oy, r * 0.55, 0xC8CCD8FF);     // rim
+                    pen.line(ox - wc * r * 0.5, oy + ws * r * 0.5, ox + wc * r * 0.5, oy - ws * r * 0.5, 2.0, 0x2B2F3AFF);    // spokes turn with the wheel
+                    pen.line(ox - ws * r * 0.5, oy - wc * r * 0.5, ox + ws * r * 0.5, oy + wc * r * 0.5, 2.0, 0x2B2F3AFF);
+                    pen.circle(ox, oy, r * 0.15, 0x2B2F3AFF);
                     continue;
                 }
                 pen.circle(x + (px + c * lx - s * ly) * sc, y - (py + s * lx + c * ly) * sc, 4.0, 0x35C2D6FF);
             }
             let d: Ch.ChipDef* = this.lib.find(this.rig.phys.tag[n]);
-            if (own && d != nullptr && this.zoom >= 0.1) {
+            if (own && !pic && d != nullptr && this.zoom >= 0.1) {
                 let name: char* = &d.name as char*;
                 pen.text(x + px * sc - pen.textWidth(name, 1.0) / 2.0, y - py * sc - 6.0, name, 0xE8ECF8FF);
             }

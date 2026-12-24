@@ -21,6 +21,12 @@ struct ChipDef {
     pins: int = 0;
     labels: L.List<char>;    // LABEL_LEN per pin
     face: F.Face;            // custom shape and pin positions; face.on false = plain box
+    sideFace: F.Face;        // the side picture, centred on its own middle; no shapes = none
+    sideX: float = 0.0;      // that middle in workspace units: front to back, and height (down is +)
+    sideY: float = 0.0;
+    sideW: float = 0.0;      // half size in chip units
+    sideH: float = 0.0;
+    sideK: float = 1.0;
 }
 
 function nameHash(s: char*) => int {
@@ -78,6 +84,39 @@ function boxFace(d: ChipDef*) => void {
     d.face.on = true; d.face.board = false; d.face.placed = true;
     d.face.ox = (x0 + x1) * 0.5; d.face.oy = (y0 + y1) * 0.5;
     d.face.k = k; d.face.w = w * k; d.face.h = h * k;
+}
+
+// centre the side drawing and scale it like the top one
+function fitSide(d: ChipDef*) => void {
+    let x0: float = 0.0; let y0: float = 0.0; let x1: float = 0.0; let y1: float = 0.0;
+    let any: bool = false;
+    for (let i: u64 = 0; i < d.sideFace.shapes.len; i = i + 1) {
+        let q: F.Shape = d.sideFace.shapes.data[i];
+        if (q.t == 3) { continue; }
+        let ax: float = q.x; let ay: float = q.y; let bx: float = q.x + q.w; let by: float = q.y + q.h;
+        if (q.t == 2) { ax = q.x - q.w; ay = q.y - q.w; bx = q.x + q.w; by = q.y + q.w; }
+        if (bx < ax) { let s: float = ax; ax = bx; bx = s; }
+        if (by < ay) { let s: float = ay; ay = by; by = s; }
+        if (!any || ax < x0) { x0 = ax; }
+        if (!any || ay < y0) { y0 = ay; }
+        if (!any || bx > x1) { x1 = bx; }
+        if (!any || by > y1) { y1 = by; }
+        any = true;
+    }
+    if (!any) { d.sideFace.shapes.len = 0; return; }
+    let top: bool = d.face.placed && d.face.k > 0.0 && d.face.shapes.len > 0;       // share the top view's front-to-back centre and scale
+    d.sideK = 1.0; d.sideX = (x0 + x1) * 0.5;
+    if (top) { d.sideK = d.face.k; d.sideX = d.face.ox; }
+    d.sideY = (y0 + y1) * 0.5;
+    d.sideW = (x1 - x0) * 0.5 * d.sideK;
+    d.sideH = (y1 - y0) * 0.5 * d.sideK;
+    for (let i: u64 = 0; i < d.sideFace.shapes.len; i = i + 1) {
+        let q: F.Shape = d.sideFace.shapes.data[i];
+        q.x = (q.x - d.sideX) * d.sideK;
+        q.y = (q.y - d.sideY) * d.sideK;
+        if (q.t != 3) { q.w = q.w * d.sideK; q.h = q.h * d.sideK; q.rad = q.rad * d.sideK; q.lw = q.lw * d.sideK; }
+        d.sideFace.shapes.data[i] = q;
+    }
 }
 
 struct Library {
@@ -171,6 +210,8 @@ struct Library {
                 d.hash = nameHash(name);
                 Pj.readCircuit(root, &d.parts, &d.wires);
                 F.readFace(&d.face, root);
+                F.readFaceFrom(&d.sideFace, root, "sideArt");
+                fitSide(d);
                 if (d.face.placed) {      // a face control is its part: it sits where the part is, like a pin
                     for (let i: u64 = 0; i < d.face.spots.len; i = i + 1) {
                         let j: int = d.face.spots.data[i].part;
