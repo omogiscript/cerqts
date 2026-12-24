@@ -70,7 +70,11 @@
     // feed the wheel and hinge motors from the circuit, then move the world
     drivePhysics(took: i64) => void {
         if (!this.phys.ready) { return; }
-        for (let n: int = 0; n < this.phys.wheels; n = n + 1) { this.phys.driveWheel(n, this.motorAt(this.phys.wheelPin[n])); }
+        for (let n: int = 0; n < this.phys.wheels; n = n + 1) {
+            let command: double = this.motorAt(this.phys.wheelPin[n]);
+            if (this.phys.side && this.phys.wpin2[n] >= 0) { command = (command + this.motorAt(this.phys.wpin2[n])) * 0.5; }
+            this.phys.driveWheel(n, command);
+        }
         for (let n: int = 0; n < this.phys.hinges; n = n + 1) {
             if (this.phys.hingePin[n] >= 0) { this.phys.driveHinge(n, this.motorAt(this.phys.hingePin[n])); }
         }

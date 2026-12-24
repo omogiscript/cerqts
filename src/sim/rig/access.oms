@@ -149,6 +149,8 @@
         // a drawn face is the body's size, whatever the Body part says
         let face: Ch.ChipDef* = this.faceOf(p);
         if (face != nullptr) { len = face.face.w * 2.0 / 6299.2; wid = face.face.h * 2.0 / 6299.2; }
+        // from the side the top drawing gives only the length: the height is the Body's width, or a thin plate
+        if (this.phys.side) { wid = 0.03; if (at >= 0) { wid = M.physNowOf(this.partOf(parts, at), M.PH_WID); } }
         // where it starts: on the board part that holds it
         let home: int = p;
         while (home >= 0 && this.lg.parent.data[home] >= 0) { home = this.lg.parent.data[home]; }

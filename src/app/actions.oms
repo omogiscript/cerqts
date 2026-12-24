@@ -135,7 +135,7 @@
             let w: char* = (&this.worlds as char*) + (-10 - pick) * NAME_LEN;
             if (!this.onWorld || Ch.nameHash(w) != this.board.selfHash) { this.openTab(w, true); }
         }
-        if (pick == -4) { this.newWorld(); }
+        if (pick == -4 || pick == -5) { this.wantSide = pick == -5; this.newWorld(); }
         if (pick == -3) {
             this.wantWorld = false;
             this.board.typing = B.TYPE_TAB;

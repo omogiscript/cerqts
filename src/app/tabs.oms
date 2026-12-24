@@ -127,7 +127,8 @@
             Fs.createDirAll("chips");
             // start from an empty board, written straight to the new file
             this.board.clear();
-            if (this.wantWorld) { this.board.newArena(); }
+            if (this.wantWorld && this.wantSide) { this.board.newSideArena(); }
+            else if (this.wantWorld) { this.board.newArena(); }
             if (this.board.save(&p as char*)) {
                 Io.snprintf(&this.doc as char*, NAME_LEN, "%s", &full as char*);
                 this.onSub = true;

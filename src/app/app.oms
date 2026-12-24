@@ -35,6 +35,7 @@ struct App {
     board: B.Board;
     doc: char[48];               // open tab: the project name, or <project>.<sub>
     onWorld: bool = false;       // the open sub-project is an arena (.world)
+    wantSide: bool = false;      // and that arena is seen from the side
     wantWorld: bool = false;     // the name being typed is for a new arena
     worlds: char[768];           // 16 full names, "<project>.<arena>"
     worldN: int = 0;

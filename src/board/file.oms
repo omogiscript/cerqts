@@ -23,6 +23,7 @@
         this.insideOpen = false;
         F.reset(&this.face);
         F.reset(&this.art);
+        this.side = false;
         this.fw = "built-in demo"; this.note = "";
         this.panX = 300.0; this.panY = 250.0; this.zoom = 1.0;
     }
@@ -35,6 +36,13 @@
         s.x = x * 6299.2; s.y = y * 6299.2; s.w = w * 6299.2; s.h = h * 6299.2;
         this.art.shapes.push(s);
         this.art.on = true;
+    }
+    // from the side: a floor with a low bump, and an end wall each way
+    newSideArena() => void {
+        this.wall(-1.2, 0.3, 2.4, 0.1); this.wall(0.45, 0.29, 0.2, 0.01);
+        this.wall(-1.2, -0.3, 0.1, 0.6); this.wall(1.1, -0.3, 0.1, 0.6);
+        this.side = true;
+        this.panX = 700.0; this.panY = 450.0; this.zoom = 0.1;
     }
     newArena() => void {
         this.wall(-0.9, -0.6, 1.8, 0.1); this.wall(-0.9, 0.5, 1.8, 0.1);
@@ -105,6 +113,7 @@
             ws.push(w);
         }
         root.set("wires", ws);
+        if (this.side) { J.setNum(root, "side", 1.0); }
         F.writeFace(&this.face, root);
         if (this.art.shapes.len > 0 || this.art.spots.len > 0) {
             this.art.on = true;
@@ -130,6 +139,7 @@
                 if (this.zoom < 0.0002) { this.zoom = 0.0002; }      // the wheel only works above minZoom() and up to 40; a project saved outside
                 if (this.zoom > 40.0) { this.zoom = 40.0; }          // that (by another tool) would otherwise be stuck there
                 Pj.readCircuit(root, &this.parts, &this.wires);
+                this.side = J.getNum(root, "side", 0.0) > 0.5;
                 F.readFace(&this.face, root);
                 F.readFaceFrom(&this.art, root, "art");
                 this.artSel = -1;

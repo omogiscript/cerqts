@@ -33,6 +33,10 @@ struct Physics {
     hingeTorque: float[64];
     hinges: int = 0;
 
+    side: bool = false;      // seen from the side: gravity, and wheels are round bodies on motors
+    wjoint: H.Handle[64];
+    wpin2: int[64];          // side view: the second pin of two wheels that share one place, or -1
+    wtorque: float[64];
     inWorld: bool = false;   // an arena tab is open: only then is there a world
     walls: int = 0;
     wround: bool[64];
@@ -63,7 +67,8 @@ struct Physics {
     // a fresh world holding the arena's walls
     start() => void {
         this.clear();
-        this.world = W.createTopDownWorld2D();
+        if (this.side) { this.world = W.createWorld2D(); }
+        else { this.world = W.createTopDownWorld2D(); }
         this.ready = true;
         for (let n: int = 0; n < this.walls; n = n + 1) {
             if (this.wround[n]) {
@@ -98,8 +103,9 @@ struct Physics {
     // lx, ly: position on the body, in the body's own frame
     addWheel(b: int, pin: int, lx: float, ly: float, radius: float, drive: float, grip: float) => void {
         if (b < 0 || b >= this.bodies || this.wheels >= MAX_W) { return; }
+        if (this.side) { this.sideWheel(b, pin, lx, radius, drive); return; }
         let def = W.wheelDef2D(lx, ly, radius, drive, 0.5, grip);
-        def.rolling = (drive * 2.0) as f32;
+        def.rolling = (drive * 0.5) as f32;
         let n: int = this.wheels;
         this.wheel[n] = this.world.createWheel(this.body[b], def);
         this.wheelPin[n] = pin;
@@ -120,6 +126,40 @@ struct Physics {
         this.hingeSpeed[n] = speed;
         this.hingeTorque[n] = torque;
         this.hinges = n + 1;
+    }
+
+    // side view: a round body under body b, turned by a motor. Wheels level with each other (left and right) are one
+    sideWheel(b: int, pin: int, lx: float, radius: float, drive: float) => void {
+        for (let m: int = 0; m < this.wheels; m = m + 1) {
+            let apart: float = this.wlx[m] - lx;
+            if (this.wheelBody[m] == b && apart < 0.01 && apart > -0.01) {
+                this.wpin2[m] = pin;
+                this.wtorque[m] = this.wtorque[m] + drive * this.wrad[m];
+                return;
+            }
+        }
+        let r: float = radius;
+        if (r < 0.012) { r = 0.012; }
+        let c: float = Mt.cos(this.sang[b] as double) as float;
+        let s: float = Mt.sin(this.sang[b] as double) as float;
+        let x: float = this.sx[b] + c * lx + s * this.hy[b];
+        let y: float = this.sy[b] + s * lx - c * this.hy[b];
+        let def = W.BodyDef2D{ kind: 2, shape: W.SHAPE_CIRCLE, x: x, y: y, radius: r, friction: 1.0, density: 0.02 / (3.14159 * r * r) };
+        let n: int = this.wheels;
+        this.wheel[n] = this.world.createBody(def);
+        this.wjoint[n] = this.world.createRevolute(this.body[b], this.wheel[n], x, y);
+        this.wheelPin[n] = pin; this.wpin2[n] = -1;
+        this.wheelBody[n] = b; this.wlx[n] = lx; this.wly[n] = 0.0; this.wrad[n] = r;
+        this.wtorque[n] = drive * r;
+        this.wcmd[n] = 0.0; this.wlean[n] = 0.0;
+        this.wheels = n + 1;
+    }
+
+    // side view: where wheel n is now, and which way it has turned
+    wheelPose(n: int, x: float*, y: float*, c: float*, s: float*) => void {
+        let t = this.world.getTransform(this.wheel[n]);
+        x[0] = t.p.x as float; y[0] = t.p.y as float;
+        c[0] = t.q.c as float; s[0] = t.q.s as float;
     }
 
     // body b slides relative to a along the angle ang, between 0 and travel metres. Driven like a hinge
@@ -169,6 +209,10 @@ struct Physics {
 
     driveWheel(n: int, command: double) => void {
         this.wcmd[n] = command as float;
+        if (this.side) {      // forwards (+x) turns a wheel clockwise, at up to 0.4 m/s
+            this.world.setJointMotor(this.wjoint[n], (0.0 - command as float) * 0.4 / this.wrad[n], this.wtorque[n]);
+            return;
+        }
         this.world.setWheelDrive(this.wheel[n], command as f32);
     }
 

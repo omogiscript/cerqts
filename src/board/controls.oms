@@ -233,6 +233,7 @@
     // hand the physics its arena: every rectangle and circle becomes solid
     syncArena() => void {
         this.rig.phys.inWorld = this.world;
+        this.rig.phys.side = this.side;
         this.rig.phys.walls = 0;
         if (!this.world) { return; }
         for (let i: int = 0; i < (this.art.shapes.len as int); i = i + 1) {
