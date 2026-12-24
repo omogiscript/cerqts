@@ -65,6 +65,11 @@
                     let c: Ch.ChipDef* = this.lib.find(d.parts.data[j].cid);
                     if (c != nullptr && inst >= 0) { this.drawSpots(pen, c, inst, px, py, z, (rot + d.parts.data[j].rot) % 4); }
                 }
+                if (k == M.WHEEL) {
+                    let lw: float = 45.0 * z; let lh: float = 22.0 * z;
+                    if ((rot % 2) == 1) { lw = 22.0 * z; lh = 45.0 * z; }
+                    pen.fillRoundRect(px - lw, py - lh, lw * 2.0, lh * 2.0, 4.0, 0x08090CFF);
+                }
                 if (k == M.BTN) {
                     let down: bool = on && flat >= 0 && flat < (this.flat.len as int) && this.flat.data[flat].down;
                     let cap: float = 7.0;

@@ -4,6 +4,7 @@
 module C = import "standard/1/Canvas.oms";
 module J = import "standard/1/Json.oms";
 module L = import "standard/1/List.oms";
+module Mt = import "standard/1/Math.oms";
 module Str = import "standard/1/String.oms";
 module Time = import "standard/1/Time.oms";
 module Fs = import "standard/1/fs.oms";

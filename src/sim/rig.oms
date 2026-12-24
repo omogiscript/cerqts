@@ -12,6 +12,7 @@ module D = import "devices/devices.oms";
 module O = import "devices/oled.oms";
 module Rb = import "devices/robot.oms";
 module Mt = import "standard/1/Math.oms";
+module Ch = import "design/chips.oms";
 module Ph = import "../physics/world.oms";
 module S = import "sim/spice.oms";
 module N = import "sim/netlist.oms";

@@ -188,7 +188,7 @@ struct Work {
     pT: UI.Node*; pH: UI.Node*[3]; pNameRow: UI.Node*; pName: UI.Node*; pNote: UI.Node*;
     pRow: UI.Node*[16]; pLab: UI.Node*[16]; pVal: UI.Node*[16]; pUnit: UI.Node*[16]; pEx: UI.Node*[16]; pDef: UI.Node*[16];
     // draw mode palette and the pills
-    dpal: UI.Node*; dTool: UI.Node*[5]; dFill: UI.Node*; dSwRow: UI.Node*; dSw: UI.Node*[16];
+    dpal: UI.Node*; dTool: UI.Node*[5]; dFill: UI.Node*; dSwRow: UI.Node*; dSw: UI.Node*[16]; dPick: UI.Node*;
     dRad: UI.Node*; dLw: UI.Node*; dDel: UI.Node*; dCopy: UI.Node*; dFace: UI.Node*; dSnap: UI.Node*; dDone: UI.Node*;
     pills: UI.Node*; pHelp: UI.Node*; pIn: UI.Node*; pSee: UI.Node*;
     // what those show now

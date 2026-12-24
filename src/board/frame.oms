@@ -67,10 +67,10 @@
                     pen.strokeRoundRect(x - w - 6.0, y - h - 6.0, w * 2.0 + 12.0, h * 2.0 + 12.0, 9.0, 1.5, 0xFFD54FFF);
                 }
             }
-            // a moving chip is drawn by drawCar as its turned body, not as an upright box. See-through ones stay as they are
-            let moved: bool = false;
-            for (let n: int = 0; n < rides; n = n + 1) { if (this.rig.phys.home[n] == i) { moved = true; } }
-            if (moved && this.parts.data[i].see == 0.0) { continue; }
+            // a chip on a moving body is drawn as usual, then turned by as much as the body has turned
+            let ride: int = -1;
+            for (let n: int = 0; n < rides; n = n + 1) { if (this.rig.phys.home[n] == i) { ride = n; } }
+            let first: u32 = pen.vcount;
             if (w < 3.0 && h < 3.0 && k != M.SUB) {          // far out a part is a dot
                 pen.fillRect(x - 1.0, y - 1.0, 2.0, 2.0, 0x8A90A8FF);
                 continue;
@@ -146,7 +146,6 @@
             else if (shaped == nullptr) { this.drawBody(pen, i, x, y, z, col); }
             else {
                 if (i == this.sel) { pen.fillRoundRect(x - w, y - h, w * 2.0, h * 2.0, 5.0, 0x12141CFF); }
-                else { pen.fillRoundRect(x - w + 3.0, y - h + 4.0, w * 2.0, h * 2.0, 6.0, 0x00000044); }
                 F.draw(pen, &shaped.face, x, y, z, this.parts.data[i].rot);
             }
             if (k == M.SUB) {
@@ -316,6 +315,13 @@
                 if (k == M.SUB && px < x) { tx = px - 6.0 - pen.textWidth(this.pinLabel(i, p), 1.0); }
                 if (this.zoom >= 0.7) { pen.text(tx, py - 14.0, this.pinLabel(i, p), 0x8A90A8FF); }
             }
+            if (ride >= 0) {
+                let px: float; let py: float; let c: float; let s: float;
+                this.rig.phys.pose(ride, &px, &py, &c, &s);
+                let c0: float = Mt.cos(this.rig.phys.sang[ride] as double) as float;
+                let s0: float = Mt.sin(this.rig.phys.sang[ride] as double) as float;
+                pen.turnSince(first, x, y, c * c0 + s * s0, s * c0 - c * s0);
+            }
         }
         let tParts: i64 = Time.monotonicNs() as i64;
         let wireN: int = this.wires.len as int;
@@ -394,8 +400,22 @@
             let cy: float = y - (py - s * hx - c * hy) * sc;
             let dx: float = x + (px - c * hx - s * hy) * sc;    // back left
             let dy: float = y - (py - s * hx + c * hy) * sc;
-            pen.fillTriangle(ax, ay, bx, by, cx, cy, 0x202226D0);
-            pen.fillTriangle(ax, ay, cx, cy, dx, dy, 0x202226D0);
+            let own: bool = this.rig.phys.home[n] < 0;       // no chip drawn here already: fill and name the body
+            if (own) {
+                pen.fillTriangle(ax, ay, bx, by, cx, cy, 0x202226D0);
+                pen.fillTriangle(ax, ay, cx, cy, dx, dy, 0x202226D0);
+            }
+            // a drawn face is the look of the body: nothing else is drawn over it
+            let look: Ch.ChipDef* = this.lib.find(this.rig.phys.tag[n]);
+            if (look != nullptr && look.face.on && look.face.shapes.len > 0) {
+                if (own) {                                   // a chip within another: the board did not draw it
+                    let first: u32 = pen.vcount;
+                    let mx: float = x + px * sc; let my: float = y - py * sc;
+                    F.draw(pen, &look.face, mx, my, this.zoom, 0);
+                    pen.turnSince(first, mx, my, c, s);
+                }
+                continue;
+            }
             pen.line(ax, ay, bx, by, 3.0, 0xFFB454FF);
             pen.line(bx, by, cx, cy, 2.0, 0xE8ECF8FF);
             pen.line(cx, cy, dx, dy, 2.0, 0xE8ECF8FF);
@@ -407,7 +427,7 @@
                 pen.circle(x + (px + c * lx - s * ly) * sc, y - (py + s * lx + c * ly) * sc, 4.0, 0x35C2D6FF);
             }
             let d: Ch.ChipDef* = this.lib.find(this.rig.phys.tag[n]);
-            if (d != nullptr && this.zoom >= 0.1) {
+            if (own && d != nullptr && this.zoom >= 0.1) {
                 let name: char* = &d.name as char*;
                 pen.text(x + px * sc - pen.textWidth(name, 1.0) / 2.0, y - py * sc - 6.0, name, 0xE8ECF8FF);
             }

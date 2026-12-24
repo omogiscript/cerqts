@@ -31,7 +31,22 @@
         for (let i: int = (this.parts.len as int) - 1; i >= 0; i = i - 1) {
             if (this.parts.data[i].kind == M.SUB) {
                 let d: Ch.ChipDef* = this.lib.find(this.parts.data[i].cid);
-                if (d != nullptr && d.face.on && this.pressSpots(d, i, this.sx(this.parts.data[i].x), this.sy(this.parts.data[i].y), this.parts.data[i].rot, mx, my)) {
+                // a chip on a moving body: look where the body is, with the click turned back to match
+                let cx: float = this.sx(this.parts.data[i].x); let cy: float = this.sy(this.parts.data[i].y);
+                let qx: float = mx; let qy: float = my;
+                for (let n: int = 0; this.world && this.rig.running() && this.rig.phys.ready && n < this.rig.phys.bodies; n = n + 1) {
+                    if (this.rig.phys.home[n] != i) { continue; }
+                    let px: float; let py: float; let c: float; let s: float;
+                    this.rig.phys.pose(n, &px, &py, &c, &s);
+                    let c0: float = Mt.cos(this.rig.phys.sang[n] as double) as float;
+                    let s0: float = Mt.sin(this.rig.phys.sang[n] as double) as float;
+                    let tc: float = c * c0 + s * s0;
+                    let ts: float = s * c0 - c * s0;
+                    cx = this.sx(px * 6299.2); cy = this.sy(0.0 - py * 6299.2);
+                    qx = cx + tc * (mx - cx) - ts * (my - cy);
+                    qy = cy + ts * (mx - cx) + tc * (my - cy);
+                }
+                if (d != nullptr && d.face.on && this.pressSpots(d, i, cx, cy, this.parts.data[i].rot, qx, qy)) {
                     this.sel = -1;
                     this.selWire = -1;
                     this.wireFrom = -1;

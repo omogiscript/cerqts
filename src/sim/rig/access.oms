@@ -108,6 +108,17 @@
             let wp: M.Part* = this.partOf(parts, i);
             let x: float = M.physNowOf(wp, M.PH_OX);
             let y: float = M.physNowOf(wp, M.PH_OY);
+            // placed on its chip's face, a wheel is where it is drawn
+            let up: int = this.lg.parent.data[i];
+            let face: Ch.ChipDef* = this.faceOf(up);
+            if (face != nullptr && x == 0.0 && y == 0.0) {
+                for (let q: u64 = 0; q < face.face.spots.len; q = q + 1) {
+                    if (this.lg.childInst(up, face.face.spots.data[q].part) == i) {
+                        x = face.face.spots.data[q].x / 6299.2;
+                        y = 0.0 - face.face.spots.data[q].y / 6299.2;
+                    }
+                }
+            }
             if (x == 0.0 && y == 0.0) {
                 y = 0.045;
                 if (this.phys.wheels % 2 == 1) { y = -0.045; }
@@ -115,6 +126,14 @@
             this.phys.addWheel(b, this.lg.flatOfInst(i) * M.SLOTS, x, y, M.physNowOf(wp, M.PH_RAD),
                                M.physNowOf(wp, M.PH_DRIVE), M.physNowOf(wp, M.PH_GRIP));
         }
+    }
+
+    // chip instance p's drawn face, or nullptr when it has none
+    faceOf(p: int) => Ch.ChipDef* {
+        let d: Ch.ChipDef* = nullptr;
+        if (p >= 0 && this.lg.lib != nullptr) { d = this.lg.lib.find(this.lg.inst.data[p].cid); }
+        if (d != nullptr && !(d.face.on && d.face.shapes.len > 0)) { d = nullptr; }
+        return d;
     }
 
     // one body. p: its chip instance, -1 = the board. at: the Body instance, -1 = a plain body for chip p,
@@ -132,6 +151,9 @@
             if (q < 0) { q = this.topChip(i); }
             if (q == p) { mass = mass + M.physNowOf(this.partOf(parts, i), M.PH_MASS); }
         }
+        // a drawn face is the body's size, whatever the Body part says
+        let face: Ch.ChipDef* = this.faceOf(p);
+        if (face != nullptr) { len = face.face.w * 2.0 / 6299.2; wid = face.face.h * 2.0 / 6299.2; }
         // where it starts: on the board part that holds it
         let home: int = p;
         while (home >= 0 && this.lg.parent.data[home] >= 0) { home = this.lg.parent.data[home]; }

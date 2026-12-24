@@ -47,6 +47,7 @@ struct Face {
 }
 
 function shapeColor(c: int) => u32 {
+    if (c < 0 || c >= NCOLORS) { return c as u32; }     // a picked colour, kept as 0xRRGGBBAA
     let col: u32 = 0xE8ECF8FF;
     if (c == 1) { col = 0xFF5252FF; }
     if (c == 2) { col = 0x7CFC9AFF; }
@@ -180,7 +181,8 @@ function reset(f: Face*) => void {
     f.spots.clear();
 }
 
-function showable(kind: int) => bool { return kind == M.LAMP || kind == M.LED || kind == M.SEG7 || kind == M.HEXD || kind == M.SCREEN || kind == M.BTN || kind == M.SW || kind == M.POT || kind == M.JOY || kind == M.SUB; }
+function showable(kind: int) => bool {
+    if (kind == M.WHEEL) { return true; } return kind == M.LAMP || kind == M.LED || kind == M.SEG7 || kind == M.HEXD || kind == M.SCREEN || kind == M.BTN || kind == M.SW || kind == M.POT || kind == M.JOY || kind == M.SUB; }
 // face controls that the mouse works while the circuit runs
 function clickable(kind: int) => bool { return kind == M.BTN || kind == M.SW || kind == M.POT || kind == M.JOY; }
 function spotHW(kind: int) => float {

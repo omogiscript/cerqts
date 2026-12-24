@@ -91,6 +91,10 @@
             this.dSw[c] = this.btn(this.dSwRow, "", "sw");
             this.swatch(this.dSw[c], c, false);
         }
+        this.dPick = this.dpal.input();               // any other colour
+        this.dPick.setAttr("type", "color");
+        this.dPick.setAttr("class", "dw");
+        this.dPick.setValue("#3563d9");
         this.dRad = this.btn(this.dpal, "Corner: 0", "btn dw");
         this.dLw = this.btn(this.dpal, "Line: 0", "btn dw");
         let dr: UI.Node* = this.dpal.row();
@@ -331,6 +335,18 @@
         for (let t: int = 0; t < 5; t = t + 1) { if (this.dTool[t].pressed) { b.artToolSet(t); } }
         if (this.dFill.pressed) { b.artFillFlip(); }
         for (let c: int = 0; c < F.NCOLORS; c = c + 1) { if (this.dSw[c].pressed) { b.artColorSet(c); } }
+        if (this.dPick.changed) {                     // "#rrggbb" -> 0xRRGGBBAA
+            let v: char* = this.dPick.getValue();
+            let rgb: u32 = 0;
+            let n: int = 1;
+            while (n < 7 && v[n] != 0 as char) {
+                let d: int = v[n] as int;
+                if (d >= 97) { d = d - 87; } else if (d >= 65) { d = d - 55; } else { d = d - 48; }
+                rgb = (rgb << 4) | (d as u32);
+                n = n + 1;
+            }
+            if (n == 7) { b.artColorSet(((rgb << 8) | (255 as u32)) as int); }
+        }
         if (this.dRad.pressed) { b.artRadNext(); }
         if (this.dLw.pressed) { b.artLwNext(); }
         if (this.dDel.pressed) { b.artDelete(); }
