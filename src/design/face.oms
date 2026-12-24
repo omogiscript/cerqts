@@ -181,8 +181,7 @@ function reset(f: Face*) => void {
     f.spots.clear();
 }
 
-function showable(kind: int) => bool {
-    if (kind == M.WHEEL) { return true; } return kind == M.LAMP || kind == M.LED || kind == M.SEG7 || kind == M.HEXD || kind == M.SCREEN || kind == M.BTN || kind == M.SW || kind == M.POT || kind == M.JOY || kind == M.SUB; }
+function showable(kind: int) => bool { return kind == M.LAMP || kind == M.LED || kind == M.SEG7 || kind == M.HEXD || kind == M.SCREEN || kind == M.BTN || kind == M.SW || kind == M.POT || kind == M.JOY || kind == M.SUB; }
 // face controls that the mouse works while the circuit runs
 function clickable(kind: int) => bool { return kind == M.BTN || kind == M.SW || kind == M.POT || kind == M.JOY; }
 function spotHW(kind: int) => float {

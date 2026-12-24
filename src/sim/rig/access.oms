@@ -108,16 +108,11 @@
             let wp: M.Part* = this.partOf(parts, i);
             let x: float = M.physNowOf(wp, M.PH_OX);
             let y: float = M.physNowOf(wp, M.PH_OY);
-            // placed on its chip's face, a wheel is where it is drawn
-            let up: int = this.lg.parent.data[i];
-            let face: Ch.ChipDef* = this.faceOf(up);
-            if (face != nullptr && x == 0.0 && y == 0.0) {
-                for (let q: u64 = 0; q < face.face.spots.len; q = q + 1) {
-                    if (this.lg.childInst(up, face.face.spots.data[q].part) == i) {
-                        x = face.face.spots.data[q].x / 6299.2;
-                        y = 0.0 - face.face.spots.data[q].y / 6299.2;
-                    }
-                }
+            // on a chip with a drawing, the wheel is where it sits in that drawing
+            let face: Ch.ChipDef* = this.faceOf(this.lg.parent.data[i]);
+            if (face != nullptr && face.face.placed && face.face.k > 0.0) {
+                x = (wp.x - face.face.ox) * face.face.k / 6299.2;
+                y = 0.0 - (wp.y - face.face.oy) * face.face.k / 6299.2;
             }
             if (x == 0.0 && y == 0.0) {
                 y = 0.045;

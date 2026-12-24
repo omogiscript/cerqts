@@ -320,7 +320,7 @@ struct Work {
         let vs: UI.Node* = this.vbar.spacer(1.0);
         this.row2 = this.vbar.row();
         this.row2.gap = 8.0;
-        this.bMake = this.btn(this.row2, "Make chip", "btn");
+        this.bMake = this.btn(this.row2, "Combine", "btn");
         this.bDraw = this.btn(this.row2, "Draw", "btn");
         this.bInspect = this.btn(this.row2, "Inspect", "btn");
 

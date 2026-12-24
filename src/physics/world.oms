@@ -23,6 +23,9 @@ struct Physics {
     wheelBody: int[64];      // which body, and where on it, for drawing
     wlx: float[64];
     wly: float[64];
+    wrad: float[64];
+    wcmd: float[64];         // last motor command
+    wlean: float[64];        // drawing only: the angle a front tyre is shown at
 
     hinge: H.Handle[64];
     hingePin: int[64];       // motor slot, or -1 for a free hinge
@@ -100,7 +103,8 @@ struct Physics {
         let n: int = this.wheels;
         this.wheel[n] = this.world.createWheel(this.body[b], def);
         this.wheelPin[n] = pin;
-        this.wheelBody[n] = b; this.wlx[n] = lx; this.wly[n] = ly;
+        this.wheelBody[n] = b; this.wlx[n] = lx; this.wly[n] = ly; this.wrad[n] = radius;
+        this.wcmd[n] = 0.0; this.wlean[n] = 0.0;
         this.wheels = n + 1;
     }
 
@@ -133,7 +137,38 @@ struct Physics {
         this.hinges = n + 1;
     }
 
+    // how far the wheel on this pin has rolled, metres. 0 when there is no such wheel
+    rolled(pin: int) => float {
+        for (let n: int = 0; n < this.wheels; n = n + 1) {
+            if (this.wheelPin[n] == pin) { return this.world.wheelAngle(this.wheel[n]) as float * this.wrad[n]; }
+        }
+        return 0.0;
+    }
+
+    // Drawing only, the physics never steers: the angle (radians, anticlockwise) to show the front wheel on this pin
+    // at, from how much harder its body's right side is driven than its left. Eased, so call once a frame
+    lean(pin: int) => float {
+        for (let n: int = 0; n < this.wheels; n = n + 1) {
+            if (this.wheelPin[n] != pin) { continue; }
+            let turn: float = 0.0;
+            let count: int = 0;
+            let rear: bool = false;
+            for (let m: int = 0; m < this.wheels; m = m + 1) {
+                if (this.wheelBody[m] != this.wheelBody[n]) { continue; }
+                if (this.wlx[m] < 0.0) { rear = true; }
+                if (this.wly[m] < 0.0) { turn = turn + this.wcmd[m]; } else { turn = turn - this.wcmd[m]; }
+                count = count + 1;
+            }
+            let want: float = 0.0;
+            if (rear && this.wlx[n] > 0.0 && count > 0) { want = turn / (count as float) * 0.5; }
+            this.wlean[n] = this.wlean[n] + (want - this.wlean[n]) * 0.2;
+            return this.wlean[n];
+        }
+        return 0.0;
+    }
+
     driveWheel(n: int, command: double) => void {
+        this.wcmd[n] = command as float;
         this.world.setWheelDrive(this.wheel[n], command as f32);
     }
 

@@ -16,7 +16,7 @@
     }
 
     // true when a part's middle lies outside the chip's face once the circuit is scaled by face.k. Seen through,
-    // such a chip would paint over its neighbours, so it is drawn solid instead. A chip made with Make chip
+    // such a chip would paint over its neighbours, so it is drawn solid instead. A chip made with Combine
     // cannot do this (finishChip refuses stray parts); one written by another tool can
     spills(d: Ch.ChipDef*) => bool {
         let k: float = d.face.k;
@@ -36,11 +36,11 @@
         if (this.sel < 0 || this.sel >= (this.parts.len as int) || this.parts.data[this.sel].kind != M.SUB) { return; }
         let def: Ch.ChipDef* = this.lib.find(this.parts.data[this.sel].cid);
         if (def != nullptr && this.parts.data[this.sel].see == 0.0 && !(def.face.on && def.face.placed && def.face.k > 0.0)) {
-            this.note = "Open this chip's project and press Make chip again: its face then follows its circuit and it can be seen through";
+            this.note = "Open this chip's project and press Combine again: its face then follows its circuit and it can be seen through";
             return;
         }
         if (def != nullptr && this.parts.data[this.sel].see == 0.0 && this.spills(def)) {
-            this.note = "This chip's circuit is larger than its face, so it would draw over its neighbours. Open its project and press Make chip again";
+            this.note = "This chip's circuit is larger than its face, so it would draw over its neighbours. Open its project and press Combine again";
             return;
         }
         this.snapshot();

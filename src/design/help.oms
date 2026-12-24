@@ -107,10 +107,10 @@ function topicLine(t: int, n: int) => char* {
         if (n == 1) { s = "1. Build the circuit in a project."; }
         if (n == 2) { s = "2. Add a Chip pin (Gates tab) for each input and output."; }
         if (n == 3) { s = "3. Wire it, select it and press Enter to name it."; }
-        if (n == 4) { s = "4. Press Make chip."; }
+        if (n == 4) { s = "4. Press Combine."; }
         if (n == 5) { s = "5. Open another project and pick it in the Chips tab."; }
         if (n == 6) { s = "Pins are ordered as you placed them."; }
-        if (n == 7) { s = "To change a chip, edit its project and Make chip again."; }
+        if (n == 7) { s = "To change a chip, edit its project and Combine again."; }
     }
     if (t == 2) {
         if (n == 0) { s = "Ctrl+click the second pin to wire a whole bus at once."; }

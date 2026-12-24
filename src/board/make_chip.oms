@@ -80,7 +80,7 @@
     finishChip(asBoard: bool) => void {
         this.askMake = false;
         let pins: int = this.pinParts();
-        if (pins == 0 || pins > M.SLOTS) { let done: bool = this.makeChip(this.makeName); return; }   // it explains what is wrong
+        if (pins > M.SLOTS) { let done: bool = this.makeChip(this.makeName); return; }   // it explains what is wrong
         let box: float[4];
         let outlined: bool = this.artBounds(&box as float*);
         if (outlined) {
@@ -97,19 +97,31 @@
         if (!this.makeChip(this.makeName)) { return; }
         let loose: int = this.noSizeCount();
         let over: int = this.overlapCount();
-        let kind: char* = "Chip";
-        if (asBoard) { kind = "Board"; }
+        let kind: char* = "Package";
+        if (asBoard) { kind = "Part"; }
         if (!asBoard) { loose = 0; over = 0; }
         Io.snprintf(&this.makeNote as char*, 160, "%s saved, %.1f x %.1f mm. No real size: %d. Overlaps: %d",
                     kind, ((this.face.w * 2.0) / M.UNITS_PER_MM) as double, ((this.face.h * 2.0) / M.UNITS_PER_MM) as double, loose, over);
         this.note = &this.makeNote as char*;
     }
 
-    // Make chip was pressed
+    // does anything inside have a size that matters? Then the part keeps it; pure logic is packed small
+    keepsSize() => bool {
+        for (let i: u64 = 0; i < this.parts.len; i = i + 1) {
+            let k: int = this.parts.data[i].kind;
+            if (k == M.SUB) {
+                let d: Ch.ChipDef* = this.lib.find(this.parts.data[i].cid);
+                if (d != nullptr && d.face.on && d.face.board) { return true; }
+            } else if (k != M.PIN && k != M.GND && (!M.isDigital(k) || F.showable(k))) { return true; }
+        }
+        return false;
+    }
+
+    // Combine was pressed
     askChip(name: char*) => void {
         this.makeName = name;
-        this.askMake = true;
         this.note = "";
+        this.finishChip(this.keepsSize());
     }
 
     // save the open circuit as chips/<name>.chip; its "Chip pin" parts become the pins
@@ -121,7 +133,7 @@
             if (this.parts.data[i].kind == M.PIN) { pins = pins + 1; }
             if (this.parts.data[i].kind == M.SUB && (this.parts.data[i].cid == Ch.nameHash(name) || this.lib.reaches(this.parts.data[i].cid, Ch.nameHash(name), 0))) { self = true; }
         }
-        if (pins == 0) { this.note = "Add at least one Chip pin (Logic tab) before making a chip"; }
+        if (this.parts.len == 0) { this.note = "There is nothing to combine yet"; }
         else if (pins > M.SLOTS) { this.note = "A chip can have at most 4096 pins"; }
         else if (self) { this.note = "A chip cannot contain itself, not even through other chips"; }
         else {

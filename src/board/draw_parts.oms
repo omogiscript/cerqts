@@ -53,6 +53,36 @@
     // the lamps, LEDs, displays and screens a chip shows on its face; top = its part index
     drawSpots(pen: C.Pen2D*, d: Ch.ChipDef*, owner: int, x: float, y: float, z: float, rot: int) => void {
         let on: bool = this.rig.running();
+        // wheels need no marking: a drawn chip shows each one where it sits in the drawing
+        for (let j: int = 0; d.face.placed && d.face.k > 0.0 && j < (d.parts.len as int); j = j + 1) {
+            if (d.parts.data[j].kind != M.WHEEL) { continue; }
+            let fx: float = (d.parts.data[j].x - d.face.ox) * d.face.k;
+            let fy: float = (d.parts.data[j].y - d.face.oy) * d.face.k;
+            let wx: float = x + F.turnX(fx, fy, rot) * z;
+            let wy: float = y + F.turnY(fx, fy, rot) * z;
+            let first: u32 = pen.vcount;
+            let lw: float = 70.0 * z; let lh: float = 30.0 * z;
+            if ((rot % 2) == 1) { lw = 30.0 * z; lh = 70.0 * z; }
+            pen.fillRoundRect(wx - lw, wy - lh, lw * 2.0, lh * 2.0, 4.0, 0x08090CFF);
+            // treads, moved by how far this wheel has really rolled (forwards is the drawing's +x)
+            let roll: float = 0.0;
+            let at: int = this.lg.flatOfInst(this.lg.childInst(owner, j));
+            if (on && this.rig.phys.ready && at >= 0) { roll = this.rig.phys.rolled(at * M.SLOTS) * 6299.2; }
+            let phase: float = roll - (((roll / 35.0) as int) as float) * 35.0;
+            if (phase < 0.0) { phase = phase + 35.0; }
+            for (let t: int = 0; t < 4; t = t + 1) {
+                let o: float = -70.0 + phase + (t as float) * 35.0;
+                let ax: float = x + F.turnX(fx + o, fy - 26.0, rot) * z;
+                let ay: float = y + F.turnY(fx + o, fy - 26.0, rot) * z;
+                let bx: float = x + F.turnX(fx + o, fy + 26.0, rot) * z;
+                let by: float = y + F.turnY(fx + o, fy + 26.0, rot) * z;
+                pen.line(ax, ay, bx, by, 2.0, 0x8B8F9AFF);
+            }
+            if (on && this.rig.phys.ready && at >= 0) {
+                let a: float = this.rig.phys.lean(at * M.SLOTS);
+                pen.turnSince(first, wx, wy, Mt.cos(a as double) as float, Mt.sin(a as double) as float);
+            }
+        }
         for (let s: u64 = 0; s < d.face.spots.len; s = s + 1) {
             let j: int = d.face.spots.data[s].part;
             if (j >= 0 && j < (d.parts.len as int)) {
@@ -64,11 +94,6 @@
                 if (k == M.SUB) {          // a chip within: what is on its own face, laid out as on that chip
                     let c: Ch.ChipDef* = this.lib.find(d.parts.data[j].cid);
                     if (c != nullptr && inst >= 0) { this.drawSpots(pen, c, inst, px, py, z, (rot + d.parts.data[j].rot) % 4); }
-                }
-                if (k == M.WHEEL) {
-                    let lw: float = 45.0 * z; let lh: float = 22.0 * z;
-                    if ((rot % 2) == 1) { lw = 22.0 * z; lh = 45.0 * z; }
-                    pen.fillRoundRect(px - lw, py - lh, lw * 2.0, lh * 2.0, 4.0, 0x08090CFF);
                 }
                 if (k == M.BTN) {
                     let down: bool = on && flat >= 0 && flat < (this.flat.len as int) && this.flat.data[flat].down;

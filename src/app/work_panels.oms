@@ -180,7 +180,7 @@
             if (mode == 3) {
                 this.pH[0].setText("This chip exposes no fields.");
                 this.pH[1].setText("In its project, select a Wheel and");
-                this.pH[2].setText("press ex on a field, then Make chip.");
+                this.pH[2].setText("press ex on a field, then Combine.");
             }
             for (let i: int = 0; i < PROWS; i = i + 1) {
                 if (mode == 2) { this.pLab[i].setAttr("class", "plab pwide"); } else { this.pLab[i].setAttr("class", "plab"); }
