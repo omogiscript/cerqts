@@ -37,6 +37,13 @@ struct Physics {
     wjoint: H.Handle[64];
     wpin2: int[64];          // side view: the second pin of two wheels that share one place, or -1
     wtorque: float[64];
+    // propellers and wings
+    propBody: int[64]; propPin: int[64]; plx: float[64]; ply: float[64]; pdx: float[64]; pdy: float[64];
+    pmax: float[64]; pcmd: float[64]; spin: float[64];
+    props: int = 0;
+    wingBody: int[64]; glx: float[64]; gly: float[64]; ginc: float[64]; garea: float[64]; gasp: float[64];
+    wings: int = 0;
+    flies: bool[64];         // has a propeller or a wing: its body has air drag
     upSet: bool = false;     // side view: the next wheel has its own height, `up` above the body's middle
     up: float = 0.0;
     inWorld: bool = false;   // an arena tab is open: only then is there a world
@@ -62,7 +69,7 @@ struct Physics {
     clear() => void {
         if (this.ready) { delete this.world; }
         this.ready = false;
-        this.bodies = 0; this.wheels = 0; this.hinges = 0;
+        this.bodies = 0; this.wheels = 0; this.hinges = 0; this.props = 0; this.wings = 0;
         this.owed = 0.0;
     }
 
@@ -91,6 +98,7 @@ struct Physics {
         this.hx[n] = hx; this.hy[n] = hy;
         this.sx[n] = x; this.sy[n] = y; this.sang[n] = ang;
         this.home[n] = -1;
+        this.flies[n] = false;
         this.tag[n] = 0;
         this.bodies = n + 1;
         return n;
@@ -226,10 +234,62 @@ struct Physics {
         this.world.setJointMotor(this.hinge[n], (command as float) * this.hingeSpeed[n], this.hingeTorque[n]);
     }
 
+    // (dx, dy): the way it pushes, in the body's own frame
+    addProp(b: int, pin: int, lx: float, ly: float, dx: float, dy: float, max: float) => void {
+        if (b < 0 || b >= this.bodies || this.props >= 64) { return; }
+        let n: int = this.props;
+        this.propBody[n] = b; this.propPin[n] = pin; this.plx[n] = lx; this.ply[n] = ly;
+        this.pdx[n] = dx; this.pdy[n] = dy; this.pmax[n] = max; this.pcmd[n] = 0.0; this.spin[n] = 0.0;
+        this.flies[b] = true;
+        this.props = n + 1;
+    }
+
+    // a wing or tail at (lx, ly); several on one body work independently
+    addWing(b: int, lx: float, ly: float, incidence: float, span: float, chord: float) => void {
+        if (b < 0 || b >= this.bodies || this.wings >= 64 || chord <= 0.0) { return; }
+        let n: int = this.wings;
+        this.wingBody[n] = b; this.glx[n] = lx; this.gly[n] = ly; this.ginc[n] = incidence;
+        this.garea[n] = span * chord; this.gasp[n] = span / chord;
+        this.flies[b] = true;
+        this.wings = n + 1;
+    }
+
+    // air forces for one step (side view only: from above there is no up)
+    push() => void {
+        if (!this.side) { return; }
+        for (let n: int = 0; n < this.bodies; n = n + 1) {
+            if (this.flies[n]) { this.world.applyDrag(this.body[n], 1.0 * this.hy[n] * 2.0 * 0.05, 1.0 * this.hx[n] * 2.0 * 0.05); }
+        }
+        for (let n: int = 0; n < this.wings; n = n + 1) {
+            this.world.applyAirfoil(this.body[this.wingBody[n]], this.glx[n], this.gly[n], this.ginc[n], this.garea[n], this.gasp[n]);
+        }
+        for (let q: int = 0; q < this.props; q = q + 1) {
+            let b: int = this.propBody[q];
+            let t = this.world.getTransform(this.body[b]);
+            let c: float = t.q.c as float; let s: float = t.q.s as float;
+            let dx: float = c * this.pdx[q] - s * this.pdy[q];
+            let dy: float = s * this.pdx[q] + c * this.pdy[q];
+            let rx: float = c * this.plx[q] - s * this.ply[q];
+            let ry: float = s * this.plx[q] + c * this.ply[q];
+            // a propeller bites less the faster the air already moves through it
+            let v = this.world.getVelocity(this.body[b]);
+            let w: float = this.world.getAngularVelocity(this.body[b]) as float;
+            let through: float = ((v.x as float) - w * ry) * dx + ((v.y as float) + w * rx) * dy;
+            let cmd: float = this.pcmd[q];
+            if (cmd < 0.0) { through = 0.0 - through; }
+            let bite: float = 1.0 - through / 8.0;
+            if (bite < 0.0) { bite = 0.0; }
+            if (bite > 1.5) { bite = 1.5; }
+            let f: float = cmd * this.pmax[q] * bite;
+            this.world.applyForceAt(this.body[b], (dx * f) as f32, (dy * f) as f32, (t.p.x as float + rx) as f32, (t.p.y as float + ry) as f32);
+        }
+    }
+
     advance(seconds: double) => void {
         if (!this.ready) { return; }
         this.owed = this.owed + seconds;
         while (this.owed >= STEP) {
+            this.push();
             this.world.step(STEP as f32);
             this.owed = this.owed - STEP;
         }

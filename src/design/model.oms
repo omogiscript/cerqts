@@ -66,6 +66,9 @@ const RADIORX: int = 49; // radio receiver: 0..3 Q0..Q3 out, 4 VCC, 5 GND.  val 
 const BODY: int = 50;    // solid piece (physics): no pins. mass, length, width
 const HINGE: int = 51;   // motor hinge (physics): 0 M+, 1 M-. offset, speed, torque
 const SLIDER: int = 52;  // motor slider (physics): 0 M+, 1 M-. offset, speed, force, travel
+const PROP: int = 53;    // propeller (physics): 0 M+, 1 M-. pushes the way it is turned (R). offset, drive force
+const WING: int = 54;    // wing (physics): no pins. set 6 degrees nose up. offset, length = span, width = chord
+const TAIL: int = 55;    // tailplane (physics): as a wing, but level with the body
 function isRadio(k: int) => bool { return k == RADIOTX || k == RADIORX; }
 const USB: int = 45;     // USB power input: 0 VIN (sense), 1 GND, 2 5V. Off while VIN is above 6.6 V, 500 mA limit
 function isBlock(k: int) => bool { return k >= REG8 && k <= LCD; }
@@ -187,7 +190,7 @@ struct Wire { a: int = 0; ap: int = 0; b: int = 0; bp: int = 0; }
 
 function pins(kind: int) => int {
     let n: int = 2;
-    if (kind == BODY) { n = 0; }
+    if (kind == BODY || kind == WING || kind == TAIL) { n = 0; }
     if (kind == GND) { n = 1; }
     if (kind == POT || kind == SERVO) { n = 3; }
     if (kind == SEG7) { n = 9; }
@@ -282,7 +285,7 @@ function pinName(kind: int, i: int) => char* {
         if (kind == RADIORX) { s = "Q0"; if (i == 1) { s = "Q1"; } if (i == 2) { s = "Q2"; } if (i == 3) { s = "Q3"; } }
         if (i == 4) { s = "VCC"; } if (i == 5) { s = "GND"; }
     }
-    if (kind == WHEEL || kind == HINGE || kind == SLIDER) { s = "M+"; if (i == 1) { s = "M-"; } }
+    if (kind == WHEEL || kind == HINGE || kind == SLIDER || kind == PROP) { s = "M+"; if (i == 1) { s = "M-"; } }
     return s;
 }
 
@@ -323,10 +326,12 @@ const PH_LEN: int = 6;      // m, body length (+x)
 const PH_WID: int = 7;      // m, body width
 const PH_SPEED: int = 8;    // rad/s at full command
 const PH_TORQUE: int = 9;   // N*m
-function isPhysical(k: int) => bool { return k == WHEEL || k == BODY || k == HINGE || k == SLIDER; }
+function isPhysical(k: int) => bool { return k == WHEEL || k == BODY || k == HINGE || k == SLIDER || k == PROP || k == WING || k == TAIL; }
 // which fields a kind has
 function physHas(k: int, f: int) => bool {
     let yes: bool = k == WHEEL && f <= PH_DRIVE;
+    if (k == PROP) { yes = f == PH_OX || f == PH_OY || f == PH_DRIVE; }
+    if (k == WING || k == TAIL) { yes = f == PH_OX || f == PH_OY || f == PH_LEN || f == PH_WID; }
     if (k == BODY) { yes = f == PH_MASS || f == PH_LEN || f == PH_WID; }
     if (k == HINGE) { yes = f == PH_OX || f == PH_OY || f == PH_SPEED || f == PH_TORQUE; }
     if (k == SLIDER) { yes = f == PH_OX || f == PH_OY || f >= PH_VEL; }
@@ -371,6 +376,9 @@ function physDefault(k: int, f: int) => float {
         if (f == PH_GRIP) { v = 6.0; }
         if (f == PH_DRIVE) { v = 1.0; }
     }
+    if (k == PROP && f == PH_DRIVE) { v = 1.0; }
+    if (k == WING) { if (f == PH_LEN) { v = 0.9; } if (f == PH_WID) { v = 0.17; } }
+    if (k == TAIL) { if (f == PH_LEN) { v = 0.4; } if (f == PH_WID) { v = 0.1; } }
     return v;
 }
 function physSigned(f: int) => bool { return f == PH_OX || f == PH_OY; }

@@ -10,7 +10,7 @@ const TAB_BLOCKS: int = 3;
 // entries in a built-in tab; 0 for Chips
 function count(tab: int) => int {
     let n: int = 0;
-    if (tab == TAB_PARTS) { n = 26; }
+    if (tab == TAB_PARTS) { n = 29; }
     if (tab == TAB_GATES) { n = 13; }
     if (tab == TAB_BLOCKS) { n = 9; }
     return n;
@@ -27,6 +27,7 @@ function label(tab: int, i: int) => char* {
         if (i == 20) { s = "Wheel"; }
         if (i == 21) { s = "Radio TX"; } if (i == 22) { s = "Radio RX"; }
         if (i == 23) { s = "Body"; } if (i == 24) { s = "Hinge"; } if (i == 25) { s = "Slider"; }
+        if (i == 26) { s = "Propeller"; } if (i == 27) { s = "Wing"; } if (i == 28) { s = "Tail"; }
     }
     if (tab == TAB_GATES) {
         if (i == 0) { s = "Switch"; } if (i == 1) { s = "Lamp"; } if (i == 2) { s = "Clock"; } if (i == 3) { s = "NAND"; }
@@ -54,6 +55,7 @@ function kind(tab: int, i: int) => int {
         if (i == 20) { k = M.WHEEL; }
         if (i == 21) { k = M.RADIOTX; } if (i == 22) { k = M.RADIORX; }
         if (i == 23) { k = M.BODY; } if (i == 24) { k = M.HINGE; } if (i == 25) { k = M.SLIDER; }
+        if (i == 26) { k = M.PROP; } if (i == 27) { k = M.WING; } if (i == 28) { k = M.TAIL; }
     }
     if (tab == TAB_GATES) {
         if (i == 0) { k = M.SW; } if (i == 1) { k = M.LAMP; } if (i == 2) { k = M.CLK; } if (i == 3) { k = M.NAND; }

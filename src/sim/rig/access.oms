@@ -130,6 +130,37 @@
             this.phys.addWheel(b, this.lg.flatOfInst(i) * M.SLOTS, x, y, M.physNowOf(wp, M.PH_RAD),
                                M.physNowOf(wp, M.PH_DRIVE), M.physNowOf(wp, M.PH_GRIP));
         }
+        this.addAir(parts, looseBody);
+    }
+
+    // propellers and wings go on the same piece a wheel would
+    addAir(parts: L.List<M.Part>*, looseBody: int) => void {
+        for (let i: int = 0; i < (this.lg.inst.len as int); i = i + 1) {
+            let k: int = this.lg.inst.data[i].kind;
+            if (k != M.PROP && k != M.WING && k != M.TAIL) { continue; }
+            let p: int = this.pieceOf(i);
+            if (p < 0) { p = this.topChip(i); }
+            let b: int = looseBody;
+            if (p >= 0 && this.pbody.data[p] <= -2) { b = -2 - this.pbody.data[p]; }
+            let wp: M.Part* = this.partOf(parts, i);
+            let x: float = M.physNowOf(wp, M.PH_OX);
+            let y: float = M.physNowOf(wp, M.PH_OY);
+            let pic: Ch.ChipDef* = this.sideOf(this.lg.parent.data[i]);
+            if (pic != nullptr) {
+                x = (wp.x - pic.sideX) * pic.sideK / 6299.2;
+                y = 0.0 - (wp.sz - pic.sideY) * pic.sideK / 6299.2;
+            }
+            if (k != M.PROP) {
+                let inc: float = 0.0; if (k == M.WING) { inc = 0.105; }
+                this.phys.addWing(b, x, y, inc, M.physNowOf(wp, M.PH_LEN), M.physNowOf(wp, M.PH_WID));
+                continue;
+            }
+            let dx: float = 1.0; let dy: float = 0.0;          // quarter turns clockwise, as R turns it
+            if (wp.rot == 1) { dx = 0.0; dy = -1.0; }
+            if (wp.rot == 2) { dx = -1.0; }
+            if (wp.rot == 3) { dx = 0.0; dy = 1.0; }
+            this.phys.addProp(b, this.lg.flatOfInst(i) * M.SLOTS, x, y, dx, dy, M.physNowOf(wp, M.PH_DRIVE));
+        }
     }
 
     // chip instance p's drawn face, or nullptr when it has none

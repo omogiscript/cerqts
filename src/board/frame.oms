@@ -22,7 +22,8 @@
         if (this.fitFrames > 0) { this.fit(win); this.fitFrames = this.fitFrames - 1; }
         // while running, a chip with a body is drawn where the body is; its saved position is put back below
         let rides: int = 0;
-        if (this.world && this.rig.running() && this.rig.phys.ready) { rides = this.rig.phys.bodies; }
+        if (this.world && this.side && !this.rig.running()) { this.syncArena(); this.rig.buildPhysics(&this.flat); }
+        if (this.world && (this.rig.running() || this.side) && this.rig.phys.ready) { rides = this.rig.phys.bodies; }
         let homeX: float[64]; let homeY: float[64];
         for (let n: int = 0; n < rides; n = n + 1) {
             let at: int = this.rig.phys.home[n];
@@ -32,6 +33,14 @@
             this.rig.phys.pose(n, &px, &py, &c, &s);
             this.parts.data[at].x = px * 6299.2;
             this.parts.data[at].y = 0.0 - py * 6299.2;
+        }
+        for (let n: int = 0; n < rides; n = n + 1) {
+            if (!this.rig.running() || !this.rig.phys.flies[n]) { continue; }
+            let px: float; let py: float; let c: float; let s: float;
+            this.rig.phys.pose(n, &px, &py, &c, &s);
+            this.panX = 800.0 - px * 6299.2 * this.zoom;
+            this.panY = 500.0 + py * 6299.2 * this.zoom;
+            break;
         }
         let z: float = this.zoom;
         // dotted grid that pans and zooms with the circuit. It is always drawn: zoomed out, the spacing doubles until
@@ -107,6 +116,9 @@
             if (k == M.RADIOTX) { col = 0x1F4E5AFF; label = "TX"; }
             if (k == M.RADIORX) { col = 0x1F4E5AFF; label = "RX"; }
             if (k == M.WHEEL) { col = 0x2B2F3AFF; label = "WH"; }
+            if (k == M.PROP) { col = 0x2A4A5AFF; label = "PR"; }
+            if (k == M.WING) { col = 0x3A3A5AFF; label = "WG"; }
+            if (k == M.TAIL) { col = 0x3A3A5AFF; label = "TL"; }
             if (k == M.BODY) { col = 0x4A4F5CFF; label = "BODY"; }
             if (k == M.HINGE) { col = 0x5A4A2AFF; label = "HG"; }
             if (k == M.SLIDER) { col = 0x3A5A4AFF; label = "SL"; }
@@ -385,7 +397,7 @@
     // between frames as you see it; "cpu" is this function alone, so frame much larger than cpu means the wait is outside it
     // bodies and wheels are drawn on the arena itself; up is +y
     drawCar(win: C.Win*, pen: C.Pen2D*) => void {
-        if (!this.world || !this.rig.running() || !this.rig.phys.ready) { return; }
+        if (!this.world || !(this.rig.running() || this.side) || !this.rig.phys.ready) { return; }
         let sc: float = 6299.2 * this.zoom;
         let x: float = this.sx(0.0);
         let y: float = this.sy(0.0);
@@ -450,6 +462,17 @@
                     continue;
                 }
                 pen.circle(x + (px + c * lx - s * ly) * sc, y - (py + s * lx + c * ly) * sc, 4.0, 0x35C2D6FF);
+            }
+            for (let q: int = 0; q < this.rig.phys.props; q = q + 1) {      // a blade across the way it pushes
+                if (this.rig.phys.propBody[q] != n) { continue; }
+                let lx: float = this.rig.phys.plx[q]; let ly: float = this.rig.phys.ply[q];
+                let hx2: float = x + (px + c * lx - s * ly) * sc; let hy2: float = y - (py + s * lx + c * ly) * sc;
+                let tx: float = c * this.rig.phys.pdx[q] - s * this.rig.phys.pdy[q];
+                let ty: float = s * this.rig.phys.pdx[q] + c * this.rig.phys.pdy[q];
+                this.rig.phys.spin[q] = this.rig.phys.spin[q] + this.rig.phys.pcmd[q] * 1.7;
+                let len: float = 0.022 * sc * (0.35 + 0.65 * F.absf(Mt.cos(this.rig.phys.spin[q] as double) as float));
+                pen.line(hx2 + ty * len, hy2 + tx * len, hx2 - ty * len, hy2 - tx * len, 3.0, 0xE8ECF8FF);
+                pen.circle(hx2, hy2, 0.004 * sc, 0xFFB454FF);
             }
             let d: Ch.ChipDef* = this.lib.find(this.rig.phys.tag[n]);
             if (own && !pic && d != nullptr && this.zoom >= 0.1) {

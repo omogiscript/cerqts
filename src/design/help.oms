@@ -22,6 +22,9 @@ function partName(k: int) => char* {
     if (k == M.SUPPLY) { s = "Power supply"; } if (k == M.DIODE) { s = "Diode"; } if (k == M.USB) { s = "USB power"; }
     if (k == M.KEY) { s = "Key"; }
     if (k == M.WHEEL) { s = "Wheel"; }
+    if (k == M.PROP) { s = "Propeller"; }
+    if (k == M.WING) { s = "Wing"; }
+    if (k == M.TAIL) { s = "Tail"; }
     if (k == M.BODY) { s = "Body"; }
     if (k == M.HINGE) { s = "Hinge"; }
     if (k == M.SLIDER) { s = "Slider"; }
@@ -44,6 +47,9 @@ function brief(k: int) => char* {
     if (k == M.STRIP) { s = "8 WS2812 colour pixels."; }
     if (k == M.ROBOT) { s = "Two-motor robot in a small arena (yaphe-engine). IN1/IN2/ENA and IN3/IN4/ENB drive the wheels like an L298; ENCA and ENCB pulse as the wheels turn."; }
     if (k == M.BODY) { s = "A solid piece. Set mass, length and width in the Inspector (I), Props tab. Used when an arena runs."; }
+    if (k == M.PROP) { s = "A motor propeller. It pushes the way it is turned (R): right is forwards, up lifts. (M+ - M-) / 5 V sets the thrust."; }
+    if (k == M.WING) { s = "A wing, set 6 degrees nose up. In a side arena it makes lift and drag from the airflow and can stall. Props: length is the span, width the chord. Put it near the middle of the weight."; }
+    if (k == M.TAIL) { s = "A tailplane. Put it well behind the wing: it keeps the nose steady."; }
     if (k == M.HINGE) { s = "A motor hinge. Set offset, speed and torque in the Inspector (I), Props tab. Used when an arena runs."; }
     if (k == M.SLIDER) { s = "A motor slider. Its chip's body slides forward from the joint, up to the travel set in the Props tab."; }
     if (k == M.WHEEL) { s = "A powered wheel. Select it and open the Inspector (I), Props tab: name it and set its mass, radius, grip and drive force; ex offers a field to the chip it is part of. Run an arena with your car chip in it: all wheels move one body, (M+ - M-) / 5 V is the drive."; }

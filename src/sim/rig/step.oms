@@ -75,6 +75,7 @@
             if (this.phys.side && this.phys.wpin2[n] >= 0) { command = (command + this.motorAt(this.phys.wpin2[n])) * 0.5; }
             this.phys.driveWheel(n, command);
         }
+        for (let n: int = 0; n < this.phys.props; n = n + 1) { this.phys.pcmd[n] = this.motorAt(this.phys.propPin[n]) as float; }
         for (let n: int = 0; n < this.phys.hinges; n = n + 1) {
             if (this.phys.hingePin[n] >= 0) { this.phys.driveHinge(n, this.motorAt(this.phys.hingePin[n])); }
         }
