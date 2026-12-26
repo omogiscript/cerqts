@@ -1,8 +1,8 @@
 // src/physics/world.oms -- builds whatever bodies, wheels and motor hinges it is given. It knows nothing about cars or arms.
 // Units: metres, kg, radians, N, N*m. +x right, +y up. Motor and wheel commands are -1..1.
-module W = import "../../../yaphe-oms/yaphe-engine/src/world2d/World2D.oms";
+module W = import "yaphe_engine/world2d/World2D.oms";
 module Mt = import "standard/1/Math.oms";
-module H = import "../../../yaphe-oms/yaphe-engine/src/core/Handle.oms";
+module H = import "yaphe_engine/core/Handle.oms";
 
 const MAX_B: int = 64;
 const MAX_W: int = 64;

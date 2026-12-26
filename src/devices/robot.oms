@@ -2,7 +2,7 @@
 // Two H-bridge channels become drive commands, the engine steps its physics (a fixed 4 ms step inside the 1 ms slices),
 // and the wheel encoders come back as two levels that the rig drives onto the ENCA / ENCB pins.
 // The engine is the "yaphe" package: add it with  os pkg add yaphe --path <folder of yaphe-engine>
-module Y = import "../../../yaphe-oms/yaphe-engine/src/mod.oms";
+module Y = import "yaphe_engine";
 
 struct Robot {
     sim: Y.RobotSim2D;
