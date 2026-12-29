@@ -48,6 +48,7 @@ struct Home {
     sel: int = 0 - 1;            // selected project row, -1 = none
     selEx: int = 0 - 1;          // selected example row
     row: int = 0;                // which entry the last action was about
+    dbl: bool = false;           // the current press is the second of a double click
 
     // what sync() last received, so filtering and selecting can redraw without the app
     names: char* = nullptr;
@@ -164,6 +165,7 @@ struct Home {
         this.message.setAttr("class", "error");
         this.live = true;
         this.stale = true;
+        this.dbl = false;
     }
 
     show(n: UI.Node*, on: bool) => void {
@@ -245,6 +247,9 @@ struct Home {
         if (wy != 0.0) { let moved: bool = this.ui.wheel(0.0 - wy * 60.0); }
         this.ui.frame();
         this.bar.update();
+        // doubleClicked() reports on the press, a row's `pressed` on the later release: keep it until then
+        if (win.mousePressed()) { this.dbl = win.doubleClicked(); }
+        else if (win.doubleClicked()) { this.dbl = true; }
         let act: int = H_NONE;
         let redraw: bool = false;
         if (this.tabP.pressed && this.tab != 0) { this.tab = 0; redraw = true; }
@@ -254,11 +259,11 @@ struct Home {
         for (let k: int = 0; k < ROWS; k = k + 1) {
             if (this.open[k].pressed) {
                 this.sel = k; redraw = true;
-                if (win.doubleClicked()) { act = H_OPEN; this.row = k; }
+                if (this.dbl) { act = H_OPEN; this.row = k; }
             }
             if (this.ex[k].pressed) {
                 this.selEx = k; redraw = true;
-                if (win.doubleClicked()) { act = H_COPY; this.row = k; }
+                if (this.dbl) { act = H_COPY; this.row = k; }
             }
         }
         if (this.bOpen.pressed && this.sel >= 0) { act = H_OPEN; this.row = this.sel; }

@@ -222,6 +222,17 @@ struct Work {
     // the viewport toolbar: fixed under the title bar, from the left dock to the right edge (left = B.LEFT_W)
     vbarStyle() => char* { return "display: flex; flex-direction: row; position: fixed; top: 48px; left: 180px; right: 0px; height: 36px;"; }
 
+    // square toolbar button with a stroke icon built in memory
+    iconBtn(parent: UI.Node*, path: char*) => UI.Node* {
+        let svg: char[512];
+        Io.snprintf(&svg[0] as char*, 512, "<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none' stroke='#e8ecf8' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'><path d='%s'/></svg>", path);
+        let n: UI.Node* = this.btn(parent, "", "tbb tico");
+        let iw: float = 0.0; let ih: float = 0.0;
+        let id: int = this.ui.pen.createImageSvg(&svg[0] as u8*, CStr.strlen(&svg[0]) as int, 2.0, 0x000000, &iw, &ih) as int;
+        n.image(id, 16.0, 16.0);
+        return n;
+    }
+
     btn(parent: UI.Node*, label: char*, cls: char*) => UI.Node* {
         let n: UI.Node* = parent.button(label);
         n.setAttr("class", cls);
@@ -293,12 +304,12 @@ struct Work {
         this.reload = this.btn(c, "Reload", "tbb");
         this.editor = this.btn(c, "Open in editor", "tbb");
         this.build = this.btn(c, "Build", "tbb accent");
-        this.undo = this.btn(c, "Undo", "tbb");
-        this.redo = this.btn(c, "Redo", "tbb");
+        this.undo = this.iconBtn(c, "M6 3 3 6l3 3M3 6h6a4 4 0 0 1 0 8H7");
+        this.redo = this.iconBtn(c, "M10 3l3 3-3 3M13 6H7a4 4 0 0 0 0 8h2");
         this.probe = this.btn(c, "Probe", "tbb");
         this.help = this.btn(c, "Help", "tbb");
         this.pause = this.btn(c, "Pause", "tbb");
-        this.step = this.btn(c, "Step", "tbb");
+        this.step = this.iconBtn(c, "M4 3l6 5-6 5zM12.5 3v10");
         this.clock = this.btn(c, "Clock", "tbb");
         this.run = this.btn(c, "Run", "tbb run");
 

@@ -106,4 +106,13 @@ function apply(ui: UI.Ui*) => void {
     ui.addCss(".pill:hover { background-color: #4B7BF2; }");
     ui.addCss(".pillq { width: 24px; padding: 0px; }");
     ui.addCss(".sbtn.on { background-color: #3563D9; }");
+
+    // polish: same look as oms browser. Later rules win.
+    ui.addCss(".tb { border-bottom: 1px solid #2A2F40; }");
+    ui.addCss(".mtabon { border-bottom: 2px solid #3563D9; color: #E8ECF8; }");
+    ui.addCss(".tbb { margin: 0px 1px; }");
+    ui.addCss(".tico { width: 32px; padding: 0px; align-items: center; justify-content: center; display: flex; }");
+    ui.addCss(".palette { border-right: 1px solid #2A2F40; }");
+    ui.addCss(".out { border-top: 1px solid #2A2F40; }");
+    ui.addCss(".insp, .dlg { box-shadow: 0px 8px 24px #00000080; }");
 }
