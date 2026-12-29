@@ -1,0 +1,307 @@
+CERQTS - HANDOFF (18 December 2026)
+
+Paste or attach this at the start of the next chat, together with OMOGISCRIPT_SYNTAX_GUIDE.md.
+
+
+0. WHAT CERQTS IS (read first; if anything below disagrees, this wins)
+
+An app for building any computing device (console, laptop, phone, or something
+new) from low-level parts upward.
+- A small set of basic parts. Everything bigger is made by combining smaller
+  things into a new part, which can be opened, changed and reused, at any depth.
+- Users can design their own architecture: their own CPU, instruction set and
+  memory layout, not only assemble ready-made parts.
+- The code tools are not limited to Arduino. A user's own CPU needs its own
+  assembler (later perhaps a compiler), defined by the user.
+- The Code view shows ALL code that belongs to the project: every chip's sketch,
+  the .asm (instruction set and program), and any later code or definition files.
+  Build, errors and line numbers work for whichever file is open.
+- Arduino/AVR is one ready-made part among others. The Uno is a composite
+  (chips/uno_board.chip) built from an ATmega and basic parts, not a built-in.
+- Built-in blocks (counter, register, screen) are shortcuts, not the model. Fast
+  built-in stand-ins are fine if the part can also be built by hand. Ready-made
+  things (gamepads etc.) must be ordinary projects built from basic parts.
+- The Game Boy and PS5 were only examples. No emulators.
+- The product name is cerqts, not "Omni Sim".
+
+
+1. HOW TO WORK WITH ME
+
+Repo: github.com/omogiscript/cerqts (public)      Local folder: C:\dev\cerqts
+
+- Clone the repo into the sandbox and build on it. Check the latest commit first.
+  If an earlier patch is not pushed yet, apply it in the sandbox before building
+  the next one.
+- Give changes as a .patch file. I apply it from PowerShell:
+    git apply --ignore-whitespace "$env:USERPROFILE\Downloads\NAME.patch"
+- A new patch must not clash with patches I have already applied. Check it with
+  git apply --check on a fresh clone.
+- Write no tests. Do not build the engine. Work on the app only. Just give the
+  code; I compile and paste any errors.
+- Update this handoff (and GAPS.md) in every patch.
+- Put a new file in the folder for its job. Split a file that passes about 500
+  lines; a big struct is split with include inside its body (include is textual,
+  so order matters). Import with the path from src/ ("sim/rig.oms").
+
+
+2. STATE
+
+Last commit seen on GitHub: 22e1ae4 "console update" (the handoff said 8e2f07f; console-tools and examples/console.* are in it). Everything up to the one-pin face, the 64-entry home lists and
+the console.gamecpu tab is committed. On top of it, in cerqts-safety.patch (not compiled yet):
+  loop guard    a chip cannot contain itself, directly or through other chips (placing, pasting, Make chip).
+  leave prompt  Save / Don't save / Cancel before Home or the title-bar cross when something is unsaved.
+Next step for you: apply it, compile, and check the two things in section 4 (Safety).
+
+Then, in cerqts-zoom.patch (one step; it follows cerqts-1-cache-grid, cerqts-2-lod-minzoom, cerqts-3-wire-colour and cerqts-4-inside-minzoom, all
+applied and compiled; this patch only adds this text and GAPS.md). Seen on GitHub: 66fd3d3 "console". Board speed and zoom on big circuits (console3, gamecpu):
+  route cache   wires.oms route(): routes are stored relative to the wire's first end and divided by the zoom, so zooming and panning never touch the cache.
+                layoutStamp() no longer holds the zoom. A layout change no longer clears the cache: routes become stale (rcEpoch / rcEp) and are drawn as they
+                are while their ends have not moved, and are worked out again within a time budget of 6 ms a frame (3 ms for refreshing stale ones). Over
+                budget, a wire with no usable route is drawn with the plain right-angle route (not stored). The acc* counters are reset at the top of frame().
+  dot grid      frame.oms: always drawn; spacing doubles until the dots are 20 px apart; anchored at the pan origin.
+  zoom range    0.02 to 40 on the board (controls.oms, file.oms clamp on load, keys.oms fit) and 0.02 to 4 inside a chip (inside.oms; it was 0.2).
+  level of      frame.oms / wires.oms: below zoom 0.5 no dark wire edge, no round wire ends or corners; below 0.15 wires are 1 px; below 0.3 pin pads are hidden;
+  detail        below 0.5 value, key and servo text and block read-outs are hidden; gate names only when they fit in the box; below 0.7 gate bodies are tinted by
+                type (AND, NAND, OR, NOR, XOR, NOT, DFF). Idea not done: real gate symbols (D-shape, curve, triangle) between zoom 0.15 and 0.7.
+  zoom readout  panels.oms: "zoom N%" at the bottom right of the board (added in cerqts-zoomread.patch, to find out where a stuck zoom stops).
+  cerqts-lod.patch (also holds the whole of cerqts-2-lod-minzoom, which had not taken effect in the user's build; zoom was stuck at 25%):
+  zoom range    keys.oms minZoom(win): a fortieth of the zoom that fits the whole circuit (0.1 at most, 0.0002 at least), so the circuit can be shrunk to a dot
+                with room to build around it. The board wheel (controls.oms) uses it. A saved zoom is clamped to 0.0002 on load. Inside a chip it is still 0.02.
+  dots          frame.oms: when a part is under 6 px across (and is not a chip) it is drawn as a 2 px dot and nothing else of it; below zoom 0.05 wires are not drawn.
+  faces         chips/console2.gamecpu.chip and console3.gamecpu.chip: face (k, w, h, pins, shapes, spots) scaled by 1.5, so the face is 472 x 384. The circuit
+                inside and the art are unchanged. Not done in console-tools/gen2.py: its --chip run would make the small face again (s = 0.1 there).
+  wire colour   idle wires are teal (0x35C2D6) in frame.oms, wires.oms (buses) and inside.oms; faces use the old blue (face.oms shapeColor 3). Faces can
+                still be green, like a wire that is high.
+
+
+3. FILES
+
+  src/main.oms    entry point
+  src/app/        home screen, projects, title bar, Code view, tabs, workspace
+  src/board/      the editor: board.oms holds struct Board's fields and includes one
+                  file per job (file, geometry, wires, edit, keys, inside, look,
+                  see_through, make_chip, face_art, ...)
+  src/design/     part kinds and pins (model), saved projects, chips, faces, help
+  src/sim/        rig (+ rig/access, wiring, sources, step), logic (event-driven gates),
+                  netlist, analog solver (spice, sparse LU), session, chip
+  src/devices/    pulse meter (parts), 74HC595 and strip (devices), buzzer, OLED
+  src/code/       assembler, sketch build, host OS, text editor
+  src/avr/        AVR core (cpu.oms + cpu/) and HEX loader
+  src/tools/      demo runners
+  examples/       sketches, circuits, cpu8 computers (computer8.md, plotter.md, sketchpad.md)
+  chips/          saved chips: cpu8, uno_board, gamepads.* (nine pads)
+  firmware/       demo HEX files
+  docs/plan.md    old product plan (Uno-first; the goal in section 0 replaced it)
+
+
+4. USING THE APP
+
+Make a chip: build the circuit, add "Chip pin" parts (Enter names one), press "Make chip"
+(asks Board or Chip). Pick it from the Chips tab in another project. The face is always derived from the circuit (one transform): the Chip pin parts ARE the face pins, so see-through shows the same pins inside and outside. With no outline drawn, the face is a box round the circuit; with one, parts or pins outside it stop Make chip. Chips made before this (unplaced face) stay solid and cannot be seen through until Make chip is pressed again. Editing a chip means
+editing the project it was made from and pressing Make chip again. Chips are found by file
+name; renaming a .chip breaks projects using it. Sub-project tabs: chips/<project>.<tab>.chip.
+
+Draw: draws on the workspace (Board.art); Chip pins are the ports; Make chip derives the chip
+face. Shapes have 16 colours, corner radius, line width, text up to 16 characters, Copy, resize
+and turn handles. Snap on/off with G (everywhere). Dots are 16 units = 2.54 mm. Parts show at
+true size (mm) on a board; a chip fits its inside in the package; zoom to 40x.
+
+See through (V): a placed chip draws its live circuit inside its shape. "Look inside" (Enter):
+live read-only view, click inner chips to go deeper, Esc back. Show on face (O): Button, Switch,
+Pot, Joystick can sit on a face and be worked with the mouse while running.
+
+Running: K pause, N one instruction, M next Clock edge. I or "Inspect": registers, SREG, ports,
+timers, selected part. Buses: click a pin, Ctrl+click another (any width). Numbered pins are
+NAME + digits (D3, ADDR12). Register, adder, counter, mux and hex display are 8, 16 or 32 bits
+(select, Up / Down).
+
+Code: lists what the circuit uses: each AVR chip's sketch (projects/sketches/s_<name>.chipN),
+the .asm. Enter on a RAM / ROM 32K names its own program (projects/<n>.<name>.asm / .bin). Run
+loads projects/<name>.hex; chips 2-4 load .chip2.hex (3, 4), else chip 1's HEX. User-defined
+assembler: src/code/asm.oms, <n>.asm -> <n>.bin on Run.
+
+Button and Switch take a key or Ctrl / Shift / Alt + key (select, Enter; Backspace clears).
+The serial monitor and T follow the selected chip. Each Uno / ATmega shows its chip number.
+
+Power: parts Power supply, Diode, USB power, Regulator (uses IN: dropout, current limit).
+uno_board has 3V3, VIN, IOREF, AREF, RESET, GND, JACK pins and a real power path.
+Not modelled: overheating, USB data / fuse, reverse regulator current, ATmega supply current.
+
+Export decision: do NOT build a KiCad inside cerqts. Later export a KiCad netlist with a
+footprint name per part; routing stays in KiCad. True size is for that.
+
+
+Safety: saves are atomic (temp file, then rename). While there are unsaved edits a recovery copy
+(projects/<doc>.recover) is written every 20 s and offered when the project or tab is opened again. Home and the
+title-bar cross ask Save / Don't save / Cancel when the circuit or the open sketch has unsaved edits (Esc or the
+cross cancels the question). Don't save keeps the file on disk as it was and drops the recovery copy. Deleting a
+project also deletes its recovery copy. Loop guard: Board.docHash is the chip hash this document has (a tab) or would
+get (main: the project name); Board.loops(cid) and Library.reaches() refuse a chip that holds it at any depth.
+
+
+5. DEVICES (servo, buzzer, OLED, LED strip, 74HC595)
+
+Every device input has a source, found by Rig.findSrc(slot) (sim/rig/sources.oms): the net of the
+device pin, then across Resistor parts (up to 7, never ground). A source is one of:
+  - a pin of any AVR chip (sPart = the chip part; edges come from that core's pin event log, in cycles),
+  - a logic net, i.e. a gate, flip-flop or block output (sPart = P.V_LOGIC + net),
+  - a 74HC595 output (sPart = P.V_SHIFT + shift * 16 + q; q 0..7 = Q0..Q7, 8 = QH').
+The last two are "virtual": edges are stamped in ns of simulated time and the device uses a 1 GHz
+clock (Rig.chipHz). The logic side logs changes of the nets marked in Logic.watch (eNet / eT / eV,
+stamped from Logic.tBase and the clock phase); Rig.decodeLogic hands them on. Rig.dispatch gives every
+pin change to all 74HC595s (sample, then commit, then pass changed outputs on, so a chain shifts
+together), strips and virtual meters. Servos and buzzers watching an AVR pin still poll the core
+(Meter.update). Each device holds its source (Meter.part, Oled.part, Strip.part, Shift.serPart /
+clkPart / latPart / mrPart).
+74HC595 pins: 0 SER, 1 SRCLK, 2 RCLK, 3..10 Q0..Q7, 11 VCC, 12 GND, 13 OE, 14 MR, 15 QH'. Pins 13..15
+are new; unwired OE = on, unwired MR = no clear. OE and a plain-level MR are read as voltages once per
+slice (Rig.driveShifts); MR from a chip or gate follows its edges.
+Level check: an AVR pin behind series resistors gets a Tap (Rig.addTap / checkTaps). The solver voltage
+at the device pin and the chip pin's duty give the high and low level the pin reaches; below half the
+supply when high, or above it when low, and the device ignores that input (Meter / Strip / Shift .cut).
+OLED: SDA on PC4 and SCL on PC5 of one AVR chip, address 0x3C, horizontal addressing, no level check.
+Strip: 8 WS2812 pixels, no DOUT. Devices draw no current. Pools are growable lists made on demand.
+
+
+6. LIMITS AND KNOWN GAPS (more detail in GAPS.md)
+
+- No fixed limit on chips, parts, depth, nets or solver elements (pin = part * 4096 + pin, 4096
+  pins per chip). Logic is event-driven; the analog solver is sparse LU (dense fallback to 1000).
+- Chip and circuit run in 1 ms slices; a PWM pin is its duty over the slice, not its edges.
+- Devices: no transistor part exists, so nothing is followed through one. Gate and 74HC595 sources
+  are not level-checked behind a resistor. A logic edge is placed in its slice from the clock phase
+  only; two clocks in one slice are not ordered. 74HC595 OE is read once per slice (a PWM on OE dims).
+- AVR core missing: SPI, EEPROM, watchdog, sleep, input capture, ADC auto-trigger; TWI is
+  incomplete. USART assumes 8N1.
+- Bare ATmega: RESET and PB6 / PB7 not usable as GPIO; any wiring change power-cycles it.
+- RAM / ROM are 8 bits wide.
+- Home lists at most 64 projects and 64 examples (MAX_PROJECTS in app/app.oms = ROWS in app/home.oms; also the array sizes in both). More are not shown.
+- Chip faces: only parts placed directly in a chip can show on its face. See-through needs a face made from its circuit. Shape text does not
+  scale or rotate. Deleting a Chip pin shifts later pins on the face. Missing for the Uno art:
+  turning text, text size, filled polygons, two-colour rings, send to back / front.
+- Look-inside is read-only, draws no bus grouping, and shows animated analog parts as boxes.
+- Inspector: top-level parts only; SRAM tab read-only.
+- LEDs, scope and probe do not work on parts or wires inside a chip.
+- Square wires go round parts with simple shapes only (not in look-inside); routes are worked
+  out every frame (cache if big circuits slow down). W (straight wires) is not saved.
+- Safety: the sketch / .asm text in the Code view is not autosaved (only the circuit is), so a crash loses it. Closing the
+  window from the OS (Alt+F4, taskbar) cannot be intercepted: it saves, as before. Recovery of a tab is found only when
+  that tab is opened. A loop already inside a saved file (made by hand) is not detected.
+- Code editor: ASCII only, no mouse cursor, selection, clipboard, undo or highlighting.
+- Android cannot build sketches (copy a .hex to projects/<name>.hex).
+- Gamepads are the project examples/gamepads.omni (chips/gamepads.*), used through Show on face.
+  Keyboard chip: letters, digits, Enter, arrows.
+
+
+7. WHAT NEXT (user to choose)
+
+  1. Fill in the AVR chip: SPI, EEPROM, watchdog, sleep.
+  2. Console: first part DONE as examples/console (chip chips/console.gamecpu.chip, the gamecpu tab of the console project: 4 button inputs with
+     per-loop latches, conditional opcode bits, X/Y registers, screen pins; see examples/console.md).
+     LOOKS DONE (program only, the chip is unchanged): a 5-pixel diamond (dark centre 3, grey arms 2) instead of one dot, four corner
+     marks (shade 1), 13-14 instructions per move, clock 1500 Hz. examples/console.asm is generated by console-tools/program.py
+     (called from gen.py; gen.py now writes the chip only with --chip, because the committed chip differs from what gen.py makes).
+     PLOT draws at the old X,Y and then the adds happen; the argument is step and shade at once (shade = low 2 bits).
+     Checked only on console-tools/sim.py (exact picture after 30 random key holds, never without a dark pixel), NOT yet run in the app.
+     CONSOLE2 (dodge) and CONSOLE3 (chase) ADDED in console2.patch and console3.patch (the second applies on top of the first). Files: examples/console{2,3}.{omni,asm,bin,md},
+     chips/console{2,3}.gamecpu.chip (modified clones of gamecpu; console is untouched). 16-bit program counter, 4-byte instruction (ext, opcode, argument, condition; four ROM
+     lanes at 24576, 0, 8192, 16384 of one .bin), four sprites (player + 3 mobs) with one shared X and Y adder, a SEL register, a hit detector (3x3 boxes touching, mod 64),
+     four flags per mob, a compare-with-constant (EQ) and a flag-and-compare test (FEQ). Level 2 mobs: two walk round a box (one flag of four set = the way they go, so one
+     axis at a time) and one bounces diagonally. Level 3 adds chase comparators (reusing the hit detector's differences) and a flag toggle; its chaser steps one axis at a time every
+     other frame. Hit = JUMP_HIT to a routine that puts the player (and the chaser) back. Built by console-tools/gen2.py + program2.py (shared parts and helpers from gen.py;
+     gen2.py writes a chip only when it is missing or with --chip). The face is sized from the pins only (the first patch drew it round the whole layout, 840x1230).
+     Checked ONLY on console-tools/sim.py, NOT yet run in the app: 2,000 random frames per level (4,000 in all) matched a sprite-level model on the whole 64x64 screen, all registers and flags
+     (118 hits), and the hit detector was swept over 1,815 boundary cases. console-tools/sim.py was rewritten (ordered once, compiled to one function, 16/32-bit blocks, mux);
+     on console it gives the same result as the old model. Untested in the app: speed at 3000 Hz (lower the clock if slow), the look of the faces.
+     Next: a score, more mobs, sound.
+     Next for the console: RULES (user chose "looks first, then rules"): walls, collision, a goal or score. The chip has no compare or
+     conditional jump yet, so rules need new hardware. Also still to do: run it in the app and measure speed; sound, colour, frame timer.
+  3. A transistor part (then devices can follow signals through it), or an OLED on a gate-driven bus.
+  4. DONE: dead M.UNO code removed (kind 0 is left unused in model.oms so numbers do not move;
+     branches, Uno pin helpers and the Uno-only short-circuit warning are gone).
+  5. Faster logic core if hand-built machines get slow.
+
+
+8. ROBOT CAR (yaphe-engine, first step)
+
+New part "Robot car" (M.ROBOT = 46, palette tab 0, last button; src/devices/robot.oms). A two-motor robot in a 1.6 x 1.0 m arena with one box obstacle, drawn
+top-down inside the part (frame.oms) while Run is on. The physics is the yaphe-engine package (github: the user's yaphe-engine repo), added with
+  os pkg add yaphe --path <folder of yaphe-engine>      (src/devices/robot.oms imports "yaphe"; the engine's mod.oms must flatten robotics/RobotSim2D.oms)
+Pins: 0 IN1, 1 IN2, 2 ENA, 3 IN3, 4 IN4, 5 ENB, 6 VM, 7 GND (inputs, left side), 8 ENCA, 9 ENCB (outputs, right side).
+  motor    each channel = (IN_a - IN_b) / 5 V, times EN / 5 V when EN is wired (an unwired EN = full). A PWM pin is its duty over the 1 ms slice, which the solver
+           shows as its average voltage, so PWM on an IN or on EN both give a share of full speed. VM must be above 4 V and GND on ground, or the motors are off.
+  encoders ENCA / ENCB are Norton drivers like the 74HC595 outputs (25 ohm when high, open when low); the level flips on every wheel pulse (20 per turn), so a
+           wheel turning at 4 turns / s gives about 80 pulses / s. Level changes are placed at slice ends (1 ms), not inside the slice.
+  engine   Rig.driveRobots (rig/step.oms, after driveShifts) calls Robot.update once per slice; RobotSim2D.advance runs whole 4 ms engine steps and keeps the rest.
+           A rebuild (any wiring change) makes a fresh robot (rig/wiring.oms). Rig.robotAt is the pool (rig/access.oms).
+DESIGN DECISION (20 December 2026, user): this built-in part breaks section 0 (ready-made things are projects built from basic parts). It is a TEMPORARY
+stand-in. Do not add features to it. The real robot car is a composite chip (chips/robot_car.chip, like uno_board.chip) made from basic physical parts: motor +
+wheel, chassis, wheel encoder, range sensor and a motor driver. That needs ONE physics world built at Run from the physical descriptions of all parts in the
+circuit (parts get an optional physical description in the project file). Design this with the user before coding; yaphe-engine handoff.txt has the same note.
+
+STEP 2 (exposed fields, 20 December 2026, NOT COMPILED): the user's choices were typed names and nested re-exposing.
+  - Part gets phExp (int bits) and exv (float[16]). On a Wheel, bit f of phExp = "field f is offered to the chip this wheel is part of". The author names the
+    PART (Props tab, name button, up to 8 characters, stored in lbl0/lbl1 like a pin name) and an exposed field is called "<part name> <field>", e.g. "left grip".
+    An unnamed part is "wheel3" / "chip3" (its place in the project).
+  - Ch.Library.exposed(hash, &e, 0) (design/chips.oms) builds a chip's list from its file: its own wheels' marked fields in part order, with the placed chips
+    inside it that re-expose entries (bit k of the placed chip's phExp = entry k of THAT chip's list), named "<part name> <inner name>" ("front left grip"). Up to
+    16 entries (M.EXP_MAX); depth limit 8. Each entry has the PH_* field (unit and sign rule) and the value it holds when a copy sets nothing.
+  - A placed chip keeps its own value per entry in exv[k] (0 = not set), so two copies of one car can differ. Props on a selected placed chip lists the entries.
+  - Saved in the part's 11th element: a Wheel [mass, offset x, offset y, radius, grip, drive, exposed bits]; a placed chip [exposed bits, value of entry 0, 1, ...].
+    Chip files use the same format, so Make chip carries the marks. Overrides are BY POSITION in the list: if the author later exposes or un-exposes a field,
+    entries move and copies already placed keep their numbers at the old positions. Checked first in the app: not yet.
+  - Not done: values of exposed fields are not read by anything yet (no world, no assembler); chip aggregates (total mass, wheel count); other physical roles.
+
+STEP 1 OF THE PHYSICS DESIGN IS WRITTEN (20 December 2026, compiled by the user):
+  - New part "Wheel" (M.WHEEL = 47, palette tab 0 after Robot car; pins M+ and M-). It has NO electrical or physical behaviour yet; it only carries fields.
+  - Part (design/model.oms) gets six scalar physical fields phMass, phOx, phOy, phRad, phGrip, phDrive, each 0 = "use the default for the kind"
+    (M.physDefault: wheel 0.05 kg, 0 m, 0 m, 0.02 m, 6 N, 1 N, the numbers robot.oms uses). Field names and units: M.physName / M.physUnit; M.isPhysical(kind).
+  - Saved as an optional 11th element of a part's array (an array of the six numbers), written only when a field was changed; the 10th element (see) is
+    then always written. Files with such parts do not load in older builds (the part is dropped and wire indexes shift, as with see-through).
+  - Inspector (I) gets a third tab, Props (board/props.oms): the selected wheel's fields as clickable values (type, Enter; 0 or the "def" button puts the default
+    back; mass, radius, grip and drive cannot be negative, offsets can). Undo covers it.
+  - Not done: layers (sub-project value, placed copy), exposed fields on chips, aggregates for a chip, the other roles (chassis, encoder, range sensor), the world tab.
+  - Check first: the app starts, a Wheel can be placed, wired and saved/reloaded with a changed value, and old projects still load.
+
+DESIGN (cerqts side; the same text is in yaphe-engine handoff.txt): PHYSICS PARTS, WORLDS AND RUN (agreed with the user 20 December 2026; nothing built yet)
+Run follows the active tab. Running a circuit tab runs that circuit alone. Running a WORLD tab runs every circuit placed in it plus the physics (two cars in one
+world = two circuits and one world, all running). A project with several world tabs runs only the active one.
+World tab: a new kind of sub-project, created with the + button like any other. It holds boxes and circles drawn with the same shape tools as Draw (real mm
+sizes, a "solid" flag), and placed chips and boards (each with a position and angle in the world). Chips and boards can NOT contain a world (reuse the loop
+guard). The world type (top-down, side-on, 3D) sets gravity and floor friction: they are different physics, not cameras. A world tab has its own Reset (every
+body back to where it started, no rewiring).
+Physical fields on every part, all with defaults: shape, size, mass (default from size and density, overridable), pose relative to its chassis, and role fields
+(wheel radius and grip, sensor range and ray angle, motor limits). Values layer: part-kind default -> the sub-project that uses the part -> the placed copy in a
+world. Anything left alone falls through.
+EXPOSED FIELDS from the start (user's choice, not path overrides): the author of a chip marks which physical fields are exposed, like a chip pin, and only those
+appear on a placed copy, where a world can change them. Nothing is addressed by a path through the chip, so renaming an inner part cannot break an override.
+Properties panel on the right (probably a Properties tab in the inspector, which already has CPU and SRAM tabs): a plain part shows its fields; a chip shows
+read-only aggregates (total mass, size, centre of mass, wheel and sensor counts), lists its children and shows its exposed fields for editing.
+Engine side: nothing new is needed for this; World2D already has bodies, wheels, joints, encoders and raycast, and the cerqts adapter builds ONE world from the
+placed chips' descriptions. RobotSim2D stays as a convenience.
+BIGGEST RISK: two cars need two independent circuits. In cerqts today "the chip" is the first ATmega, devices read the first chip only and AVR chips are capped
+at four, with per-slot arrays shared. Each placed car needs its own sketch, pins, state and analog network. Plan the rig for this from the start, even if the
+first world runs one car.
+SUGGESTED FIRST STEP: the physical fields and the Properties tab on ONE part (a wheel), with no world yet, so the field names settle before the world tab
+depends on them. Then: exposed fields; the world tab with shapes; placing a chip; running one car; the rig change for several.
+
+Not yet: range sensor, a way to edit the arena, resetting the robot without changing the wiring, sound of motors, VM current draw (the motors draw no current).
+
+REMOTE CAR EXAMPLE (NOT COMPILED): examples/remote_car.omni plus sub-tabs remote_car.car.chip, remote_car.remote.chip and
+remote_car.arena.world; copyExample copies the sub-tabs into chips/. Open the arena tab, Run, drive with the arrows.
+Arrows pan the workspace in the arrow's direction when not running.
+
+VIEWS (NOT COMPILED): a tab is fitted (parts and drawn shapes) when first opened in a session; App.keepView / useView
+remember pan and zoom per tab and across the Code view until the project is closed. Cause of the Code -> Circuit reset not found.
+
+FOUR WHEELS (NOT COMPILED): remote_car.car.chip has four wheels at (+-0.04, +-0.055), grip 0.12 N, drive 0.4 N (skid steer: with the
+default 6 N grip it cannot turn). car.oms gives every wheel rolling resistance 2 * drive, so the car stops when released and tops out
+near 0.25 m/s. Numbers checked only on a Python copy of stepWheels, without collisions.
+
+ARENA INSPECT (NOT COMPILED): board/inset.oms. In an arena: list of placed chips (Solid / See / Inside), floating look-inside window
+(move, resize, fold, close, Back, Swap with the arena), and the car's chip is drawn riding the car. Nested chips: click them in the
+window. A chip with no pins gets a box face (chips.oms boxFace) so it can be seen through. The swapped small arena assumes the default arena size.
+
+WHEELS DRIVE A BODY (23 December 2026, NOT COMPILED): src/devices/car.oms. On Run every Wheel in the flattened circuit is put on one
+top-down body (0.14 x 0.10 m) in a fixed arena; drive = (M+ - M-) / 5 V. Example: examples/car.omni. Not done: max speed field (fixed
+0.5 m/s), body shape from the outline, exposed values on placed chips, world tab, several cars.

@@ -52,7 +52,7 @@
             if (!win.mousePressed()) { this.typeInput(win); return; }
             this.typing = TYPE_NONE;                                 // a click cancels, then acts as usual
         }
-        if (win.mousePressed() && mx > LEFT_W && my > TOP_H && !this.uiMouse) {
+        if (win.mousePressed() && (this.view3d || (mx > LEFT_W && my > TOP_H)) && !this.uiMouse) {
             this.busClick = win.ctrlDown();
             let taken: bool = false;
             if (this.drawMode && !this.probeMode) { taken = this.artPress(mx, my); }
@@ -163,6 +163,7 @@
             this.reset(); this.probeMode = false;
         }
         if (this.hit(win, 32)) { this.toggle(); }
+        if (this.hit(win, 257) && this.sel < 0 && this.selWire < 0) { this.toggle(); }   // Enter, when there is nothing to edit
         if (this.hit(win, 75)) { this.togglePause(); }                  // K: pause
         if (this.hit(win, 78)) { this.step(false); }                    // N: next instruction
         if (this.hit(win, 77)) { this.step(true); }                     // M: next clock edge

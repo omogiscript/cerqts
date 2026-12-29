@@ -106,6 +106,7 @@ struct Scene {
     x0: float; y0: float; bw: float; bh: float;      // what the textures cover, in board units
     scale: float;                                    // texture pixels per board unit
     yaw: float; pitch: float; dist: float; lastX: float; lastY: float;
+    hitX: float; hitY: float;                        // board point under the mouse
 
     // once per window
     init(win: C.Win*) => void {
@@ -131,6 +132,8 @@ struct Scene {
         C.matRotateX(this.flat, -1.5707963);
         this.yaw = 0.0; this.pitch = 0.9; this.dist = 8.0;
         this.lastX = 0.0; this.lastY = 0.0;
+        this.hitX = 0.0; this.hitY = 0.0;
+        C.matIdentity(this.orbit);
         this.ready = true;
     }
 
@@ -268,6 +271,27 @@ struct Scene {
         this.p3.drawText(&this.meshes[at], this.model, color, this.pen);
     }
 
+    // the board point under the mouse: a ray from the camera (fov 50, as in frame()) to just above the board.
+    // Keeps the last point when the ray misses, so a dragged part does not jump.
+    aim(win: C.Win*) => void {
+        let w: float = win.width() as float; let h: float = win.height() as float;
+        if (w <= 0.0 || h <= 0.0) return;
+        let t: float = 0.4663077;                    // tan(25 degrees)
+        let dx: float = (win.mx / w * 2.0 - 1.0) * t * (w / h);
+        let dy: float = (1.0 - win.my / h * 2.0) * t;
+        // turn the ray back into the board's frame (orbit is a rotation: inverse = transpose)
+        let o: float[3]; let d: float[3];
+        for (i in 0..<3) {
+            o[i] = this.orbit[i * 4 + 2] * this.dist;
+            d[i] = this.orbit[i * 4] * dx + this.orbit[i * 4 + 1] * dy - this.orbit[i * 4 + 2];
+        }
+        if (d[1] > -0.0001 && d[1] < 0.0001) return;
+        let s: float = (6.0 * this.k - o[1]) / d[1];
+        if (s <= 0.0) return;
+        this.hitX = (o[0] + d[0] * s) / this.k + this.cx;
+        this.hitY = (o[2] + d[2] * s) / this.k + this.cz;
+    }
+
     // draws the canvas into the two textures
     paint(win: C.Win*, board: B.Board*, rides: int) => void {
         let tw: int = (this.bw * this.scale) as int;
@@ -278,6 +302,14 @@ struct Scene {
             board.artDraw(this.pen);
             board.drawWires(this.pen);
             board.drawCar(win, this.pen);
+            for (i in 0..<(board.parts.len as int)) {            // what is selected
+                if (i != board.sel && !board.marked(i)) continue;
+                let hw: float = board.halfW(i) + 8.0; let hh: float = board.halfH(i) + 8.0;
+                this.pen.strokeRoundRect(board.sx(board.parts.data[i].x) - hw, board.sy(board.parts.data[i].y) - hh, hw * 2.0, hh * 2.0, 6.0, 4.0, 0x4B7BF2FF);
+            }
+            if (board.wireFrom >= 0) {                           // the wire being drawn
+                this.pen.line(board.pinX(board.wireFrom, false), board.pinX(board.wireFrom, true), board.sx(this.hitX), board.sy(this.hitY), 3.0, 0xFFFFFFCC);
+            }
             let n: int = board.parts.len as int;
             for (i in 0..<n) {
                 let pins: int = board.pinCount(i);
@@ -806,9 +838,20 @@ struct Scene {
         }
     }
 
+    // the 3D tools of the view wheel: Fit, Top, Turn, zoom in, zoom out
+    tool(k: int) => void {
+        if (k == 0) { this.yaw = 0.0; this.pitch = 0.9; this.dist = 8.0; }
+        if (k == 1) { this.yaw = 0.0; this.pitch = 1.5707963; }
+        if (k == 2) { this.yaw = this.yaw + 0.7853982; }
+        if (k == 3) { this.dist = this.dist * 0.8; }
+        if (k == 4) { this.dist = this.dist * 1.25; }
+    }
+
     // drag to turn, scroll to zoom, then draw. busy: the mouse is over the Ui
     frame(win: C.Win*, board: B.Board*, busy: bool) => void {
-        if (!busy && win.mouseDown() && !win.mousePressed()) {
+        // turn: left drag that started on empty board, or right drag
+        let turning: bool = (board.panning && win.mouseDown() && !win.mousePressed()) || (win.rightDown() && !win.rightPressed());
+        if (!busy && turning) {
             this.yaw = this.yaw + (win.mx - this.lastX) * 0.01;
             this.pitch = this.pitch + (win.my - this.lastY) * 0.01;
         }

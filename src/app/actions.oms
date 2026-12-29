@@ -20,7 +20,7 @@
         v.outBad = false;
         for (let r: int = 0; r < Wk.OUT_ROWS; r = r + 1) { v.outLine[r] = ""; }
 
-        if (v.mode == Wk.MODE_CIRCUIT) {
+        if (v.mode == Wk.MODE_CIRCUIT || v.mode == Wk.MODE_3D) {
             let n: int = 0;
             while (this.current[n] != 0 as char) { n = n + 1; }
             for (let c: int = 0; c < this.board.lib.count; c = c + 1) {
@@ -169,14 +169,17 @@
         }
         else if (act == Wk.W_CODE) { this.threeD = false; this.openCode(); }
         else if (act == Wk.W_3D) {
-            this.board.sel = -1;
             this.scene.init(win);
             this.scene.load(&this.board);
             this.threeD = true;
         }
         else if (act == Wk.W_2D) { this.threeD = false; }
+        else if (act == Wk.W_VIEW3D) { this.scene.tool(this.work.pick); }
         else if (act == Wk.W_MAKE) { this.board.askChip(&this.doc as char*); }
-        else if (act == Wk.W_TAB) { this.tabAct(this.work.pick); }
+        else if (act == Wk.W_TAB) {
+            this.tabAct(this.work.pick);
+            if (this.threeD) { this.scene.load(&this.board); }
+        }
         else if (act == Wk.W_SAVE) {
             let ok: bool = this.save();
             if (this.coding) { ok = this.editor.save(this.src()) && ok; }

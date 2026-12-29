@@ -97,18 +97,28 @@ struct App {
         }
         // canvas first; the leave question takes over the window, so nothing under it reacts
         if (this.leaving == 0) {
-            if (this.threeD) { this.board.simulate(win); this.scene.frame(win, &this.board, this.work.wantsMouse()); }
+            if (this.threeD) {
+                this.scene.aim(win);
+                this.board.view3dInput(win, this.scene.hitX, this.scene.hitY);
+                this.board.simulate(win);
+                this.scene.frame(win, &this.board, this.work.wantsMouse());
+                this.board.view3d = true; this.board.panels(win, pen); this.board.view3d = false;   // same warnings, serial, scope
+            }
             else if (this.coding) { this.code(win, pen); }
             else { this.board.frame(win, pen); }
-            if (!this.coding && !this.threeD && !this.board.insideOpen && this.board.newTab) { this.addTab(); }
+            if (!this.coding && !this.board.insideOpen && this.board.newTab) {
+                this.addTab();
+                if (this.threeD) { this.scene.load(&this.board); }
+            }
+            if (this.board.insideOpen) { this.threeD = false; }        // "Look inside" is a 2D view
         }
         // then the Ui on top
         let v: Wk.View;
         this.fillView(&v);
         let act: int = this.work.run(win, &v, &this.board);
         this.board.uiMouse = this.work.wantsMouse();         // read by the board on the next frame
-        if (!this.threeD) this.work.overlay(win, pen, &v, &this.board);        // CPU / SRAM text inside the inspector panel
-        if (!this.coding && !this.threeD && this.leaving == 0) { this.board.paletteTip(win, pen, this.work.hoverKind, this.work.hoverChip); }
+        this.work.overlay(win, pen, &v, &this.board);        // CPU / SRAM text inside the inspector panel
+        if (!this.coding && this.leaving == 0) { this.board.paletteTip(win, pen, this.work.hoverKind, this.work.hoverChip); }
         this.doAct(act, win);
         if (this.leaving == 0) {
             this.autosave();

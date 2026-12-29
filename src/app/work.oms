@@ -28,6 +28,8 @@ const MODE_CODE: int = 2;           // the Code view
 const MODE_3D: int = 9;
 const W_3D: int = 20;
 const W_2D: int = 21;
+const W_VIEW3D: int = 22;          // a tool of the 3D wheel; see Work.pick
+const WHEEL_N: int = 5;            // tools around the 2D / 3D toggle
 const W_NONE: int = 0;
 const W_HOME: int = 1;              // "< Home" or "< Circuit"
 const W_CODE: int = 2;
@@ -52,7 +54,6 @@ const V_BACK: int = 2;
 const V_RUN: int = 3;
 const V_UNDO: int = 4;
 const V_REDO: int = 5;
-const V_PROBE: int = 6;
 const V_HELP: int = 7;
 const V_PAUSE: int = 8;
 const V_STEP: int = 9;
@@ -158,17 +159,19 @@ struct Work {
     hoverChip: int = -1;             // palette chip under the mouse, else -1
     // title bar content
     home: UI.Node*; name: UI.Node*; unsaved: UI.Node*; back: UI.Node*;
-    run: UI.Node*; undo: UI.Node*; redo: UI.Node*; probe: UI.Node*; help: UI.Node*;
+    run: UI.Node*; undo: UI.Node*; redo: UI.Node*; help: UI.Node*;
     pause: UI.Node*; step: UI.Node*; clock: UI.Node*;
     gap: UI.Node*; info: UI.Node*; note: UI.Node*; reload: UI.Node*; editor: UI.Node*; build: UI.Node*;
     // Code view: file list (left) and build output (bottom)
     files: UI.Node*; fileBtn: UI.Node*[24]; out: UI.Node*; outL: UI.Node*[8];
     // mode tabs in the title bar (bCode is the Code tab)
     tCirc: UI.Node*; gapL: UI.Node*;
-    t3d: UI.Node*;
-    s3d: int = 0;
+    // view wheel, bottom right: the 2D / 3D toggle and the tools of the view that is showing
+    hub: UI.Node*; wheel: UI.Node*[5];
+    sWheel: int = 0;                 // 1 = 2D tools, 2 = 3D tools, 3 = hidden
+    sWheelOn: int = 0 - 1;           // which tools are highlighted, one bit each
     // viewport toolbar: the tab strip on the left, the tools on the right
-    vbar: UI.Node*; row2: UI.Node*; bCode: UI.Node*; bMake: UI.Node*; bDraw: UI.Node*; bInspect: UI.Node*;
+    vbar: UI.Node*; row2: UI.Node*; bCode: UI.Node*; bMake: UI.Node*;
     // tab strip
     tabRow: UI.Node*; tMain: UI.Node*; tabs: UI.Node*[16]; tPlus: UI.Node*; tArena: UI.Node*; tSide: UI.Node*;
     // left dock: the Add button and the recent parts
@@ -206,7 +209,7 @@ struct Work {
     // what the nodes show now (0 = not set yet)
     shown: int[240];
     sMode: int = 0;
-    sHome: int = 0; sRun: int = 0; sProbe: int = 0; sPause: int = 0; sInfoBad: int = 0; sMainOn: int = 0;
+    sHome: int = 0; sRun: int = 0; sPause: int = 0; sInfoBad: int = 0; sMainOn: int = 0;
     sTabOn: int[16];
     sName: char[48];
     sInfo: char[64];
@@ -301,8 +304,6 @@ struct Work {
         this.gapL = c.spacer(1.0);
         this.tCirc = this.btn(c, "Circuit", "mtabon");
         this.bCode = this.btn(c, "Code", "mtab");
-        this.t3d = this.btn(c, "3D", "mtab");
-        this.s3d = 0;
         this.gap = c.spacer(1.0);
         this.info = c.label("");
         this.info.setAttr("class", "warn");
@@ -313,7 +314,6 @@ struct Work {
         this.build = this.btn(c, "Build", "tbb accent");
         this.undo = this.iconBtn(c, "M6 3 3 6l3 3M3 6h6a4 4 0 0 1 0 8H7");
         this.redo = this.iconBtn(c, "M10 3l3 3-3 3M13 6H7a4 4 0 0 0 0 8h2");
-        this.probe = this.btn(c, "Probe", "tbb");
         this.help = this.btn(c, "Help", "tbb");
         this.pause = this.btn(c, "Pause", "tbb");
         this.step = this.iconBtn(c, "M4 3l6 5-6 5zM12.5 3v10");
@@ -340,8 +340,6 @@ struct Work {
         this.row2 = this.vbar.row();
         this.row2.gap = 8.0;
         this.bMake = this.btn(this.row2, "Combine", "btn");
-        this.bDraw = this.btn(this.row2, "Draw", "btn");
-        this.bInspect = this.btn(this.row2, "Inspect", "btn");
 
         // left dock (fixed): the Add button and the parts added most recently
         this.pal = root.column();
@@ -357,6 +355,15 @@ struct Work {
             this.recent[r].setStyle("display: none;");
             this.shown[V_REC0 + r] = 2;
         }
+
+        // view wheel: the toggle in the corner, the tools on a quarter circle around it
+        this.hub = this.btn(root, "3D", "hub");
+        this.hub.setStyle("display: none;");
+        for (let k: int = 0; k < WHEEL_N; k = k + 1) {
+            this.wheel[k] = this.btn(root, "", "whl");
+            this.wheel[k].setStyle("display: none;");
+        }
+        this.sWheel = 3; this.sWheelOn = 0 - 1;
 
         // Add part dialog, like Godot's Create New Node: search, a straight row of category tabs, the list, a description
         this.dAdd = root.dialog();
@@ -468,7 +475,7 @@ struct Work {
         this.sOutBad = 0;
         this.sName[0] = 0 as char; this.sInfo[0] = 0 as char; this.sNote[0] = 0 as char; this.sBuild[0] = 0 as char;
         for (let k: int = 0; k < TABS; k = k + 1) { this.sTab[k * TAB_LEN] = 0 as char; this.sTabOn[k] = 0; }
-        this.sHome = 0; this.sRun = 0; this.sProbe = 0; this.sPause = 0; this.sInfoBad = 0; this.sMainOn = 0;
+        this.sHome = 0; this.sRun = 0; this.sPause = 0; this.sInfoBad = 0; this.sMainOn = 0;
         this.sCat = -1; this.sHelpTopic = -1; this.sHelpKind = -2;
         for (let i: int = 0; i < PAL_MAX; i = i + 1) { this.sPal[i * PAL_LEN] = 0 as char; this.sPalOn[i] = 0; }
         for (let r: int = 0; r < REC_MAX; r = r + 1) { this.sRec[r * PAL_LEN] = 0 as char; }
@@ -483,7 +490,7 @@ struct Work {
     // push the state into the nodes, only where it changed
     sync(v: View*, b: B.Board*) => void {
         this.syncPanels(v, b);
-        let circuit: bool = v.mode == MODE_CIRCUIT;
+        let circuit: bool = v.mode == MODE_CIRCUIT || v.mode == MODE_3D;   // one workspace, two views
         let inside: bool = v.mode == MODE_INSIDE;
         let code: bool = v.mode == MODE_CODE;
         let three: bool = v.mode == MODE_3D;
@@ -503,13 +510,8 @@ struct Work {
             this.sMode = md;
             if (code) { this.tCirc.setAttr("class", "mtab"); this.bCode.setAttr("class", "mtabon"); }
             else { this.tCirc.setAttr("class", "mtabon"); this.bCode.setAttr("class", "mtab"); }
-            if (three) { this.tCirc.setAttr("class", "mtab"); this.t3d.setAttr("class", "mtabon"); }
-            else { this.t3d.setAttr("class", "mtab"); }
         }
         this.vis(V_MODES, this.tCirc, circuit || code || three);
-        let want3: int = 2;                         // 1 = shown, 2 = hidden
-        if (circuit || three) { want3 = 1; }
-        if (want3 != this.s3d) { this.s3d = want3; if (want3 == 1) { this.t3d.setStyle(""); } else { this.t3d.setStyle("display: none;"); } }
         this.vis(V_CODE, this.bCode, (circuit || code || three) && !v.onSub);
         this.vis(V_HOMEB, this.home, !code);
         this.text(this.name, &this.sName as char*, 48, v.name);
@@ -520,7 +522,6 @@ struct Work {
         this.vis(V_RUN, this.run, circuit || inside || three);
         this.vis(V_UNDO, this.undo, circuit);
         this.vis(V_REDO, this.redo, circuit);
-        this.vis(V_PROBE, this.probe, circuit);
         this.vis(V_HELP, this.help, circuit);
         this.vis(V_PAUSE, this.pause, (circuit || inside || three) && on);
         this.vis(V_STEP, this.step, (circuit || inside || three) && on);
@@ -533,18 +534,14 @@ struct Work {
             if (on) { this.run.setText("Stop"); this.run.setAttr("class", "tbb stop"); }
             else { this.run.setText("Run"); this.run.setAttr("class", "tbb run"); }
         }
-        let ps: int = 1;
-        if (b.probeMode) { ps = 2; }
-        if (this.sProbe != ps) {
-            this.sProbe = ps;
-            if (b.probeMode) { this.probe.setText("Pick a pin"); } else { this.probe.setText("Probe"); }
-        }
         let pz: int = 1;
         if (b.rig.paused) { pz = 2; }
         if (this.sPause != pz) {
             this.sPause = pz;
             if (b.rig.paused) { this.pause.setText("Resume"); } else { this.pause.setText("Pause"); }
         }
+
+        this.syncWheel(circuit, three, b);
 
         // Code view tools
         let hasInfo: bool = code && v.info[0] != 0 as char;
@@ -716,6 +713,73 @@ struct Work {
         }
     }
 
+    // the 2D tools: Fit, Draw, Probe, Info (inspector), Snap
+    wheel2d(k: int, win: C.Win*, b: B.Board*) => void {
+        if (k == 0) { b.fit(win); }
+        if (k == 1) { b.toggleDraw(); }
+        if (k == 2) { b.probeMode = !b.probeMode; }
+        if (k == 3) { b.inspecting = !b.inspecting; }
+        if (k == 4) {
+            b.freeDraw = !b.freeDraw;
+            b.note = "Snap on";
+            if (b.freeDraw) { b.note = "Snap off"; }
+        }
+    }
+
+    // fixed position of wheel tool k: a quarter circle from "left of the toggle" to "above it"
+    wheelStyle(k: int) => char* {
+        let s: char* = "position: fixed; right: 156px; bottom: 22px;";
+        if (k == 1) { s = "position: fixed; right: 146px; bottom: 72px;"; }
+        if (k == 2) { s = "position: fixed; right: 114px; bottom: 114px;"; }
+        if (k == 3) { s = "position: fixed; right: 72px; bottom: 146px;"; }
+        if (k == 4) { s = "position: fixed; right: 22px; bottom: 156px;"; }
+        return s;
+    }
+
+    wheelLabel(three: bool, k: int) => char* {
+        let s: char* = "Fit";
+        if (k == 1) { s = "Draw"; if (three) { s = "Top"; } }
+        if (k == 2) { s = "Probe"; if (three) { s = "Turn"; } }
+        if (k == 3) { s = "Info"; if (three) { s = "+"; } }
+        if (k == 4) { s = "Snap"; if (three) { s = "-"; } }
+        return s;
+    }
+
+    syncWheel(circuit: bool, three: bool, b: B.Board*) => void {
+        let want: int = 3;
+        if (circuit) { want = 1; }
+        if (three) { want = 2; }
+        if (want != this.sWheel) {
+            this.sWheel = want;
+            this.sWheelOn = 0 - 1;
+            if (want == 3) { this.hub.setStyle("display: none;"); }
+            else {
+                this.hub.setStyle("position: fixed; right: 14px; bottom: 14px;");
+                if (three) { this.hub.setText("2D"); } else { this.hub.setText("3D"); }
+            }
+            for (let k: int = 0; k < WHEEL_N; k = k + 1) {
+                if (want == 3) { this.wheel[k].setStyle("display: none;"); }
+                else {
+                    this.wheel[k].setStyle(this.wheelStyle(k));
+                    this.wheel[k].setText(this.wheelLabel(three, k));
+                }
+            }
+        }
+        let on: int = 0;
+        if (circuit && !three) {
+            if (b.drawMode) { on = on | 2; }
+            if (b.probeMode) { on = on | 4; }
+            if (b.inspecting) { on = on | 8; }
+            if (!b.freeDraw) { on = on | 16; }
+        }
+        if (on != this.sWheelOn) {
+            this.sWheelOn = on;
+            for (let k: int = 0; k < WHEEL_N; k = k + 1) {
+                if ((on & (1 << k)) != 0) { this.wheel[k].setAttr("class", "whl on"); } else { this.wheel[k].setAttr("class", "whl"); }
+            }
+        }
+    }
+
     // one frame of the Ui, on top of what is already drawn. Does the board-level buttons itself and returns an app-level
     // request (W_*), W_NONE when there is none.
     run(win: C.Win*, v: View*, b: B.Board*) => int {
@@ -736,18 +800,22 @@ struct Work {
         if (this.run.pressed) { b.toggle(); }
         if (this.undo.pressed) { b.undo(); }
         if (this.redo.pressed) { b.redo(); }
-        if (this.probe.pressed) { b.probeMode = !b.probeMode; }
         if (this.help.pressed) { if (b.helpOpen) { b.helpOpen = false; } else { b.openHelp(); } }
         if (this.pause.pressed) { b.togglePause(); }
         if (this.step.pressed) { b.step(false); }
         if (this.clock.pressed) { b.step(true); }
         if (this.bCode.pressed && (v.mode == MODE_CIRCUIT || v.mode == MODE_3D)) { act = W_CODE; }
-        if (this.t3d.pressed && v.mode == MODE_CIRCUIT) { act = W_3D; }
+        if (this.hub.pressed && v.mode == MODE_CIRCUIT) { act = W_3D; }
+        if (this.hub.pressed && v.mode == MODE_3D) { act = W_2D; }
+        for (let k: int = 0; k < WHEEL_N; k = k + 1) {
+            if (this.wheel[k].pressed) {
+                if (v.mode == MODE_3D) { act = W_VIEW3D; this.pick = k; }
+                else if (v.mode == MODE_CIRCUIT) { this.wheel2d(k, win, b); }
+            }
+        }
         if (this.tCirc.pressed && v.mode == MODE_3D) { act = W_2D; }
         if (this.tCirc.pressed && v.mode == MODE_CODE) { act = W_HOME; }          // in the Code view W_HOME goes back to the circuit
         if (this.bMake.pressed) { act = W_MAKE; }
-        if (this.bDraw.pressed) { b.toggleDraw(); }
-        if (this.bInspect.pressed) { b.inspecting = !b.inspecting; }
         if (this.reload.pressed) { act = W_RELOAD; }
         if (this.editor.pressed) { act = W_EDITOR; }
         if (this.build.pressed) { act = W_BUILD; }
@@ -792,7 +860,7 @@ struct Work {
         // the palette button under the mouse, for the tip the app draws on top
         this.hoverKind = -1;
         this.hoverChip = -1;
-        if (v.mode == MODE_CIRCUIT && !b.drawMode && !this.ui.modalOpen()) {
+        if ((v.mode == MODE_CIRCUIT || v.mode == MODE_3D) && !b.drawMode && !this.ui.modalOpen()) {
             for (let r: int = 0; r < this.recN; r = r + 1) {
                 if (this.recent[r].hover) { this.hoverKind = this.recKind[r]; }
             }

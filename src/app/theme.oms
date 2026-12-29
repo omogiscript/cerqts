@@ -81,7 +81,7 @@ function apply(ui: UI.Ui*) => void {
     ui.addCss(".rec { margin: 8px 0px 0px 2px; }");
 
         // inspector, draw palette and the pills (app/work_panels.oms)
-    ui.addCss(".insp { position: fixed; top: 96px; right: 8px; bottom: 120px; width: 320px; background-color: #12141C; border: 1px solid #2A2F40; border-radius: 8px; padding: 8px; box-sizing: border-box; overflow: hidden; }");
+    ui.addCss(".insp { position: fixed; top: 96px; right: 8px; bottom: 212px; width: 320px; background-color: #12141C; border: 1px solid #2A2F40; border-radius: 8px; padding: 8px; box-sizing: border-box; overflow: hidden; }");
     ui.addCss(".ihead { align-items: center; flex-shrink: 0; }");
     ui.addCss(".ititle { color: #E8ECF8; white-space: nowrap; }");
     ui.addCss(".ibar { align-items: center; flex-shrink: 0; margin: 6px 0px 0px 0px; }");
@@ -106,6 +106,14 @@ function apply(ui: UI.Ui*) => void {
     ui.addCss(".pill:hover { background-color: #4B7BF2; }");
     ui.addCss(".pillq { width: 24px; padding: 0px; }");
     ui.addCss(".sbtn.on { background-color: #3563D9; }");
+
+    // the view wheel, bottom right (app/work.oms)
+    ui.addCss(".whl, .hub { box-sizing: border-box; padding: 0px; text-align: center; color: #E8ECF8; border: 1px solid #343A52; box-shadow: 0px 4px 12px #00000080; }");
+    ui.addCss(".whl { width: 48px; height: 48px; line-height: 46px; border-radius: 24px; background-color: #1E2230; }");
+    ui.addCss(".hub { width: 64px; height: 64px; line-height: 62px; border-radius: 32px; background-color: #3563D9; font-weight: bold; }");
+    ui.addCss(".whl:hover { background-color: #2B3148; }");
+    ui.addCss(".hub:hover { background-color: #4B7BF2; }");
+    ui.addCss(".whl.on { background-color: #3563D9; }");
 
     // polish: same look as oms browser. Later rules win.
     ui.addCss(".tb { border-bottom: 1px solid #2A2F40; }");

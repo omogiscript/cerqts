@@ -140,7 +140,7 @@
 
     // inspector: shown while Inspect is on, in the circuit view, with no dialog open (a dialog would lie under the canvas text)
     syncInspector(v: View*, b: B.Board*) => void {
-        let on: bool = v.mode == MODE_CIRCUIT && b.inspecting && !b.helpOpen && !b.askMake && v.leaving == 0;
+        let on: bool = (v.mode == MODE_CIRCUIT || v.mode == MODE_3D) && b.inspecting && !b.helpOpen && !b.askMake && v.leaving == 0;
         this.insOn = on;
         this.visRow(V_INS, this.ins, "display: flex; flex-direction: column;", on);
         if (!on) { return; }
@@ -254,7 +254,7 @@
 
     // draw mode palette: shown in the circuit view while drawing
     syncDraw(v: View*, b: B.Board*) => void {
-        let on: bool = v.mode == MODE_CIRCUIT && b.drawMode;
+        let on: bool = (v.mode == MODE_CIRCUIT || v.mode == MODE_3D) && b.drawMode;
         this.visRow(V_DPAL, this.dpal, "display: flex; flex-direction: column;", on);
         if (!on) { return; }
         if (this.sTool != b.artTool) {
@@ -379,7 +379,7 @@
 
     // canvas drawn after the Ui frame, into the inspector's body rectangle. Call it after run()
     overlay(win: C.Win*, pen: C.Pen2D*, v: View*, b: B.Board*) => void {
-        if (!this.live || !this.insOn || v.mode != MODE_CIRCUIT || this.ui.modalOpen() || this.insTab == 2) { return; }
+        if (!this.live || !this.insOn || (v.mode != MODE_CIRCUIT && v.mode != MODE_3D) || this.ui.modalOpen() || this.insTab == 2) { return; }
         let x: float = this.iBody.box.x;
         let y: float = this.iBody.box.y + 4.0;
         let limit: float = this.iBody.box.y + this.iBody.box.h;

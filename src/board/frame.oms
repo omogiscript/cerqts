@@ -12,6 +12,20 @@
         this.rig.tick(dt, &this.flat, &this.flatW);
     }
 
+    // the 3D view's input: the same input() as 2D, with the mouse given as the board point it is over.
+    // Clicking, buttons, dragging, wiring and keys therefore behave the same in both views.
+    view3dInput(win: C.Win*, bx: float, by: float) => void {
+        let mx: float = win.mx; let my: float = win.my;
+        let px: float = this.panX; let py: float = this.panY; let z: float = this.zoom;
+        win.mx = bx; win.my = by;
+        this.panX = 0.0; this.panY = 0.0; this.zoom = 1.0;
+        this.view3d = true;
+        this.input(win);
+        this.view3d = false;
+        this.panX = px; this.panY = py; this.zoom = z;
+        win.mx = mx; win.my = my;
+    }
+
     // ---- the canvas itself, also drawn onto the board of the 3D view ----
     // moves chips that ride on a moving body to where the body is; ridesRestore() puts the saved positions back
     ridesApply(homeX: float*, homeY: float*) => int {
