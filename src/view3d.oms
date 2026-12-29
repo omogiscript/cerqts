@@ -1,0 +1,28 @@
+// src/view3d.oms -- read-only 3D view of a saved circuit.
+//   oms --execute src\view3d.oms [project.omni]      drag to turn, scroll to zoom
+module C = import "standard/1/Canvas.oms";
+module Io = import "standard/1/c/console.oms";
+module B = import "board/board.oms";
+module S = import "view3d_scene.oms";
+
+function main(argc: int, argv: char**) => int {
+    let path: char* = "examples/blink.omni";
+    if (argc > 1) path = argv[1];
+    let board: B.Board;
+    if (!board.load(path)) { Io.printf("could not load %s\n", path); return 1; }
+
+    let app: C.Canvas;
+    if (!app.init()) return 1;
+    let win: C.Win* = app.createWindow("cerqts 3D", 1000, 700);
+    if (win == nullptr) return 2;
+    let scene: S.Scene;
+    scene.ready = false;
+    scene.init(win);
+    scene.load(&board);
+    while (app.frame()) {
+        scene.frame(win, &board, false);
+        app.present();
+    }
+    app.quit();
+    return 0;
+}

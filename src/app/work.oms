@@ -25,6 +25,9 @@ const MODE_INSIDE: int = 1;         // looking inside a placed chip
 const MODE_CODE: int = 2;           // the Code view
 
 // what run() reports; board-level buttons (Run, Undo, ...) are done by Work itself
+const MODE_3D: int = 9;
+const W_3D: int = 20;
+const W_2D: int = 21;
 const W_NONE: int = 0;
 const W_HOME: int = 1;              // "< Home" or "< Circuit"
 const W_CODE: int = 2;
@@ -162,6 +165,8 @@ struct Work {
     files: UI.Node*; fileBtn: UI.Node*[24]; out: UI.Node*; outL: UI.Node*[8];
     // mode tabs in the title bar (bCode is the Code tab)
     tCirc: UI.Node*; gapL: UI.Node*;
+    t3d: UI.Node*;
+    s3d: int = 0;
     // viewport toolbar: the tab strip on the left, the tools on the right
     vbar: UI.Node*; row2: UI.Node*; bCode: UI.Node*; bMake: UI.Node*; bDraw: UI.Node*; bInspect: UI.Node*;
     // tab strip
@@ -296,6 +301,8 @@ struct Work {
         this.gapL = c.spacer(1.0);
         this.tCirc = this.btn(c, "Circuit", "mtabon");
         this.bCode = this.btn(c, "Code", "mtab");
+        this.t3d = this.btn(c, "3D", "mtab");
+        this.s3d = 0;
         this.gap = c.spacer(1.0);
         this.info = c.label("");
         this.info.setAttr("class", "warn");
@@ -479,6 +486,7 @@ struct Work {
         let circuit: bool = v.mode == MODE_CIRCUIT;
         let inside: bool = v.mode == MODE_INSIDE;
         let code: bool = v.mode == MODE_CODE;
+        let three: bool = v.mode == MODE_3D;
         let on: bool = b.rig.running();
 
         let hs: int = 1;
@@ -490,27 +498,33 @@ struct Work {
         // mode tabs: Circuit and Code (not offered inside a chip; Code not inside a sub-project tab); < Home only from the circuit
         let md: int = 1;
         if (code) { md = 2; }
+        if (three) { md = 3; }
         if (this.sMode != md) {
             this.sMode = md;
             if (code) { this.tCirc.setAttr("class", "mtab"); this.bCode.setAttr("class", "mtabon"); }
             else { this.tCirc.setAttr("class", "mtabon"); this.bCode.setAttr("class", "mtab"); }
+            if (three) { this.tCirc.setAttr("class", "mtab"); this.t3d.setAttr("class", "mtabon"); }
+            else { this.t3d.setAttr("class", "mtab"); }
         }
-        this.vis(V_MODES, this.tCirc, circuit || code);
-        this.vis(V_CODE, this.bCode, (circuit || code) && !v.onSub);
+        this.vis(V_MODES, this.tCirc, circuit || code || three);
+        let want3: int = 2;                         // 1 = shown, 2 = hidden
+        if (circuit || three) { want3 = 1; }
+        if (want3 != this.s3d) { this.s3d = want3; if (want3 == 1) { this.t3d.setStyle(""); } else { this.t3d.setStyle("display: none;"); } }
+        this.vis(V_CODE, this.bCode, (circuit || code || three) && !v.onSub);
         this.vis(V_HOMEB, this.home, !code);
         this.text(this.name, &this.sName as char*, 48, v.name);
         this.vis(V_UNSAVED, this.unsaved, v.dirty);
 
         // circuit and inside view tools
         this.vis(V_BACK, this.back, inside);
-        this.vis(V_RUN, this.run, circuit || inside);
+        this.vis(V_RUN, this.run, circuit || inside || three);
         this.vis(V_UNDO, this.undo, circuit);
         this.vis(V_REDO, this.redo, circuit);
         this.vis(V_PROBE, this.probe, circuit);
         this.vis(V_HELP, this.help, circuit);
-        this.vis(V_PAUSE, this.pause, (circuit || inside) && on);
-        this.vis(V_STEP, this.step, (circuit || inside) && on);
-        this.vis(V_CLOCK, this.clock, (circuit || inside) && on);
+        this.vis(V_PAUSE, this.pause, (circuit || inside || three) && on);
+        this.vis(V_STEP, this.step, (circuit || inside || three) && on);
+        this.vis(V_CLOCK, this.clock, (circuit || inside || three) && on);
 
         let rs: int = 1;
         if (on) { rs = 2; }
@@ -727,7 +741,9 @@ struct Work {
         if (this.pause.pressed) { b.togglePause(); }
         if (this.step.pressed) { b.step(false); }
         if (this.clock.pressed) { b.step(true); }
-        if (this.bCode.pressed && v.mode == MODE_CIRCUIT) { act = W_CODE; }
+        if (this.bCode.pressed && (v.mode == MODE_CIRCUIT || v.mode == MODE_3D)) { act = W_CODE; }
+        if (this.t3d.pressed && v.mode == MODE_CIRCUIT) { act = W_3D; }
+        if (this.tCirc.pressed && v.mode == MODE_3D) { act = W_2D; }
         if (this.tCirc.pressed && v.mode == MODE_CODE) { act = W_HOME; }          // in the Code view W_HOME goes back to the circuit
         if (this.bMake.pressed) { act = W_MAKE; }
         if (this.bDraw.pressed) { b.toggleDraw(); }

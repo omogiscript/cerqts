@@ -11,7 +11,7 @@
         if (kind == 2) { win.close(); }
         else {
             this.discard = false;       // only closing the window skips the last save
-            this.isOpen = false; this.coding = false; this.message = "";
+            this.isOpen = false; this.coding = false; this.threeD = false; this.message = "";
             this.refresh();
         }
     }

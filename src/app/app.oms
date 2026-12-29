@@ -15,6 +15,7 @@ module Ch = import "design/chips.oms";
 module M = import "design/model.oms";
 module Hm = import "app/home.oms";
 module Wk = import "app/work.oms";
+module S3 = import "view3d_scene.oms";
 module Proc = import "standard/1/Process.oms";
 module Time = import "standard/1/Time.oms";
 
@@ -57,6 +58,8 @@ struct App {
     infoBuf: char[48];           // text for the Code view's title bar
     fileBuf: char[768];          // the Code view's file list labels (Wk.FILES_MAX * Wk.FILE_LEN)
     outBuf: char[1280];          // the Code view's build output rows (Wk.OUT_ROWS * Wk.OUT_LEN)
+    threeD: bool = false;        // the 3D tab is showing
+    scene: S3.Scene;
     coding: bool = false;        // the sketch editor is showing instead of the circuit
     asmFile: bool = false;       // the Code view is on projects/<name>.asm, not on a sketch
     asmPath: char[128];
@@ -94,17 +97,18 @@ struct App {
         }
         // canvas first; the leave question takes over the window, so nothing under it reacts
         if (this.leaving == 0) {
-            if (this.coding) { this.code(win, pen); }
+            if (this.threeD) { this.board.simulate(win); this.scene.frame(win, &this.board, this.work.wantsMouse()); }
+            else if (this.coding) { this.code(win, pen); }
             else { this.board.frame(win, pen); }
-            if (!this.coding && !this.board.insideOpen && this.board.newTab) { this.addTab(); }
+            if (!this.coding && !this.threeD && !this.board.insideOpen && this.board.newTab) { this.addTab(); }
         }
         // then the Ui on top
         let v: Wk.View;
         this.fillView(&v);
         let act: int = this.work.run(win, &v, &this.board);
         this.board.uiMouse = this.work.wantsMouse();         // read by the board on the next frame
-        this.work.overlay(win, pen, &v, &this.board);        // CPU / SRAM text inside the inspector panel
-        if (!this.coding && this.leaving == 0) { this.board.paletteTip(win, pen, this.work.hoverKind, this.work.hoverChip); }
+        if (!this.threeD) this.work.overlay(win, pen, &v, &this.board);        // CPU / SRAM text inside the inspector panel
+        if (!this.coding && !this.threeD && this.leaving == 0) { this.board.paletteTip(win, pen, this.work.hoverKind, this.work.hoverChip); }
         this.doAct(act, win);
         if (this.leaving == 0) {
             this.autosave();
@@ -125,6 +129,8 @@ function run() => int {
     win.setDecorated(false);
     let app: App;
     app.typed[0] = 0 as char;
+    app.threeD = false;
+    app.scene.ready = false;
     app.current[0] = 0 as char;
     app.refresh();
     app.scanExamples();
@@ -137,7 +143,7 @@ function run() => int {
                 else { win.restore(); win.setSize(HOME_W, HOME_H); }
                 wasOpen = app.isOpen;
             }
-            pen.fillRect(0.0, 0.0, win.width() as float, win.height() as float, 0x0E1016FF);
+            if (!(app.isOpen && app.threeD)) pen.fillRect(0.0, 0.0, win.width() as float, win.height() as float, 0x0E1016FF);
             if (app.isOpen) { app.workspace(win, pen); }
             else { app.home(win); }
         }

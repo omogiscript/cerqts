@@ -1,4 +1,16 @@
 // drawing one frame
+    // advance the running circuit by one frame without drawing it (the 3D tab)
+    simulate(win: C.Win*) => void {
+        this.rig.grow(this.parts.len as int);
+        let now: i64 = Time.monotonicNs() as i64;
+        let dt: i64 = now - this.last;
+        this.last = now;
+        if (dt > 50000000) { dt = 50000000; }
+        this.prepare();
+        if (!this.addOpen) { this.boundKeys(win); }
+        this.rig.tick(dt, &this.flat, &this.flatW);
+    }
+
     // ---- one frame: input, simulate, draw ----
     frame(win: C.Win*, pen: C.Pen2D*) => void {
         this.rig.grow(this.parts.len as int);

@@ -1,0 +1,508 @@
+// src/view3d_scene.oms -- the 3D scene, shared by the editor's 3D tab and view3d.oms.
+module C = import "standard/1/Canvas.oms";
+module OGL = import "standard/1/OpenGL.oms";
+module CMem = import "standard/1/c/mem.oms";
+module Io = import "standard/1/c/console.oms";
+module B = import "board/board.oms";
+module M = import "design/model.oms";
+module CStr = import "standard/1/c/string.oms";
+
+function partColor(kind: int) => u32 {
+    if (kind == M.LED) return 0xE5484DFF;
+    if (kind == M.RES) return 0xC9A86AFF;
+    if (kind == M.GND) return 0x6B7085FF;
+    if (kind == M.ATMEGA || kind == M.HC595) return 0x2B2E38FF;
+    if (kind == M.SERVO) return 0x3563D9FF;
+    if (kind == M.ROBOT || kind == M.BODY) return 0x8FA0C0FF;
+    if (kind == M.WING || kind == M.TAIL) return 0xD8DCE8FF;
+    return 0x3B7DC4FF;                                  // anything else: blue, so it stands off the green board
+}
+
+function textLen(t: char*) => int {
+    let n: int = 0;
+    while (n < 8 && t[n] != 0 as char) n = n + 1;
+    return n;
+}
+
+// everything a draw call needs
+struct View {
+    p3: C.Pen3D*;
+    cube: OGL.Mesh;
+    ball: OGL.Mesh;              // sphere, diameter 1
+    rodX: OGL.Mesh;              // cylinders of length 1 and diameter 1, lying along x, y and z
+    rodY: OGL.Mesh;
+    rodZ: OGL.Mesh;
+    pen: C.Pen2D*;
+    words: char*[96];            // one mesh per distinct label, built on first use
+    meshes: OGL.Mesh[96];
+    nwords: int = 0;
+    flat: float*;                // turns upright text to lie on the board
+    orbit: float*; t: float*; s: float*; local: float*; model: float*;
+
+    // mesh m centred at (x, y, z), size (sx, sy, sz), turned by `orbit`
+    put(m: OGL.Mesh*, x: float, y: float, z: float, sx: float, sy: float, sz: float, color: u32) => void {
+        C.matTranslate(this.t, x, y, z);
+        C.matScale(this.s, sx, sy, sz);
+        C.matMul(this.local, this.t, this.s);
+        C.matMul(this.model, this.orbit, this.local);
+        this.p3.draw(m, this.model, color);
+    }
+
+    // a box (round: upright cylinder) placed in photo coordinates: u runs from the USB end to the far end,
+    // v from the digital header edge to the power header edge, du/dv are its size as parts of the board
+    uno(round: bool, u: float, v: float, du: float, dv: float, y: float, h: float,
+        mx: float, mz: float, len: float, wid: float, tall: bool, color: u32) => void {
+        let m: OGL.Mesh* = &this.cube;
+        if (round) m = &this.rodY;
+        if (tall) this.put(m, mx + (0.5 - v) * wid, y, mz + (u - 0.5) * len, dv * wid, h, du * len, color);
+        else this.put(m, mx + (u - 0.5) * len, y, mz + (v - 0.5) * wid, du * len, h, dv * wid, color);
+    }
+
+    // a round bar pointing out of the USB end: centre (u, v), diameter dia in 3D units, length du of the board
+    barrel(u: float, v: float, du: float, dia: float, y: float,
+           mx: float, mz: float, len: float, wid: float, tall: bool, color: u32) => void {
+        if (tall) this.put(&this.rodZ, mx + (0.5 - v) * wid, y, mz + (u - 0.5) * len, dia, dia, du * len, color);
+        else this.put(&this.rodX, mx + (u - 0.5) * len, y, mz + (v - 0.5) * wid, du * len, dia, dia, color);
+    }
+
+    // Arduino Uno look-alike, top of its PCB at y = 0.13
+    arduino(mx: float, mz: float, len: float, wid: float, tall: bool) => void {
+        let metal: u32 = 0xC4C9D4FF; let dark: u32 = 0x1B1C22FF; let white: u32 = 0xF4F6F8FF;
+        let pcb: u32 = 0x0F7C8CFF;
+        this.uno(false, 0.5, 0.5, 1.0, 1.0, 0.08, 0.1, mx, mz, len, wid, tall, pcb);
+        // copper traces under the solder mask: u1, v1 -> u2, v2 along the board, then across
+        let tr: float[48];
+        tr[0] = 0.16; tr[1] = 0.27; tr[2] = 0.29; tr[3] = 0.31;    tr[4] = 0.29; tr[5] = 0.31; tr[6] = 0.30; tr[7] = 0.48;
+        tr[8] = 0.29; tr[9] = 0.31; tr[10] = 0.45; tr[11] = 0.14;  tr[12] = 0.33; tr[13] = 0.34; tr[14] = 0.62; tr[15] = 0.12;
+        tr[16] = 0.33; tr[17] = 0.29; tr[18] = 0.78; tr[19] = 0.16; tr[20] = 0.43; tr[21] = 0.58; tr[22] = 0.88; tr[23] = 0.14;
+        tr[24] = 0.52; tr[25] = 0.58; tr[26] = 0.93; tr[27] = 0.45; tr[28] = 0.17; tr[29] = 0.66; tr[30] = 0.37; tr[31] = 0.80;
+        tr[32] = 0.08; tr[33] = 0.83; tr[34] = 0.17; tr[35] = 0.66; tr[36] = 0.30; tr[37] = 0.48; tr[38] = 0.45; tr[39] = 0.58;
+        tr[40] = 0.45; tr[41] = 0.76; tr[42] = 0.62; tr[43] = 0.89; tr[44] = 0.69; tr[45] = 0.76; tr[46] = 0.90; tr[47] = 0.89;
+        let copper: u32 = 0x3FB4BEFF;
+        for (i in 0..<12) {
+            let u1: float = tr[i * 4]; let v1: float = tr[i * 4 + 1]; let u2: float = tr[i * 4 + 2]; let v2: float = tr[i * 4 + 3];
+            let du: float = u2 - u1; if (du < 0.0) du = 0.0 - du;
+            let dv: float = v2 - v1; if (dv < 0.0) dv = 0.0 - dv;
+            this.uno(false, (u1 + u2) * 0.5, v1, du + 0.008, 0.01, 0.131, 0.002, mx, mz, len, wid, tall, copper);
+            this.uno(false, u2, (v1 + v2) * 0.5, 0.008, dv + 0.01, 0.131, 0.002, mx, mz, len, wid, tall, copper);
+            this.uno(true, u1, v1, 0.02, 0.026, 0.132, 0.002, mx, mz, len, wid, tall, metal);        // vias
+            this.uno(true, u2, v2, 0.02, 0.026, 0.132, 0.002, mx, mz, len, wid, tall, metal);
+        }
+        // USB-B socket: a metal shell open towards the outside, with the white tongue in it
+        this.uno(false, 0.05, 0.27, 0.22, 0.22, 0.145, 0.03, mx, mz, len, wid, tall, metal);      // floor
+        this.uno(false, 0.05, 0.27, 0.22, 0.22, 0.375, 0.03, mx, mz, len, wid, tall, metal);      // roof
+        this.uno(false, 0.05, 0.171, 0.22, 0.022, 0.26, 0.2, mx, mz, len, wid, tall, metal);      // sides
+        this.uno(false, 0.05, 0.369, 0.22, 0.022, 0.26, 0.2, mx, mz, len, wid, tall, metal);
+        this.uno(false, 0.12, 0.27, 0.08, 0.176, 0.26, 0.2, mx, mz, len, wid, tall, 0x08090CFF);  // dark inside
+        this.uno(false, 0.01, 0.27, 0.14, 0.12, 0.24, 0.06, mx, mz, len, wid, tall, white);       // tongue
+        // barrel jack: black body, round collar, hole and centre pin
+        let dia: float = wid * 0.15;
+        this.uno(false, 0.12, 0.83, 0.16, 0.17, 0.24, 0.22, mx, mz, len, wid, tall, dark);
+        this.barrel(0.0, 0.83, 0.08, dia, 0.25, mx, mz, len, wid, tall, 0x2A2C34FF);
+        this.barrel(-0.041, 0.83, 0.004, dia * 0.66, 0.25, mx, mz, len, wid, tall, 0x030304FF);
+        this.barrel(-0.042, 0.83, 0.012, dia * 0.2, 0.25, mx, mz, len, wid, tall, metal);
+        this.uno(false, 0.09, 0.07, 0.09, 0.09, 0.16, 0.06, mx, mz, len, wid, tall, metal);       // reset button
+        this.uno(true, 0.09, 0.07, 0.055, 0.07, 0.21, 0.05, mx, mz, len, wid, tall, dark);
+        this.uno(false, 0.65, 0.67, 0.5, 0.15, 0.20, 0.14, mx, mz, len, wid, tall, dark);         // ATmega DIP
+        for (i in 0..<14) {
+            let u: float = 0.425 + (i as float) * 0.0345;
+            this.uno(false, u, 0.58, 0.012, 0.03, 0.15, 0.03, mx, mz, len, wid, tall, metal);
+            this.uno(false, u, 0.76, 0.012, 0.03, 0.15, 0.03, mx, mz, len, wid, tall, metal);
+        }
+        this.uno(false, 0.29, 0.31, 0.08, 0.1, 0.155, 0.05, mx, mz, len, wid, tall, dark);        // USB controller
+        this.uno(false, 0.30, 0.48, 0.15, 0.08, 0.17, 0.08, mx, mz, len, wid, tall, metal);       // crystal
+        this.uno(true, 0.27, 0.80, 0.085, 0.11, 0.21, 0.16, mx, mz, len, wid, tall, metal);       // capacitors
+        this.uno(true, 0.37, 0.80, 0.085, 0.11, 0.21, 0.16, mx, mz, len, wid, tall, metal);
+        this.uno(false, 0.17, 0.66, 0.07, 0.1, 0.16, 0.06, mx, mz, len, wid, tall, dark);         // regulator
+        for (i in 0..<6) {                                                                        // ICSP pins
+            let u: float = 0.91 + ((i % 2) as float) * 0.035;
+            let v: float = 0.43 + ((i / 2) as float) * 0.045;
+            this.uno(false, u, v, 0.022, 0.028, 0.19, 0.12, mx, mz, len, wid, tall, 0xD4AF37FF);
+        }
+        for (i in 0..<3) this.uno(false, 0.40, 0.22 + (i as float) * 0.07, 0.03, 0.025, 0.145, 0.03, mx, mz, len, wid, tall, white);  // L, TX, RX
+        this.uno(false, 0.86, 0.28, 0.03, 0.025, 0.145, 0.03, mx, mz, len, wid, tall, 0x6CFF7AFF);  // ON
+        // logo: two rings, with - and +
+        for (i in 0..<2) {
+            let u: float = 0.55 + (i as float) * 0.11;
+            this.uno(true, u, 0.29, 0.13, 0.17, 0.133, 0.008, mx, mz, len, wid, tall, white);
+            this.uno(true, u, 0.29, 0.085, 0.11, 0.138, 0.008, mx, mz, len, wid, tall, pcb);
+            this.uno(false, u, 0.29, 0.045, 0.014, 0.145, 0.008, mx, mz, len, wid, tall, white);
+        }
+        this.uno(false, 0.66, 0.29, 0.012, 0.055, 0.146, 0.008, mx, mz, len, wid, tall, white);
+    }
+
+    // text lying flat, reading towards +x; (x, z) is its top left corner and h its height
+    text(w: char*, x: float, y: float, z: float, h: float, color: u32) => void {
+        let at: int = -1;
+        for (i in 0..<this.nwords) { if (CStr.strcmp(this.words[i], w) == 0) at = i; }
+        if (at < 0 && this.nwords < 96 && this.p3.createTextMesh(&this.meshes[this.nwords], w, 1.0)) {
+            at = this.nwords;
+            this.words[at] = CMem.malloc((CStr.strlen(w) + 1) as u64) as char*;
+            CStr.strcpy(this.words[at], w);
+            this.nwords = this.nwords + 1;
+        }
+        if (at < 0) return;
+        C.matTranslate(this.t, x, y, z + h);
+        C.matScale(this.s, h, h, 1.0);
+        C.matMul(this.model, this.flat, this.s);
+        C.matMul(this.local, this.t, this.model);
+        C.matMul(this.model, this.orbit, this.local);
+        this.p3.drawText(&this.meshes[at], this.model, color, this.pen);
+    }
+
+    // the base board: white outline, a grid of plated holes and four mounting holes
+    deck(w: float, d: float) => void {
+        let white: u32 = 0x9FCFB0FF;
+        let e: float = 0.12;
+        this.strip(-w * 0.5 + e, -d * 0.5 + e, w * 0.5 - e, -d * 0.5 + e, -0.008, 0.015, white);
+        this.strip(-w * 0.5 + e, d * 0.5 - e, w * 0.5 - e, d * 0.5 - e, -0.008, 0.015, white);
+        this.strip(-w * 0.5 + e, -d * 0.5 + e, -w * 0.5 + e, d * 0.5 - e, -0.008, 0.015, white);
+        this.strip(w * 0.5 - e, -d * 0.5 + e, w * 0.5 - e, d * 0.5 - e, -0.008, 0.015, white);
+        let step: float = 0.3;
+        let nx: int = ((w - 0.6) / step) as int;
+        let nz: int = ((d - 0.6) / step) as int;
+        for (i in 0..<(nx + 1)) {
+            for (j in 0..<(nz + 1)) {
+                let x: float = ((i as float) - (nx as float) * 0.5) * step;
+                let z: float = ((j as float) - (nz as float) * 0.5) * step;
+                this.put(&this.cube, x, -0.008, z, 0.05, 0.004, 0.05, 0x8E8450FF);
+            }
+        }
+        for (i in 0..<4) {
+            let x: float = (w * 0.5 - 0.3) * (((i % 2) * 2 - 1) as float);
+            let z: float = (d * 0.5 - 0.3) * (((i / 2) * 2 - 1) as float);
+            this.put(&this.rodY, x, -0.006, z, 0.26, 0.008, 0.26, 0xD4AF37FF);
+            this.put(&this.rodY, x, -0.002, z, 0.15, 0.008, 0.15, 0x050806FF);
+        }
+    }
+
+    // a bar from (x, y, z) pointing along the board at `turn` radians (0 = away from the viewer, clockwise)
+    arm(x: float, y: float, z: float, turn: float, len: float, wide: float, color: u32) => void {
+        let spin: float[16]; let off: float[16]; let size: float[16]; let a: float[16]; let b: float[16];
+        C.matTranslate(this.t, x, y, z);
+        C.matRotateY(&spin as float*, 0.0 - turn);
+        C.matTranslate(&off as float*, 0.0, 0.0, 0.0 - len * 0.5);
+        C.matScale(&size as float*, wide, wide * 0.5, len);
+        C.matMul(&a as float*, &off as float*, &size as float*);
+        C.matMul(&b as float*, &spin as float*, &a as float*);
+        C.matMul(this.local, this.t, &b as float*);
+        C.matMul(this.model, this.orbit, this.local);
+        this.p3.draw(&this.cube, this.model, color);
+    }
+
+    // flat strip of width w between two points that share x or z
+    strip(ax: float, az: float, bx: float, bz: float, y: float, w: float, color: u32) => void {
+        let lx: float = bx - ax; if (lx < 0.0) lx = 0.0 - lx;
+        let lz: float = bz - az; if (lz < 0.0) lz = 0.0 - lz;
+        this.put(&this.cube, (ax + bx) * 0.5, y, (az + bz) * 0.5, lx + w, w, lz + w, color);
+    }
+}
+
+function vert(v: float*, i: int, x: float, y: float, z: float, nx: float, ny: float, nz: float, axis: int) => void {
+    let o: int = i * 8;
+    // the shapes are built around y; swapping two coordinates lays them along x or z
+    if (axis == 0) { v[o] = y; v[o + 1] = x; v[o + 2] = z; v[o + 3] = ny; v[o + 4] = nx; v[o + 5] = nz; }
+    else if (axis == 2) { v[o] = x; v[o + 1] = z; v[o + 2] = y; v[o + 3] = nx; v[o + 4] = nz; v[o + 5] = ny; }
+    else { v[o] = x; v[o + 1] = y; v[o + 2] = z; v[o + 3] = nx; v[o + 4] = ny; v[o + 5] = nz; }
+    v[o + 6] = 0.0; v[o + 7] = 0.0;
+}
+
+// sphere (round) or capped cylinder, both 1 across
+function lathe(p3: C.Pen3D*, out: OGL.Mesh*, round: bool, axis: int) => void {
+    let SEG: int = 20; let RINGS: int = 10;
+    let rows: int = RINGS + 1;
+    let v = CMem.malloc(((SEG + 1) * rows * 8 * 4) as u64) as float*;
+    let ix = CMem.malloc((SEG * RINGS * 6 * 4) as u64) as u32*;
+    for (r in 0..<rows) {
+        let rad: float = 0.0; let y: float = 0.0; let ny: float = 0.0; let nr: float = 0.0;
+        if (round) {
+            let a: float = (r as float) * 3.14159265 / (RINGS as float);
+            nr = C.msin(a); ny = 0.0 - C.mcos(a);
+            rad = nr * 0.5; y = ny * 0.5;
+        } else {
+            // rows 0..2 bottom cap, 3..7 side, 8..10 top cap
+            if (r < 3) { y = -0.5; ny = -1.0; if (r > 0) rad = 0.5; }
+            else if (r > 7) { y = 0.5; ny = 1.0; if (r < 10) rad = 0.5; }
+            else { y = -0.5 + ((r - 3) as float) * 0.25; rad = 0.5; nr = 1.0; }
+        }
+        for (q in 0..<(SEG + 1)) {
+            let b: float = (q as float) * 6.2831853 / (SEG as float);
+            vert(v, r * (SEG + 1) + q, C.mcos(b) * rad, y, C.msin(b) * rad, C.mcos(b) * nr, ny, C.msin(b) * nr, axis);
+        }
+    }
+    let n: int = 0;
+    for (r in 0..<RINGS) {
+        for (q in 0..<SEG) {
+            let a: u32 = (r * (SEG + 1) + q) as u32;
+            let c: u32 = a + ((SEG + 1) as u32);
+            ix[n] = a; ix[n + 1] = c; ix[n + 2] = a + 1;
+            ix[n + 3] = a + 1; ix[n + 4] = c; ix[n + 5] = c + 1;
+            n = n + 6;
+        }
+    }
+    p3.createMesh(out, v, (SEG + 1) * rows * 8, ix, n);
+    CMem.free(v as void*); CMem.free(ix as void*);
+}
+
+// resistor colour code, 0..9
+function bandColor(d: int) => u32 {
+    let c: u32[10];
+    c[0] = 0x151515FF; c[1] = 0x7A4A1EFF; c[2] = 0xD83A34FF; c[3] = 0xF08020FF; c[4] = 0xF2D32CFF;
+    c[5] = 0x2E9E44FF; c[6] = 0x2F63D6FF; c[7] = 0x8A45C9FF; c[8] = 0x8A8A8AFF; c[9] = 0xF2F2F2FF;
+    return c[d % 10];
+}
+
+struct Scene {
+    view: View;
+    pts: float* = nullptr; cnt: int* = nullptr;      // routed wires
+    nw: int = 0;
+    ready: bool = false;
+    x0: float; y0: float; x1: float; y1: float; cx: float; cz: float; k: float;
+    yaw: float; pitch: float; dist: float; lastX: float; lastY: float;
+
+    // once per window
+    init(win: C.Win*) => void {
+        if (this.ready) return;
+        this.view.p3 = win.context3d();
+        this.view.pen = win.context2d();
+        this.view.nwords = 0;
+        this.view.p3.createCube(&this.view.cube);
+        lathe(this.view.p3, &this.view.ball, true, 1);
+        lathe(this.view.p3, &this.view.rodX, false, 0);
+        lathe(this.view.p3, &this.view.rodY, false, 1);
+        lathe(this.view.p3, &this.view.rodZ, false, 2);
+        this.view.orbit = CMem.malloc(64) as float*;
+        this.view.t = CMem.malloc(64) as float*;
+        this.view.s = CMem.malloc(64) as float*;
+        this.view.local = CMem.malloc(64) as float*;
+        this.view.model = CMem.malloc(64) as float*;
+        this.view.flat = CMem.malloc(64) as float*;
+        C.matRotateX(this.view.flat, -1.5707963);
+        this.pts = nullptr; this.cnt = nullptr;
+        this.yaw = 0.0; this.pitch = 0.9; this.dist = 8.0;
+        this.lastX = 0.0; this.lastY = 0.0;
+        this.ready = true;
+    }
+
+    // measure and route the circuit; call again whenever it may have changed
+    load(board: B.Board*) => void {
+        let panX: float = board.panX; let panY: float = board.panY; let zoom: float = board.zoom;
+    // route every wire once, the way the editor does: up to 6 points each
+        let nw: int = board.wires.len as int;
+        let np: int = board.parts.len as int;
+        if (this.pts != nullptr) { CMem.free(this.pts as void*); CMem.free(this.cnt as void*); }
+        let pts = CMem.malloc(((nw + 1) * 12 * 4) as u64) as float*;
+        let cnt = CMem.malloc(((nw + 1) * 4) as u64) as int*;
+        for (i in 0..<nw) {
+            cnt[i] = 0;
+            let w: M.Wire = board.wires.data[i];
+            if (w.a >= 0 && w.a < np && w.b >= 0 && w.b < np) {
+                let ia: int = w.a * M.SLOTS + w.ap; let ib: int = w.b * M.SLOTS + w.bp;
+                cnt[i] = board.routeCompute(board.pinX(ia, false), board.pinX(ia, true), ia,
+                                            board.pinX(ib, false), board.pinX(ib, true), ib, 1.0, true, &pts[i * 12]);
+            }
+        }
+
+        // bounds of the circuit, so it is centred and fits the view whatever its size
+        let x0: float = 1000000.0; let y0: float = 1000000.0;
+        let x1: float = 0.0 - 1000000.0; let y1: float = 0.0 - 1000000.0;
+        let n: int = board.parts.len as int;
+        for (i in 0..<n) {
+            let px: float = board.parts.data[i].x; let py: float = board.parts.data[i].y;
+            let hw: float = board.halfW(i); let hh: float = board.halfH(i);
+            if (px - hw < x0) x0 = px - hw;
+            if (py - hh < y0) y0 = py - hh;
+            if (px + hw > x1) x1 = px + hw;
+            if (py + hh > y1) y1 = py + hh;
+        }
+        if (n == 0) { x0 = 0.0 - 100.0; y0 = 0.0 - 100.0; x1 = 100.0; y1 = 100.0; }
+        let cx: float = (x0 + x1) * 0.5; let cz: float = (y0 + y1) * 0.5;
+        let span: float = x1 - x0;
+        if (y1 - y0 > span) span = y1 - y0;
+        if (span < 100.0) span = 100.0;
+        let k: float = 6.0 / span;                       // board units -> 3D units
+
+    this.pts = pts; this.cnt = cnt; this.nw = nw;
+        this.x0 = x0; this.y0 = y0; this.x1 = x1; this.y1 = y1; this.cx = cx; this.cz = cz; this.k = k;
+        board.panX = panX; board.panY = panY; board.zoom = zoom;
+    }
+
+    // drag to turn, scroll to zoom, then draw. busy: the mouse is over the Ui
+    frame(win: C.Win*, board: B.Board*, busy: bool) => void {
+        if (!busy && win.mouseDown() && !win.mousePressed()) {
+            this.yaw = this.yaw + (win.mx - this.lastX) * 0.01;
+            this.pitch = this.pitch + (win.my - this.lastY) * 0.01;
+        }
+        this.lastX = win.mx; this.lastY = win.my;
+        if (!busy) this.dist = this.dist - win.wheel * 0.5;
+        if (this.dist < 2.0) this.dist = 2.0;
+        if (this.dist > 30.0) this.dist = 30.0;
+        let rx: float[16]; let ry: float[16];
+        C.matRotateX(&rx as float*, this.pitch);
+        C.matRotateY(&ry as float*, this.yaw);
+        C.matMul(this.view.orbit, &rx as float*, &ry as float*);
+        this.view.p3.clear(0.05, 0.06, 0.09, 1.0);
+        this.view.p3.camera(0.0, 0.0, this.dist, 0.0, 0.0, 0.0, 50.0);
+
+        let panX: float = board.panX; let panY: float = board.panY; let zoom: float = board.zoom;
+        board.panX = 0.0; board.panY = 0.0; board.zoom = 1.0;
+        let view: View* = &this.view;
+        let x0: float = this.x0; let y0: float = this.y0; let x1: float = this.x1; let y1: float = this.y1;
+        let cx: float = this.cx; let cz: float = this.cz; let k: float = this.k;
+        let pts: float* = this.pts; let cnt: int* = this.cnt; let nw: int = this.nw;
+        let n: int = board.parts.len as int;
+        let wire: float = 2.5 * k;
+        let leg: float = 1.6 * k;
+        let gold: u32 = 0xF2C14EFF;
+        let silver: u32 = 0xB8BECCFF;
+
+        // the board itself
+        view.put(&view.cube, 0.0, -0.06, 0.0, (x1 - x0) * k + 0.6, 0.1, (y1 - y0) * k + 0.6, 0x14532DFF);
+        view.deck((x1 - x0) * k + 0.6, (y1 - y0) * k + 0.6);
+
+        // wires, pin to pin
+        for (i in 0..<nw) {
+            for (q in 1..<cnt[i]) {
+                let o: int = i * 12 + q * 2;
+                view.strip((pts[o - 2] - cx) * k, (pts[o - 1] - cz) * k, (pts[o] - cx) * k, (pts[o + 1] - cz) * k, 0.01, wire, gold);
+            }
+        }
+
+        for (i in 0..<n) {
+            let kind: int = board.parts.data[i].kind;
+            let x: float = (board.parts.data[i].x - cx) * k;
+            let z: float = (board.parts.data[i].y - cz) * k;
+            let w: float = board.halfW(i) * 2.0 * k;
+            let d: float = board.halfH(i) * 2.0 * k;
+            let across: bool = w >= d;                       // long side runs along x
+            let pinN: int = board.pinCount(i);
+            let chip: bool = kind == M.SUB || pinN > 6;
+            let module_: bool = pinN > 12 && kind != M.ATMEGA && kind != M.HC595;   // big parts: a board with headers
+
+            // box around the pins, in 3D units
+            let ax: float = 1000000.0; let az: float = 1000000.0;
+            let bx: float = 0.0 - 1000000.0; let bz: float = 0.0 - 1000000.0;
+            for (p in 0..<pinN) {
+                let px: float = (board.pinX(i * M.SLOTS + p, false) - cx) * k;
+                let pz: float = (board.pinX(i * M.SLOTS + p, true) - cz) * k;
+                if (px < ax) ax = px;
+                if (px > bx) bx = px;
+                if (pz < az) az = pz;
+                if (pz > bz) bz = pz;
+            }
+
+            // legs: from each pin to the body, with a dot where the wire lands
+            for (p in 0..<pinN) {
+                let id: int = i * M.SLOTS + p;
+                let px: float = (board.pinX(id, false) - cx) * k;
+                let pz: float = (board.pinX(id, true) - cz) * k;
+                if (module_) {                                 // header socket with its contact
+                    let a: float = 8.0 * leg; let t: float = 2.2 * leg; let off: float = (a - t) * 0.5;
+                    view.put(&view.cube, px, 0.14, pz, a, 0.02, a, 0x050506FF);              // bottom of the hole
+                    view.put(&view.cube, px - off, 0.21, pz, t, 0.16, a, 0x23252CFF);        // four walls around it
+                    view.put(&view.cube, px + off, 0.21, pz, t, 0.16, a, 0x23252CFF);
+                    view.put(&view.cube, px, 0.21, pz - off, a, 0.16, t, 0x23252CFF);
+                    view.put(&view.cube, px, 0.21, pz + off, a, 0.16, t, 0x23252CFF);
+                    let contact: u32 = gold;
+                    if (board.high(i * M.SLOTS + p)) contact = 0x5CFF7AFF;                   // the pin is high right now
+                    view.put(&view.rodY, px, 0.155, pz, 2.0 * leg, 0.02, 2.0 * leg, contact);
+                } else {
+                    view.strip(px, pz, x, pz, 0.04, leg, silver);
+                    view.strip(x, pz, x, z, 0.04, leg, silver);
+                    view.put(&view.rodY, px, 0.035, pz, 3.5 * leg, 0.07, 3.5 * leg, silver);
+                }
+            }
+
+            if (kind == M.LED) {
+                let r: float = w; if (d < r) r = d;
+                r = r * 0.75;
+                view.put(&view.rodY, x, 0.06, z, r * 1.2, 0.05, r * 1.2, 0xB03038FF);     // flange
+                let lit: float = board.brightness(i) as float;               // 0 unless the circuit is running
+                let glow: u32 = (110.0 + 145.0 * lit) as u32;
+                let side: u32 = (40.0 + 180.0 * lit) as u32;
+                let color: u32 = (glow << 24) | (side << 16) | (side << 8) | 0xFF;
+                view.put(&view.rodY, x, 0.08 + r * 0.35, z, r, r * 0.7, r, color);
+                view.put(&view.ball, x, 0.08 + r * 0.7, z, r, r, r, color);          // dome
+            }
+            else if (kind == M.RES) {
+                let len: float = w; let thick: float = d;
+                if (!across) { len = d; thick = w; }
+                len = len * 0.65; thick = thick * 0.7;
+                let ohm: int = (board.parts.data[i].val + 0.5) as int;
+                let zeros: int = 0;
+                while (ohm >= 100) { ohm = ohm / 10; zeros = zeros + 1; }
+                let y: float = 0.04 + thick * 0.5;
+                let rod: OGL.Mesh* = &view.rodZ;
+                if (across) rod = &view.rodX;
+                if (across) view.put(rod, x, y, z, len, thick, thick, 0xD2B48CFF);
+                else view.put(rod, x, y, z, thick, thick, len, 0xD2B48CFF);
+                for (b in 0..<4) {
+                    let col: u32 = 0xD4AF37FF;                                           // 4th band: gold, 5 %
+                    if (b == 0) col = bandColor(ohm / 10);
+                    if (b == 1) col = bandColor(ohm % 10);
+                    if (b == 2) col = bandColor(zeros);
+                    let at: float = len * (-0.3 + (b as float) * 0.17);
+                    if (b == 3) at = len * 0.33;
+                    if (across) view.put(rod, x + at, y, z, len * 0.08, thick * 1.08, thick * 1.08, col);
+                    else view.put(rod, x, y, z + at, thick * 1.08, thick * 1.08, len * 0.08, col);
+                }
+            }
+            else if (module_ && pinN >= 24) {
+                let pad: float = 14.0 * leg;
+                let tall: bool = bz - az >= bx - ax;
+                let len: float = bz - az + pad * 2.0; let wid: float = bx - ax + pad;
+                if (!tall) { len = bx - ax + pad * 2.0; wid = bz - az + pad; }
+                view.arduino((ax + bx) * 0.5, (az + bz) * 0.5, len, wid, tall);
+                let mx: float = (ax + bx) * 0.5; let mz: float = (az + bz) * 0.5;
+                for (p in 0..<pinN) {
+                    let name: char* = board.pinLabel(i, p);
+                    if ((CStr.strcmp(name, "13") == 0 || CStr.strcmp(name, "D13") == 0) && board.high(i * M.SLOTS + p))
+                        view.uno(false, 0.40, 0.22, 0.045, 0.04, 0.16, 0.035, mx, mz, len, wid, tall, 0xFFD23FFF);
+                }
+                if (tall) {
+                    let tp: float = wid * 0.012;
+                    view.text("UNO", mx + wid * 0.1, 0.136, mz + len * 0.22, tp * 11.0, 0xF4F6F8FF);
+                    view.text("ARDUINO", mx + wid * 0.06, 0.136, mz + len * 0.22 + tp * 12.0, tp * 7.0, 0xF4F6F8FF);
+                }
+                // each pin's own name, printed just inside its socket
+                let px1: float = leg * 1.3;
+                for (p in 0..<pinN) {
+                    let name: char* = board.pinLabel(i, p);
+                    let sx: float = (board.pinX(i * M.SLOTS + p, false) - cx) * k;
+                    let sz: float = (board.pinX(i * M.SLOTS + p, true) - cz) * k;
+                    let tx: float = sx + leg * 6.0;
+                    if (sx > mx) tx = sx - leg * 6.0 - (textLen(name) as float) * px1 * 3.5;
+                    view.text(name, tx, 0.136, sz - px1 * 3.5, px1 * 7.0, 0xF4F6F8FF);
+                }
+            }
+            else if (module_) {
+                let pad: float = 8.0 * leg;
+                let mx: float = (ax + bx) * 0.5; let mz: float = (az + bz) * 0.5;
+                let mw: float = bx - ax + pad; let md: float = bz - az + pad;
+                view.put(&view.cube, mx, 0.08, mz, mw, 0.1, md, 0x1D5F99FF);                                  // its own PCB
+                view.put(&view.cube, mx, 0.18, mz + md * 0.12, mw * 0.3, 0.1, md * 0.34, 0x22242CFF);         // processor
+                view.put(&view.cube, mx - mw * 0.2, 0.24, az - pad * 0.25, mw * 0.24, 0.22, md * 0.14, silver); // socket at the top edge
+                view.put(&view.cube, mx + mw * 0.2, 0.18, mz - md * 0.2, mw * 0.14, 0.1, md * 0.05, silver);  // crystal
+            }
+            else if (chip) {
+                view.put(&view.cube, x, 0.14, z, w * 0.66, 0.16, d * 0.92, 0x22242CFF);
+                view.put(&view.rodY, x - w * 0.2, 0.225, z - d * 0.36, leg * 4.0, 0.01, leg * 4.0, silver);   // pin 1 mark
+            }
+            else if (kind == M.SERVO) {
+                let deg: int = 90;
+                if (board.rig.running()) deg = board.rig.angle.data[i];
+                view.put(&view.cube, x, 0.22, z, w * 0.7, 0.36, d * 0.7, 0x3563D9FF);
+                view.put(&view.rodY, x, 0.43, z, 14.0 * k, 0.06, 14.0 * k, silver);
+                view.arm(x, 0.48, z, ((deg - 90) as float) * 0.0174532925, 24.0 * k, 6.0 * k, 0xF4F6F8FF);
+            }
+            else {
+                let high: float = 0.18;
+                if (kind == M.SERVO || kind == M.ROBOT) high = 0.4;
+                let shrink: float = 1.0;
+                if (pinN > 0) shrink = 0.7;                   // leave the legs visible
+                view.put(&view.cube, x, 0.04 + high * 0.5, z, w * shrink, high, d * shrink, partColor(kind));
+            }
+        }
+        board.panX = panX; board.panY = panY; board.zoom = zoom;
+    }
+}
