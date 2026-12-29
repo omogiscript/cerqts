@@ -28,14 +28,15 @@ MAP
   So new input features reach both views. Code that draws at screen positions must check Board.view3d.
 
 STATE
-  cerqts-view-wheel.patch  2D/3D toggle and tool ring, run keys in 3D. Not confirmed.
-  cerqts-3d-edit.patch     3D keeps all toolbars, tabs, palette, inspector; click, buttons, drag, wire in 3D. Not compiled.
-  Unconfirmed from before: 3D simulation (LED, servo, pin lights).
+  cerqts-view-wheel, cerqts-3d-edit   applied and compile (2D/3D toggle, 3D editing). Behaviour not all confirmed.
+  cerqts-3d-tips                      hover tips, ? / Look inside pills, per-height picking in 3D. Applied.
+  cerqts-3d-follow                    Follow tool, see-through in 3D, textures repainted only when needed. Not compiled.
+  If 3D is still slow on big circuits: next suspects are draw calls (one per box; needs instancing in Pen3D) and Scene.aim.
+  3D picking: Scene.aim tests pins, then each part at Scene.height(). Keep height() in step with part() / chip().
 
 CHECK NEXT
-  In 3D: add a part, drag it, wire two pins, press a button while running, Delete, Undo, switch sub-project tab.
-  Picking uses a flat plane just above the board, so clicks on tall parts at low angles may land behind them.
+  In 3D: click tall parts at a low angle; hover; "?" and Look inside (Back returns to 3D); wire pin to pin.
 
 LATER
-  3D pick per part height; OLED / 7-segment / strip / buzzer looks in 3D; hover tips and ?/Look inside pills in 3D.
+  OLED / 7-segment / strip / buzzer looks in 3D.
   Older open items (AVR SPI/EEPROM, console rules, world tab): see the archive, sections 6-8.

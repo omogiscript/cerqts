@@ -4,7 +4,7 @@
         v.mode = Wk.MODE_CIRCUIT;
         if (this.board.insideOpen) { v.mode = Wk.MODE_INSIDE; }
         if (this.coding) { v.mode = Wk.MODE_CODE; }
-        if (this.threeD) { v.mode = Wk.MODE_3D; }
+        if (this.threeD && !this.board.insideOpen) { v.mode = Wk.MODE_3D; }      // Look inside is 2D; Back returns to 3D
         v.name = &this.current as char*;
         v.dirty = this.board.dirty || (this.coding && this.editor.isDirty());
         v.onSub = this.onSub;
@@ -174,7 +174,13 @@
             this.threeD = true;
         }
         else if (act == Wk.W_2D) { this.threeD = false; }
-        else if (act == Wk.W_VIEW3D) { this.scene.tool(this.work.pick); }
+        else if (act == Wk.W_VIEW3D) {
+            if (this.work.pick == 2) { this.board.follow3d = !this.board.follow3d; }
+            else {
+                if (this.work.pick == 0) { this.board.follow3d = false; }
+                this.scene.tool(this.work.pick);
+            }
+        }
         else if (act == Wk.W_MAKE) { this.board.askChip(&this.doc as char*); }
         else if (act == Wk.W_TAB) {
             this.tabAct(this.work.pick);

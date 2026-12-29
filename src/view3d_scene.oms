@@ -107,6 +107,11 @@ struct Scene {
     scale: float;                                    // texture pixels per board unit
     yaw: float; pitch: float; dist: float; lastX: float; lastY: float;
     hitX: float; hitY: float;                        // board point under the mouse
+    over: int = -1;                                  // part under the mouse, -1 none
+    aimY: float = 6.0;                               // height the mouse is aimed at, board units; held during a drag
+    fx: float = 0.0; fz: float = 0.0;                // where the camera looks, 3D units from the middle (follow)
+    followAt: int = -1;                              // part being followed, -1 none yet
+    age: int = 1000; stamp: float = 0.0;             // frames since the textures were painted, and what they showed
 
     // once per window
     init(win: C.Win*) => void {
@@ -133,6 +138,8 @@ struct Scene {
         this.yaw = 0.0; this.pitch = 0.9; this.dist = 8.0;
         this.lastX = 0.0; this.lastY = 0.0;
         this.hitX = 0.0; this.hitY = 0.0;
+        this.over = -1; this.aimY = 6.0;
+        this.fx = 0.0; this.fz = 0.0; this.followAt = -1; this.age = 1000; this.stamp = 0.0;
         C.matIdentity(this.orbit);
         this.ready = true;
     }
@@ -167,6 +174,7 @@ struct Scene {
         let span: float = this.bw;
         if (this.bh > span) span = this.bh;
         this.k = 6.0 / span;
+        this.fx = 0.0; this.fz = 0.0; this.followAt = -1; this.age = 1000;
     }
 
     // a box (round: upright cylinder) placed in photo coordinates: u runs from the USB end to the far end,
@@ -271,9 +279,48 @@ struct Scene {
         this.p3.drawText(&this.meshes[at], this.model, color, this.pen);
     }
 
-    // the board point under the mouse: a ray from the camera (fov 50, as in frame()) to just above the board.
-    // Keeps the last point when the ray misses, so a dragged part does not jump.
-    aim(win: C.Win*) => void {
+    // about how high part i stands, in board units (follows the sizes used by part() and chip())
+    height(board: B.Board*, i: int) => float {
+        let kind: int = board.parts.data[i].kind;
+        let h: float = 20.0;
+        if (kind == M.SUB) {
+            if (board.parts.data[i].see > 0.0) return 4.5;
+            let d: Ch.ChipDef* = board.lib.find(board.parts.data[i].cid);
+            if (d != nullptr && d.face.on && d.face.shapes.len > 0) {
+                let small: float = d.face.w;
+                if (d.face.h < small) small = d.face.h;
+                h = small * 0.4;
+                if (h > 30.0) h = 30.0;
+                if (h < 12.0) h = 12.0;
+                if (d.face.board) h = 5.0;
+                for (j in 0..<(d.parts.len as int)) { if (d.parts.data[j].kind == M.WHEEL) h = WHEEL_R + 20.0; }
+                return h + 8.0;
+            }
+        }
+        if (board.pinCount(i) > 12 && kind != M.ATMEGA && kind != M.HC595 && !hasScreen(kind)) return 0.25 / this.k;
+        if (kind == M.WHEEL) h = WHEEL_R * 2.0;
+        else if (kind == M.SERVO) h = 42.0;
+        else if (kind == M.JOY) h = 34.0;
+        else if (kind == M.CAP) h = 29.0;
+        else if (kind == M.SUPPLY) h = 28.0;
+        else if (kind == M.RES || kind == M.DIODE) h = 14.0;
+        else if (hasScreen(kind)) h = 12.0;
+        return h;
+    }
+
+    // where the mouse ray meets the height y (board units): board point in (hx, hy), returns the distance, -1 = never
+    hitPlane(o: float*, d: float*, y: float, hx: float*, hy: float*) => float {
+        if (d[1] > -0.0001 && d[1] < 0.0001) return -1.0;
+        let s: float = (y * this.k - o[1]) / d[1];
+        if (s <= 0.0) return -1.0;
+        hx[0] = (o[0] + d[0] * s) / this.k + this.cx;
+        hy[0] = (o[2] + d[2] * s) / this.k + this.cz;
+        return s;
+    }
+
+    // the board point and part under the mouse: a ray from the camera (fov 50, as in frame()) against the pins, then
+    // each part at its own height (nearest wins), then the board. Keeps the last point when the ray misses.
+    aim(win: C.Win*, board: B.Board*) => void {
         let w: float = win.width() as float; let h: float = win.height() as float;
         if (w <= 0.0 || h <= 0.0) return;
         let t: float = 0.4663077;                    // tan(25 degrees)
@@ -283,13 +330,111 @@ struct Scene {
         let o: float[3]; let d: float[3];
         for (i in 0..<3) {
             o[i] = this.orbit[i * 4 + 2] * this.dist;
+            if (i == 0) o[i] = o[i] + this.fx;
+            if (i == 2) o[i] = o[i] + this.fz;
             d[i] = this.orbit[i * 4] * dx + this.orbit[i * 4 + 1] * dy - this.orbit[i * 4 + 2];
         }
-        if (d[1] > -0.0001 && d[1] < 0.0001) return;
-        let s: float = (6.0 * this.k - o[1]) / d[1];
-        if (s <= 0.0) return;
-        this.hitX = (o[0] + d[0] * s) / this.k + this.cx;
-        this.hitY = (o[2] + d[2] * s) / this.k + this.cz;
+        let hx: float = 0.0; let hy: float = 0.0;
+        if (win.mouseDown() && !win.mousePressed()) {            // dragging: stay on the plane the press was on
+            if (this.hitPlane(&o as float*, &d as float*, this.aimY, &hx, &hy) > 0.0) { this.hitX = hx; this.hitY = hy; }
+            return;
+        }
+        let n: int = board.parts.len as int;
+        let best: float = -1.0;
+        this.over = -1;
+        let pin: bool = false;
+        if (this.hitPlane(&o as float*, &d as float*, 3.0, &hx, &hy) > 0.0) {
+            for (i in 0..<n) {
+                for (p in 0..<board.pinCount(i)) {
+                    let ex: float = board.parts.data[i].x; let ey: float = board.parts.data[i].y;
+                    // pinX is in screen units of the 2D view: back to board units
+                    let px: float = (board.pinX(i * M.SLOTS + p, false) - board.sx(ex)) / board.zoom + ex;
+                    let py: float = (board.pinX(i * M.SLOTS + p, true) - board.sy(ey)) / board.zoom + ey;
+                    if ((px - hx) * (px - hx) + (py - hy) * (py - hy) <= 64.0) { pin = true; this.over = i; }
+                }
+            }
+            if (pin) { this.aimY = 3.0; this.hitX = hx; this.hitY = hy; return; }
+        }
+        for (i in 0..<n) {
+            let top: float = this.height(board, i);
+            for (level in 0..<3) {
+                let y: float = top;
+                if (level == 1) y = top * 0.5;
+                if (level == 2) y = 3.0;
+                let qx: float = 0.0; let qy: float = 0.0;
+                let s: float = this.hitPlane(&o as float*, &d as float*, y, &qx, &qy);
+                if (s <= 0.0 || (best >= 0.0 && s >= best)) continue;
+                let ox: float = qx - board.parts.data[i].x; let oy: float = qy - board.parts.data[i].y;
+                let hw: float = board.halfW(i); let hh: float = board.halfH(i);
+                if (ox < 0.0 - hw || ox > hw || oy < 0.0 - hh || oy > hh) continue;
+                best = s; this.over = i; this.aimY = y; this.hitX = qx; this.hitY = qy;
+            }
+        }
+        if (this.over < 0 && this.hitPlane(&o as float*, &d as float*, 3.0, &hx, &hy) > 0.0) {
+            this.aimY = 3.0; this.hitX = hx; this.hitY = hy;
+        }
+    }
+
+    // where board point (bx, by) at height y (board units) shows on screen; false when behind the camera
+    project(win: C.Win*, bx: float, by: float, y: float, outX: float*, outY: float*) => bool {
+        let w: float = win.width() as float; let h: float = win.height() as float;
+        if (w <= 0.0 || h <= 0.0) return false;
+        let m: float[3];
+        m[0] = (bx - this.cx) * this.k - this.fx; m[1] = y * this.k; m[2] = (by - this.cz) * this.k - this.fz;
+        let v: float[3];
+        for (r in 0..<3) v[r] = this.orbit[r] * m[0] + this.orbit[4 + r] * m[1] + this.orbit[8 + r] * m[2];
+        let depth: float = this.dist - v[2];
+        if (depth <= 0.1) return false;
+        let t: float = 0.4663077;
+        outX[0] = (v[0] / (depth * t * (w / h)) + 1.0) * 0.5 * w;
+        outY[0] = (1.0 - v[1] / (depth * t)) * 0.5 * h;
+        return true;
+    }
+
+    // does anything on chip d (or a chip on its face) show a screen, which is taken from the canvas drawing
+    faceScreen(board: B.Board*, d: Ch.ChipDef*, depth: int) => bool {
+        let found: bool = false;
+        for (q in 0..<(d.face.spots.len as int)) {
+            let j: int = d.face.spots.data[q].part;
+            if (j < 0 || j >= (d.parts.len as int)) continue;
+            if (hasScreen(d.parts.data[j].kind)) found = true;
+            if (d.parts.data[j].kind == M.SUB && depth < 8) {
+                let in_: Ch.ChipDef* = board.lib.find(d.parts.data[j].cid);
+                if (in_ != nullptr && this.faceScreen(board, in_, depth + 1)) found = true;
+            }
+        }
+        return found;
+    }
+
+    needsBodies(board: B.Board*) => bool {
+        let need: bool = false;
+        for (i in 0..<(board.parts.len as int)) {
+            if (hasScreen(board.parts.data[i].kind)) need = true;
+            if (board.parts.data[i].kind != M.SUB) continue;
+            if (board.parts.data[i].see > 0.0) need = true;
+            let d: Ch.ChipDef* = board.lib.find(board.parts.data[i].cid);
+            if (d != nullptr && this.faceScreen(board, d, 0)) need = true;
+        }
+        return need;
+    }
+
+    // painting the textures is the slow part of a big circuit, so it is done only when they would differ: every
+    // frame while the mouse works, a few times a second while running, and now and then in case something was missed
+    stale(win: C.Win*, board: B.Board*, rides: int) => bool {
+        let s: float = board.layoutStamp() + this.bw * 3.0 + this.bh * 7.0 + (board.sel as float) * 1301.0
+                     + (board.selWire as float) * 1703.0 + (board.wireFrom as float) * 1.9 + (board.art.shapes.len as float) * 2311.0;
+        for (i in 0..<(board.parts.len as int)) {
+            s = s + board.parts.data[i].see * ((i + 1) as float) * 53.0;
+            if (board.marked(i)) s = s + ((i + 1) as float) * 71.0;
+        }
+        if (board.rig.running()) s = s + 9973.0;
+        this.age = this.age + 1;
+        let every: int = 30;
+        if (board.rig.running()) every = 3;
+        if (win.mouseDown() || board.wireFrom >= 0 || rides > 0) every = 1;
+        let old: bool = s != this.stamp || this.age >= every;
+        if (old) { this.age = 0; this.stamp = s; }
+        return old;
     }
 
     // draws the canvas into the two textures
@@ -330,7 +475,7 @@ struct Scene {
             }
             this.pen.endTarget(&this.ground);
         }
-        if (this.pen.beginTarget(&this.bodies, tw, th, 0x00000000)) {
+        if (this.needsBodies(board) && this.pen.beginTarget(&this.bodies, tw, th, 0x00000000)) {
             this.pen.scale(this.scale, this.scale);
             board.drawParts(win, this.pen, rides);
             this.pen.endTarget(&this.bodies);
@@ -641,6 +786,20 @@ struct Scene {
         let rot: int = board.parts.data[i].rot;
         if (kind == M.SUB) {
             let d: Ch.ChipDef* = board.lib.find(board.parts.data[i].cid);
+            if (d != nullptr && board.parts.data[i].see > 0.0) {       // see-through: an open tray with the live circuit in it
+                this.useWorld();
+                let hw: float = board.halfW(i); let hh: float = board.halfH(i);
+                let k: float = this.k;
+                let mx: float = (bx0 - this.cx) * k; let mz: float = (by0 - this.cz) * k;
+                this.box(mx, 2.0 * k, mz, hw * 2.0 * k, 4.0 * k, hh * 2.0 * k, 0x14161EFF);
+                this.sheet(this.bodies.tex, bx0 - hw, by0 - hh, bx0 + hw, by0 + hh, 4.5 * k);
+                for (side in 0..<2) {
+                    let q: float = ((side * 2 - 1) as float) * k;
+                    this.box(mx, 7.0 * k, mz + hh * q, hw * 2.0 * k, 14.0 * k, 3.0 * k, 0x6C7490FF);
+                    this.box(mx + hw * q, 7.0 * k, mz, 3.0 * k, 14.0 * k, hh * 2.0 * k, 0x6C7490FF);
+                }
+                return;
+            }
             if (d != nullptr && d.face.on && d.face.shapes.len > 0) {
                 this.chip(board, d, i, bx0, by0, rot, c, sn, 0.0);
                 return;
@@ -838,13 +997,31 @@ struct Scene {
         }
     }
 
-    // the 3D tools of the view wheel: Fit, Top, Turn, zoom in, zoom out
+    // the 3D tools of the view wheel: Fit, Top, (Follow is Board.follow3d), zoom in, zoom out
     tool(k: int) => void {
         if (k == 0) { this.yaw = 0.0; this.pitch = 0.9; this.dist = 8.0; }
         if (k == 1) { this.yaw = 0.0; this.pitch = 1.5707963; }
-        if (k == 2) { this.yaw = this.yaw + 0.7853982; }
         if (k == 3) { this.dist = this.dist * 0.8; }
         if (k == 4) { this.dist = this.dist * 1.25; }
+    }
+
+    // follow mode: look at the selected part (or the last one selected), else the first moving body. Eases there,
+    // and holds still while the mouse is down so that a click or drag does not chase itself
+    follow(win: C.Win*, board: B.Board*, rides: int) => void {
+        if (win.mouseDown()) return;
+        let tx: float = 0.0; let tz: float = 0.0;
+        if (board.follow3d) {
+            let n: int = board.parts.len as int;
+            if (board.sel >= 0 && board.sel < n) this.followAt = board.sel;
+            let at: int = this.followAt;
+            if ((at < 0 || at >= n) && rides > 0) at = board.rig.phys.home[0];
+            if (at >= 0 && at < n) {
+                tx = (board.parts.data[at].x - this.cx) * this.k;
+                tz = (board.parts.data[at].y - this.cz) * this.k;
+            }
+        }
+        this.fx = this.fx + (tx - this.fx) * 0.2;
+        this.fz = this.fz + (tz - this.fz) * 0.2;
     }
 
     // drag to turn, scroll to zoom, then draw. busy: the mouse is over the Ui
@@ -867,13 +1044,17 @@ struct Scene {
         let rides: int = board.ridesApply(&homeX as float*, &homeY as float*);
         this.measure(board);
         board.panX = 0.0 - this.x0; board.panY = 0.0 - this.y0;
-        this.paint(win, board, rides);
+        if (this.stale(win, board, rides)) this.paint(win, board, rides);
         board.panX = 0.0; board.panY = 0.0;                  // pin positions are now board positions
 
         let rx: float[16]; let ry: float[16];
         C.matRotateX(&rx as float*, this.pitch);
         C.matRotateY(&ry as float*, this.yaw);
-        C.matMul(this.orbit, &rx as float*, &ry as float*);
+        let turn: float[16];
+        C.matMul(&turn as float*, &rx as float*, &ry as float*);
+        this.follow(win, board, rides);
+        C.matTranslate(this.t, 0.0 - this.fx, 0.0, 0.0 - this.fz);
+        C.matMul(this.orbit, &turn as float*, this.t);
         this.p3.clear(0.05, 0.06, 0.09, 1.0);
         this.p3.camera(0.0, 0.0, this.dist, 0.0, 0.0, 0.0, 50.0);
 

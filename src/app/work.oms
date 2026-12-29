@@ -739,7 +739,7 @@ struct Work {
     wheelLabel(three: bool, k: int) => char* {
         let s: char* = "Fit";
         if (k == 1) { s = "Draw"; if (three) { s = "Top"; } }
-        if (k == 2) { s = "Probe"; if (three) { s = "Turn"; } }
+        if (k == 2) { s = "Probe"; if (three) { s = "Follow"; } }
         if (k == 3) { s = "Info"; if (three) { s = "+"; } }
         if (k == 4) { s = "Snap"; if (three) { s = "-"; } }
         return s;
@@ -772,6 +772,7 @@ struct Work {
             if (b.inspecting) { on = on | 8; }
             if (!b.freeDraw) { on = on | 16; }
         }
+        if (three && b.follow3d) { on = on | 4; }
         if (on != this.sWheelOn) {
             this.sWheelOn = on;
             for (let k: int = 0; k < WHEEL_N; k = k + 1) {

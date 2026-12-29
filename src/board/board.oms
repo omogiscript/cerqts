@@ -79,6 +79,9 @@ struct Board {
     wireFrom: int = -1;          // wire being drawn: part * SLOTS + pin
     drag: bool = false;
     view3d: bool = false;        // input / panels are running for the 3D view
+    pill3d: bool = false;        // the 3D view is showing: the pills go at pillX, pillY
+    pillX: float = 0.0; pillY: float = 0.0;
+    follow3d: bool = false;      // the 3D camera follows the selected part or a moving body
     panning: bool = false;       // empty space is being dragged with the left button
     moved: bool = false;
     grabX: float = 0.0;

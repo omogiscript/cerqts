@@ -36,6 +36,14 @@
         }
     }
 
+    // the hover tip in the 3D view, where the part under the mouse comes from the ray
+    hover3d(win: C.Win*, pen: C.Pen2D*, part: int) => void {
+        if (this.uiMouse || win.mouseDown() || this.wireFrom >= 0 || this.typing != TYPE_NONE || this.helpOpen || this.askMake) { return; }
+        if (part < 0 || part >= (this.parts.len as int)) { return; }
+        let k: int = this.parts.data[part].kind;
+        this.tip(win, pen, Help.partName(k), Help.brief(k));
+    }
+
     panels(win: C.Win*, pen: C.Pen2D*) => void {
         let W: float = win.width() as float;
         let H: float = win.height() as float;

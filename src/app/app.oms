@@ -97,12 +97,21 @@ struct App {
         }
         // canvas first; the leave question takes over the window, so nothing under it reacts
         if (this.leaving == 0) {
-            if (this.threeD) {
-                this.scene.aim(win);
+            this.board.pill3d = this.threeD && !this.board.insideOpen;
+            if (this.board.pill3d) {
+                this.scene.aim(win, &this.board);
                 this.board.view3dInput(win, this.scene.hitX, this.scene.hitY);
                 this.board.simulate(win);
                 this.scene.frame(win, &this.board, this.work.wantsMouse());
                 this.board.view3d = true; this.board.panels(win, pen); this.board.view3d = false;   // same warnings, serial, scope
+                this.board.hover3d(win, pen, this.scene.over);
+                let at: int = this.board.sel;                          // the "?" and Look inside pills, beside the part
+                if (at >= 0 && at < (this.board.parts.len as int)) {
+                    let px: float = -1000.0; let py: float = -1000.0;
+                    this.scene.project(win, this.board.parts.data[at].x + this.board.halfW(at), this.board.parts.data[at].y - this.board.halfH(at),
+                                       this.scene.height(&this.board, at), &px, &py);
+                    this.board.pillX = px + 10.0; this.board.pillY = py - 26.0;
+                }
             }
             else if (this.coding) { this.code(win, pen); }
             else { this.board.frame(win, pen); }
@@ -110,7 +119,6 @@ struct App {
                 this.addTab();
                 if (this.threeD) { this.scene.load(&this.board); }
             }
-            if (this.board.insideOpen) { this.threeD = false; }        // "Look inside" is a 2D view
         }
         // then the Ui on top
         let v: Wk.View;
@@ -153,7 +161,7 @@ function run() => int {
                 else { win.restore(); win.setSize(HOME_W, HOME_H); }
                 wasOpen = app.isOpen;
             }
-            if (!(app.isOpen && app.threeD)) pen.fillRect(0.0, 0.0, win.width() as float, win.height() as float, 0x0E1016FF);
+            if (!(app.isOpen && app.threeD && !app.board.insideOpen)) pen.fillRect(0.0, 0.0, win.width() as float, win.height() as float, 0x0E1016FF);
             if (app.isOpen) { app.workspace(win, pen); }
             else { app.home(win); }
         }

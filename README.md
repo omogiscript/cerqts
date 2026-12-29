@@ -7,11 +7,12 @@ It ships with a game console made only of logic parts, running a game with four 
 - **Real Arduino, real code.** A cycle-level ATmega328P core runs the HEX your sketch builds to, wired into an analog circuit solver with LEDs, servos, buzzers, an OLED, LED strips, shift registers, potentiometers and a scope.
 - **Your own architecture.** Build a CPU from gates, flip-flops, registers, an adder and memory, write its instruction set, and program it with an assembler you define. `computer8` is an 8-bit computer and the `console` examples are small game computers, all made of logic parts, and every one of them can be opened and read.
 - **Everything composes.** Select a circuit, press **Make chip**, and it becomes a part with its own pins, package and face. Chips go inside chips to any depth. The Uno is not built in: `uno_board` is a chip made from an ATmega and ordinary parts, and you can open it.
+- **One board, 2D and 3D.** Build once and switch views. The 3D view is the same workspace: place, drag, wire and press buttons there too.
 - **See inside while it runs.** Look inside a chip with its live circuit, or make it see-through so the circuit is drawn inside its own shape among the other parts. Pause, step by instruction or by clock edge, and inspect the CPU and SRAM.
 - **Built to scale.** There are no fixed limits on chips, parts or nesting depth, and the editor stays usable on large circuits (zoom from the whole machine down to a single wire, with level of detail and a route cache).
 - **Real sizes.** Lengths are in millimetres, pins sit 2.54 mm apart, and a finished chip gets a DIP package or keeps the outline you drew.
 
-Circuits can also move things. Put **Body**, **Wheel**, **Hinge** and **Slider** parts in chips, place them in an arena and drive them from your circuit. Nothing in the engine knows what a car or an arm is (physics by [yaphe-engine](https://github.com/omogiscript/yaphe-engine)). This is the newest part.
+Circuits can also move things. Put **Body**, **Wheel**, **Hinge**, **Slider**, **Propeller**, **Wing** and **Tail** parts in chips, place them in an arena and drive them from your circuit. Nothing in the engine knows what a car, an arm or a plane is (physics by [yaphe-engine](https://github.com/omogiscript/yaphe-engine)). This is the newest part.
 
 ## Things to try
 
@@ -26,19 +27,41 @@ Copy any of these from **Examples** on the home screen.
 | [sketchpad](examples/sketchpad.md) | A small drawing toy with a gamepad |
 | remote_car | A four-wheeled car driven by radio |
 | arm | A two-joint arm made of two chips, one inside the other |
+| drone, plane | Flying machines built from propellers and wings |
+| train | An engine and carriages |
 | blink, pot_dimmer, oled_checker and more | Arduino sketches running on the simulated ATmega328P |
 
 To learn how the console was made, read [the guide to building a CPU and a game console](cerqts_consoles_and_cpus_guide.txt).
 
 ## Running it
 
-Build and run `src/main.oms` with the Omogiscript engine, from the repository root (the app looks for `examples/`, `chips/` and `projects/` there). Building sketches needs `arduino-cli`; the app offers to install it.
+From the repository root (the app looks for `examples/`, `chips/` and `projects/` there):
+
+```powershell
+oms --execute src\main.oms
+```
+
+The app runs on Windows. The physics package is expected at `../yaphe-oms/yaphe-engine` (see `omogi.json`). Building sketches needs `arduino-cli`; the app offers to install it.
 
 ## First circuit
 
 1. On the home screen, copy an example such as `blink`.
 2. Press **Code**, then **Build**, and go back to the circuit.
 3. Press **Run** (or Space).
+4. Press the round **3D** button at the bottom right to see the same board in 3D.
+
+## 2D and 3D
+
+The round button at the bottom right switches views. The toolbars, tabs, parts list, inspector and keys are the same in both, so nothing has to be built twice.
+
+| View | Tools around the button |
+| --- | --- |
+| 2D | Fit, Draw, Probe, Info (inspector), Snap |
+| 3D | Fit, Top, Follow, zoom in, zoom out |
+
+In 3D, drag empty board or right-drag to turn and use the wheel to zoom. **Follow** keeps the camera on the selected part or a moving body. A see-through chip is an open tray with its circuit drawn flat inside. **Look inside** opens the 2D inside view, and **Back** returns to 3D.
+
+`oms --execute src\view3d.oms [project.omni]` opens a read-only 3D viewer on its own.
 
 ## What works
 
@@ -56,6 +79,7 @@ Build and run `src/main.oms` with the Omogiscript engine, from the repository ro
 | Look inside a chip | Live read-only view of its circuit | Works |
 | See through a chip | Its circuit drawn live inside its own shape, among the other parts | New |
 | SRAM viewer | SRAM tab in the inspector | Works |
+| 3D view | The same board in 3D, with editing, follow and see-through | New |
 
 ## Tabs
 
@@ -73,7 +97,8 @@ Place a second ATmega328P (or `uno_board`) and wire it up. The first chip placed
 
 | Key | Action |
 | --- | --- |
-| Space | Run or stop |
+| Space | Run or stop (Enter too, with nothing selected) |
+| Esc | Stop |
 | K / N / M | Pause, one instruction, next clock edge |
 | I | Inspector (CPU and SRAM tabs) |
 | R | Rotate the selected part |
@@ -136,6 +161,7 @@ Keyboard: D0..D7 hold the character code of the last key (Up 17, Down 18, Left 1
   src/sim/        rig (+ rig/), logic, netlist, analog solver (spice), session, chip
   src/devices/    pulse meter, 74HC595 and strips, buzzer, OLED
   src/code/       assembler, sketch build, host OS, text editor
+  src/view3d_scene.oms  the 3D scene (view3d.oms: the standalone viewer)
   src/avr/        AVR core (cpu.oms + cpu/) and HEX loader
   src/tools/      demo runners (demo, s2, rc, oledwin)
   examples/       sketches, circuits and the computers, consoles and machines

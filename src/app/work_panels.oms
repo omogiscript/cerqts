@@ -290,13 +290,14 @@
 
     // the "?", Look inside and See through pills beside the selected part. They move with it: the style is rewritten only when the spot changed
     syncPills(v: View*, b: B.Board*) => void {
-        let on: bool = v.mode == MODE_CIRCUIT && b.sel >= 0 && b.sel < (b.parts.len as int) && !b.helpOpen && !b.askMake && v.leaving == 0;
+        let on: bool = (v.mode == MODE_CIRCUIT || v.mode == MODE_3D) && b.sel >= 0 && b.sel < (b.parts.len as int) && !b.helpOpen && !b.askMake && v.leaving == 0;
         if (!on) {
             if (this.shown[V_PILLS] != 2) { this.shown[V_PILLS] = 2; this.pills.setStyle("display: none;"); }
             return;
         }
         let x: int = b.askX() as int;
         let y: int = b.askY() as int;
+        if (v.mode == MODE_3D) { x = b.pillX as int; y = b.pillY as int; }
         if (y < 50) { y = 50; }                                  // never under the title bar
         if (this.shown[V_PILLS] != 1 || x != this.sPillX || y != this.sPillY) {
             this.shown[V_PILLS] = 1;
