@@ -6,37 +6,19 @@
         let dt: i64 = now - this.last;
         this.last = now;
         if (dt > 50000000) { dt = 50000000; }
+        this.accBus = 0; this.accRoute = 0; this.accMiss = 0;      // the route time budget is per frame
         this.prepare();
         if (!this.addOpen) { this.boundKeys(win); }
         this.rig.tick(dt, &this.flat, &this.flatW);
     }
 
-    // ---- one frame: input, simulate, draw ----
-    frame(win: C.Win*, pen: C.Pen2D*) => void {
-        this.rig.grow(this.parts.len as int);
-        this.accBus = 0; this.accRoute = 0; this.accMiss = 0; this.accReset = 0; this.accNotFound = 0; this.accGeo = 0;   // the route time budget is per frame
-        if (!this.insideOpen) {
-            if (this.insetInput(win)) { this.uiMouse = true; }
-            this.input(win);
-        }
-        let now: i64 = Time.monotonicNs() as i64;
-        let dt: i64 = now - this.last;
-        this.last = now;
-        let frameMs: float = ((dt / 1000) as float) / 1000.0;        // time since the last frame began, before the cap below
-        if (dt > 50000000) { dt = 50000000; }
-        this.prepare();
-        let tPrep: i64 = Time.monotonicNs() as i64;
-        if (!this.addOpen) { this.boundKeys(win); }
-        this.rig.tick(dt, &this.flat, &this.flatW);
-        let tSim: i64 = Time.monotonicNs() as i64;
-        if (this.insideOpen) { this.insideFrame(win, pen); return; }
-
-        if (this.fitFrames > 0) { this.fit(win); this.fitFrames = this.fitFrames - 1; }
+    // ---- the canvas itself, also drawn onto the board of the 3D view ----
+    // moves chips that ride on a moving body to where the body is; ridesRestore() puts the saved positions back
+    ridesApply(homeX: float*, homeY: float*) => int {
         // while running, a chip with a body is drawn where the body is; its saved position is put back below
         let rides: int = 0;
         if (this.world && this.side && !this.rig.running()) { this.syncArena(); this.rig.buildPhysics(&this.flat); }
         if (this.world && (this.rig.running() || this.side) && this.rig.phys.ready) { rides = this.rig.phys.bodies; }
-        let homeX: float[64]; let homeY: float[64];
         for (let n: int = 0; n < rides; n = n + 1) {
             let at: int = this.rig.phys.home[n];
             if (at < 0 || at >= (this.parts.len as int)) { continue; }
@@ -54,27 +36,40 @@
             this.panY = 500.0 + py * 6299.2 * this.zoom;
             break;
         }
+        return rides;
+    }
+
+    ridesRestore(rides: int, homeX: float*, homeY: float*) => void {
+        for (let n: int = 0; n < rides; n = n + 1) {
+            let at: int = this.rig.phys.home[n];
+            if (at >= 0 && at < (this.parts.len as int)) { this.parts.data[at].x = homeX[n]; this.parts.data[at].y = homeY[n]; }
+        }
+    }
+
+    // the dots inside the screen rectangle (left, top) .. (gw, gh)
+    gridDraw(pen: C.Pen2D*, left: float, top: float, gw: float, gh: float) => void {
         let z: float = this.zoom;
         // dotted grid that pans and zooms with the circuit. It is always drawn: zoomed out, the spacing doubles until
         // the dots are at least 20 px apart (every dot is still on the pin pitch), so there are never more than a few
         // thousand of them and they never merge into a smear
         let g: float = 16.0 * z;                               // 2.54 mm, the pin pitch
         while (g < 20.0) { g = g * 2.0; }
-        let gn: int = ((this.panX - LEFT_W) / g) as int;
+        let gn: int = ((this.panX - left) / g) as int;
         let gx: float = this.panX - (gn as float) * g;         // the dot column at or after the workspace's left edge
-        while (gx < LEFT_W) { gx = gx + g; }
-        while (gx >= LEFT_W + g) { gx = gx - g; }
-        let gm: int = ((this.panY - TOP_H) / g) as int;
+        while (gx < left) { gx = gx + g; }
+        while (gx >= left + g) { gx = gx - g; }
+        let gm: int = ((this.panY - top) / g) as int;
         let gy: float = this.panY - (gm as float) * g;
-        while (gy < TOP_H) { gy = gy + g; }
-        while (gy >= TOP_H + g) { gy = gy - g; }
-        let gw: float = win.width() as float;
-        let gh: float = win.height() as float;
+        while (gy < top) { gy = gy + g; }
+        while (gy >= top + g) { gy = gy - g; }
         for (let xx: float = gx; xx < gw; xx = xx + g) {
             for (let yy: float = gy; yy < gh; yy = yy + g) { pen.fillRect(xx - 1.0, yy - 1.0, 2.0, 2.0, 0x3A4260FF); }
         }
-        this.artDraw(pen);
-        this.seeHoverPin = -1;
+    }
+
+    // every part as the canvas shows it; rides = what ridesApply() returned
+    drawParts(win: C.Win*, pen: C.Pen2D*, rides: int) => void {
+        let z: float = this.zoom;
         for (let i: int = 0; i < (this.parts.len as int); i = i + 1) {
             let k: int = this.parts.data[i].kind;
             let w: float = this.halfW(i) * z;
@@ -348,7 +343,10 @@
                 pen.turnSince(first, x, y, c * c0 + s * s0, s * c0 - c * s0);
             }
         }
-        let tParts: i64 = Time.monotonicNs() as i64;
+    }
+
+    drawWires(pen: C.Pen2D*) => void {
+        let z: float = this.zoom;
         let wireN: int = this.wires.len as int;
         if (this.sideDraw) { wireN = 0; }      // wiring is a Top view matter
         if (z < 0.05) { wireN = 0; }                         // far out wires are left out (and so are their routes)
@@ -383,6 +381,37 @@
                 }
             }
         }
+    }
+
+    // ---- one frame: input, simulate, draw ----
+    frame(win: C.Win*, pen: C.Pen2D*) => void {
+        this.rig.grow(this.parts.len as int);
+        this.accBus = 0; this.accRoute = 0; this.accMiss = 0; this.accReset = 0; this.accNotFound = 0; this.accGeo = 0;   // the route time budget is per frame
+        if (!this.insideOpen) {
+            if (this.insetInput(win)) { this.uiMouse = true; }
+            this.input(win);
+        }
+        let now: i64 = Time.monotonicNs() as i64;
+        let dt: i64 = now - this.last;
+        this.last = now;
+        let frameMs: float = ((dt / 1000) as float) / 1000.0;        // time since the last frame began, before the cap below
+        if (dt > 50000000) { dt = 50000000; }
+        this.prepare();
+        let tPrep: i64 = Time.monotonicNs() as i64;
+        if (!this.addOpen) { this.boundKeys(win); }
+        this.rig.tick(dt, &this.flat, &this.flatW);
+        let tSim: i64 = Time.monotonicNs() as i64;
+        if (this.insideOpen) { this.insideFrame(win, pen); return; }
+
+        if (this.fitFrames > 0) { this.fit(win); this.fitFrames = this.fitFrames - 1; }
+        let homeX: float[64]; let homeY: float[64];
+        let rides: int = this.ridesApply(&homeX as float*, &homeY as float*);
+        this.gridDraw(pen, LEFT_W, TOP_H, win.width() as float, win.height() as float);
+        this.artDraw(pen);
+        this.seeHoverPin = -1;
+        this.drawParts(win, pen, rides);
+        let tParts: i64 = Time.monotonicNs() as i64;
+        this.drawWires(pen);
         let tWires: i64 = Time.monotonicNs() as i64;
         if (this.wireFrom >= 0) { pen.line(this.pinX(this.wireFrom, false), this.pinX(this.wireFrom, true), win.mx, win.my, 2.0, 0xFFFFFF99); }
 
@@ -398,10 +427,7 @@
         this.drawCar(win, pen);
         this.panels(win, pen);
         this.insetDraw(win, pen);
-        for (let n: int = 0; n < rides; n = n + 1) {
-            let at: int = this.rig.phys.home[n];
-            if (at >= 0 && at < (this.parts.len as int)) { this.parts.data[at].x = homeX[n]; this.parts.data[at].y = homeY[n]; }
-        }
+        this.ridesRestore(rides, &homeX as float*, &homeY as float*);
         if (this.profile) { this.timing(pen, frameMs, now, tPrep, tSim, tParts, tWires); }
     }
 

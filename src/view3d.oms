@@ -15,11 +15,13 @@ function main(argc: int, argv: char**) => int {
     if (!app.init()) return 1;
     let win: C.Win* = app.createWindow("cerqts 3D", 1000, 700);
     if (win == nullptr) return 2;
+    board.sel = -1;
     let scene: S.Scene;
     scene.ready = false;
     scene.init(win);
     scene.load(&board);
     while (app.frame()) {
+        board.simulate(win);                       // builds the circuit the drawing code reads
         scene.frame(win, &board, false);
         app.present();
     }
