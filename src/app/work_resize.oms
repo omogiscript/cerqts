@@ -1,0 +1,54 @@
+// app/work_resize.oms -- part of struct Work (work.oms): dragging the inner edge of the left and right docks.
+// The widths live in Board (leftW, rightSize) because the canvas is laid out around them.
+// No `return` inside loop bodies (compiler quirk).
+
+    // gives the docks, the toolbar and the object view buttons their widths again when one changed
+    syncWidths(b: B.Board*) => void {
+        let l: int = b.leftW as int;
+        let r: int = b.rightSize as int;
+        if (l == this.sLeftW && r == this.sRightW) { return; }
+        this.sLeftW = l;
+        this.sRightW = r;
+        this.shown[V_PALETTE] = 0;
+        this.shown[V_DPAL] = 0;
+        this.shown[V_INS] = 0;
+        this.shown[V_ROW2] = 0;
+        this.sObj = 0 - 1;
+        let inner: float = (l - 16) as float;
+        this.bAdd.width = inner;
+        for (let i: int = 0; i < SC_ROWS; i = i + 1) { this.scRow[i].width = inner; }
+    }
+
+    // edge: 0 = none, 1 = the left dock's, 2 = the inspector's. While it is not 0 the board leaves the mouse alone (wantsMouse)
+    runResize(win: C.Win*, b: B.Board*) => void {
+        let w: float = win.width() as float;
+        let over: int = 0;
+        // a button held since before it reached the edge (dragging a part) does not light it
+        if (!this.ui.modalOpen() && (!win.mouseDown() || win.mousePressed())) {
+            if (this.dockOn && win.my > 48.0 && win.mx >= b.leftW - 3.0 && win.mx <= b.leftW + 4.0) { over = 1; }
+            let at: float = w - b.rightSize;
+            if (this.insOn && win.my > B.TOP_H && win.mx >= at - 4.0 && win.mx <= at + 3.0) { over = 2; }
+        }
+        if (!win.mouseDown()) { this.sizing = 0; }
+        if (win.mousePressed() && over != 0) { this.sizing = over; }
+        if (this.sizing == 1) { b.leftW = this.dockWidth(win.mx, B.LEFT_MIN, B.LEFT_MAX, w - b.rightW()); }
+        if (this.sizing == 2) { b.rightSize = this.dockWidth(w - win.mx, B.RIGHT_MIN, B.RIGHT_MAX, w - b.leftW); }
+        this.edge = over;
+        if (this.sizing != 0) { this.edge = this.sizing; }
+    }
+
+    // v kept between lo and hi, leaving the canvas 300 of the free width where the window allows it
+    dockWidth(v: float, lo: float, hi: float, free: float) => float {
+        let r: float = v;
+        if (r > free - 300.0) { r = free - 300.0; }
+        if (r > hi) { r = hi; }
+        if (r < lo) { r = lo; }
+        return r;
+    }
+
+    // the edge under the mouse, or being dragged
+    drawEdge(win: C.Win*, pen: C.Pen2D*, b: B.Board*) => void {
+        let h: float = win.height() as float;
+        if (this.edge == 1) { pen.fillRect(b.leftW - 2.0, 48.0, 3.0, h - 48.0, 0x4B7BF2FF); }
+        if (this.edge == 2) { pen.fillRect((win.width() as float) - b.rightSize, B.TOP_H, 3.0, h - B.TOP_H, 0x4B7BF2FF); }
+    }

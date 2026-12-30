@@ -143,7 +143,9 @@
     syncInspector(v: View*, b: B.Board*) => void {
         let on: bool = (v.mode == MODE_CIRCUIT || v.mode == MODE_3D) && b.inspecting && !b.helpOpen && !b.askMake && v.leaving == 0;
         this.insOn = on;
-        this.visRow(V_INS, this.ins, "display: flex; flex-direction: column;", on);
+        let st: char[96];
+        Io.snprintf(&st as char*, 96, "display: flex; flex-direction: column; width: %dpx;", b.rightSize as int);
+        this.visRow(V_INS, this.ins, &st as char*, on);
         if (!on) { return; }
         let tab: int = 0;
         if (b.propsOpen) { tab = 2; } else if (b.sramOpen) { tab = 1; }
@@ -261,7 +263,9 @@
     // draw mode palette: shown in the circuit view while drawing
     syncDraw(v: View*, b: B.Board*) => void {
         let on: bool = (v.mode == MODE_CIRCUIT || v.mode == MODE_3D) && b.drawMode;
-        this.visRow(V_DPAL, this.dpal, "display: flex; flex-direction: column;", on);
+        let st: char[96];
+        Io.snprintf(&st as char*, 96, "display: flex; flex-direction: column; width: %dpx;", b.leftW as int);
+        this.visRow(V_DPAL, this.dpal, &st as char*, on);
         if (!on) { return; }
         if (this.sTool != b.artTool) {
             this.sTool = b.artTool;
@@ -387,6 +391,7 @@
 
     // canvas drawn after the Ui frame, into the inspector's body rectangle. Call it after run()
     overlay(win: C.Win*, pen: C.Pen2D*, v: View*, b: B.Board*) => void {
+        if (this.live) { this.drawEdge(win, pen, b); }
         if (!this.live || !this.insOn || (v.mode != MODE_CIRCUIT && v.mode != MODE_3D) || this.ui.modalOpen() || this.insTab == 2) { return; }
         let x: float = this.iBody.box.x;
         let y: float = this.iBody.box.y + 4.0;

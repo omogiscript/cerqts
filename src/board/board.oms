@@ -43,10 +43,10 @@ const TYPE_POSX: int = 13;       // typing where the selected part is (inspector
 const TYPE_POSY: int = 14;
 
 // the canvas sits between the left dock (Scene list, app/work.oms) and the right dock (inspector), under the title bar + the viewport toolbar.
-// app/work.oms draws the Ui at these sizes: keep .palette width / .vbar position in sync (app/theme.oms, work.oms vbarStyle).
-const LEFT_W: float = 180.0;     // left dock width
+// app/work.oms draws the Ui at these sizes: the widths are Board.leftW / rightSize (app/work_resize.oms).
+const LEFT_MIN: float = 160.0; const LEFT_MAX: float = 360.0;     // left dock width, dragged by its edge
 const TOP_H: float = 84.0;       // title bar 48 + viewport toolbar 36
-const RIGHT_W: float = 320.0;    // right dock width (.insp in app/theme.oms)
+const RIGHT_MIN: float = 300.0; const RIGHT_MAX: float = 520.0;   // inspector width (300: a property row still fits)
 
 struct Board {
     parts: L.List<M.Part>;
@@ -187,6 +187,7 @@ struct Board {
     inHoverJ: int = -1;          // set by drawInside
     inHoverP: int = -1;
     inUnder: int = -1;
+    leftW: float = 180.0; rightSize: float = 320.0;   // the docks' widths (app/work_resize.oms)
     inspecting: bool = true;     // the inspector dock is showing (I)
     uiMouse: bool = false;       // the Ui (title bar, tool rows, tabs, dialogs) had the mouse last frame: the board ignores clicks and wheel
     prevRegs: int[32];           // registers before the last step, to highlight what changed

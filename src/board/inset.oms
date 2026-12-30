@@ -112,8 +112,8 @@
                 if (dx * dx + dy * dy <= r * r) { this.sel = at; return true; }
             }
         }
-        if (this.vSwap && this.vTop >= 0 && win.mx > LEFT_W && win.my > TOP_H) {
-            this.chipInput(win, LEFT_W, TOP_H, (win.width() as float) - LEFT_W - this.rightW(), (win.height() as float) - TOP_H);
+        if (this.vSwap && this.vTop >= 0 && win.mx > this.leftW && win.my > TOP_H) {
+            this.chipInput(win, this.leftW, TOP_H, (win.width() as float) - this.leftW - this.rightW(), (win.height() as float) - TOP_H);
             return true;
         }
         return false;
@@ -176,7 +176,7 @@
         let inst: int = 0;
         let d: Ch.ChipDef* = this.insetDef(&inst);
         if (d == nullptr) { this.vTop = -1; this.vSwap = false; }
-        if (this.vSwap) { this.chipView(win, pen, LEFT_W, TOP_H, (win.width() as float) - LEFT_W - this.rightW(), (win.height() as float) - TOP_H); }
+        if (this.vSwap) { this.chipView(win, pen, this.leftW, TOP_H, (win.width() as float) - this.leftW - this.rightW(), (win.height() as float) - TOP_H); }
 
         let lx: float = (win.width() as float) - this.rightW() - 232.0;
         let y: float = TOP_H + 10.0;
@@ -208,11 +208,11 @@
         let gh: float = win.height() as float;
         if (this.winW < 260.0) { this.winW = 260.0; }
         if (this.winH < 180.0) { this.winH = 180.0; }
-        if (this.winW > gw - LEFT_W) { this.winW = gw - LEFT_W; }
+        if (this.winW > gw - this.leftW) { this.winW = gw - this.leftW; }
         if (this.winH > gh - TOP_H) { this.winH = gh - TOP_H; }
         if (this.winX > gw - this.winW) { this.winX = gw - this.winW; }
         if (this.winY > gh - 26.0) { this.winY = gh - 26.0; }
-        if (this.winX < LEFT_W) { this.winX = LEFT_W; }
+        if (this.winX < this.leftW) { this.winX = this.leftW; }
         if (this.winY < TOP_H) { this.winY = TOP_H; }
         let h: float = this.winH;
         if (this.vMin) { h = 26.0; }

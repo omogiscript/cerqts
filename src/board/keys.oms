@@ -284,9 +284,9 @@
             if (b > y1) { y1 = b; }
         }
         // between the left dock, the toolbar and the two hint lines, less a margin on every side
-        let areaW: float = (win.width() as float) - LEFT_W - this.rightW() - 120.0;
+        let areaW: float = (win.width() as float) - this.leftW - this.rightW() - 120.0;
         let areaH: float = (win.height() as float) - TOP_H - 190.0;
-        let midX: float = LEFT_W + 60.0 + areaW * 0.5;
+        let midX: float = this.leftW + 60.0 + areaW * 0.5;
         let midY: float = TOP_H + 60.0 + areaH * 0.5;
         if (x1 < x0) {                                       // nothing there yet
             this.zoom = 1.0; this.panX = midX; this.panY = midY;

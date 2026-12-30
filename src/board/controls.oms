@@ -52,7 +52,7 @@
             if (!win.mousePressed()) { this.typeInput(win); return; }
             this.typing = TYPE_NONE;                                 // a click cancels, then acts as usual
         }
-        if (win.mousePressed() && (this.view3d || (mx > LEFT_W && my > TOP_H)) && !this.uiMouse) {
+        if (win.mousePressed() && (this.view3d || (mx > this.leftW && my > TOP_H)) && !this.uiMouse) {
             this.busClick = win.ctrlDown();
             let taken: bool = false;
             if (this.drawMode && !this.probeMode) { taken = this.artPress(mx, my); }

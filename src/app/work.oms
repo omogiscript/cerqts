@@ -1,6 +1,6 @@
 // src/app/work.oms -- the workspace and the Code view as one Ui screen (standard/1/Ui). Laid out like Godot's editor:
 //   title bar: < Home, project name | Circuit / Code mode tabs (centred) | Undo ... Run (Code view: its own tools)
-//   left dock (LEFT_W wide, from board/board.oms): Add part and the Scene list (work_scene.oms)
+//   left dock (Board.leftW wide): Add part and the Scene list (work_scene.oms)
 //   right dock: the inspector (work_panels.oms, work_object.oms)
 //   viewport toolbar under the title bar: the sub-project tabs on the left, Make chip / Draw / Inspect on the right
 //   the Code view keeps its file list on the left and the build output at the bottom.
@@ -198,6 +198,7 @@ struct Work {
     oTitle: UI.Node*; oXRow: UI.Node*; oX: UI.Node*; oYRow: UI.Node*; oY: UI.Node*; oRotRow: UI.Node*; oRot: UI.Node*;
     oFieldRow: UI.Node*; oFieldLab: UI.Node*; oField: UI.Node*; oSize: UI.Node*; oActs: UI.Node*; oTurn: UI.Node*; oDup: UI.Node*; oDel: UI.Node*;
     sOTitle: char[48]; sOX: char[32]; sOY: char[32]; sORot: char[16]; sOLab: char[16]; sOField: char[32]; sOSize: char[48];
+    dockOn: bool = false; sizing: int = 0; edge: int = 0; sLeftW: int = 0 - 1; sRightW: int = 0 - 1;   // work_resize.oms
     sDock: int = 0 - 1;              // inspector width the view wheel was placed for
     // Add part dialog: search, category tabs, the list of parts / chips, a description, Add / Cancel
     dAdd: UI.Node*; aSearch: UI.Node*; cats: UI.Node*[4]; list: UI.Node*; palNone: UI.Node*; palBtn: UI.Node*[96];
@@ -248,11 +249,9 @@ struct Work {
     include "work_panels.oms"
     include "work_scene.oms"
     include "work_object.oms"
+    include "work_resize.oms"
 
     // ---- helpers ----
-    // the viewport toolbar: fixed under the title bar, from the left dock to the right edge (left = B.LEFT_W)
-    vbarStyle() => char* { return "display: flex; flex-direction: row; position: fixed; top: 48px; left: 180px; right: 0px; height: 36px;"; }
-
     // square toolbar button with a stroke icon built in memory
     iconBtn(parent: UI.Node*, path: char*) => UI.Node* {
         let svg: char[512];
@@ -346,7 +345,8 @@ struct Work {
         // viewport toolbar (circuit view): the sub-project tabs on the left, the tools on the right
         this.vbar = root.row();
         this.vbar.setAttr("class", "vbar");
-        this.vbar.setStyle(this.vbarStyle());
+        this.vbar.setStyle("display: none;");              // sync lays it out, at the dock's width
+        this.sLeftW = 0 - 1;
         this.vbar.gap = 8.0;
         this.tabRow = this.vbar.row();
         this.tabRow.gap = 4.0;
@@ -509,6 +509,7 @@ struct Work {
 
     // push the state into the nodes, only where it changed
     sync(v: View*, b: B.Board*) => void {
+        this.syncWidths(b);
         this.syncPanels(v, b);
         let circuit: bool = v.mode == MODE_CIRCUIT || v.mode == MODE_3D;   // one workspace, two views
         let inside: bool = v.mode == MODE_INSIDE;
@@ -583,7 +584,9 @@ struct Work {
         if (hasBuild) { this.text(this.build, &this.sBuild as char*, 40, v.buildLabel); }
 
         // viewport toolbar: circuit view only
-        this.visRow(V_ROW2, this.vbar, this.vbarStyle(), circuit);
+        let bar: char[128];
+        Io.snprintf(&bar as char*, 128, "display: flex; flex-direction: row; position: fixed; top: 48px; left: %dpx; right: 0px; height: 36px;", b.leftW as int);
+        this.visRow(V_ROW2, this.vbar, &bar as char*, circuit);
 
         // tabs
         let mo: int = 1;
@@ -609,7 +612,10 @@ struct Work {
 
         // the left dock (circuit view only; draw mode has its own palette): Add button + Scene list
         let dockOn: bool = circuit && !b.drawMode;
-        this.visRow(V_PALETTE, this.pal, "display: flex; flex-direction: column;", dockOn);
+        let ps: char[96];
+        Io.snprintf(&ps as char*, 96, "display: flex; flex-direction: column; width: %dpx;", b.leftW as int);
+        this.visRow(V_PALETTE, this.pal, &ps as char*, dockOn);
+        this.dockOn = circuit;                  // the Scene list, or in draw mode its palette
         if (dockOn) { this.syncScene(b); }
 
         // the Add part dialog's list
@@ -802,9 +808,14 @@ struct Work {
             this.sObj = ov;
             if (ov == 0) { this.bObj.setStyle("display: none;"); this.bGlass.setStyle("display: none;"); }
             else {
-                this.bObj.setStyle("position: fixed; left: 196px; top: 96px;");
-                if ((ov & 2) != 0) { this.bObj.setAttr("class", "vbtn on"); this.bGlass.setStyle("position: fixed; left: 320px; top: 96px;"); }
-                else { this.bObj.setAttr("class", "vbtn"); this.bGlass.setStyle("display: none;"); }
+                let op: char[64];
+                Io.snprintf(&op as char*, 64, "position: fixed; left: %dpx; top: 96px;", b.leftW as int + 16);
+                this.bObj.setStyle(&op as char*);
+                if ((ov & 2) != 0) {
+                    this.bObj.setAttr("class", "vbtn on");
+                    Io.snprintf(&op as char*, 64, "position: fixed; left: %dpx; top: 96px;", b.leftW as int + 140);
+                    this.bGlass.setStyle(&op as char*);
+                } else { this.bObj.setAttr("class", "vbtn"); this.bGlass.setStyle("display: none;"); }
                 if ((ov & 4) != 0) { this.bGlass.setAttr("class", "vbtn on"); } else { this.bGlass.setAttr("class", "vbtn"); }
             }
         }
@@ -821,6 +832,7 @@ struct Work {
     run(win: C.Win*, v: View*, b: B.Board*) => int {
         if (!this.live) { this.build(win); }
         this.sync(v, b);
+        this.runResize(win, b);
         let turn: float = win.wheelY();
         if (turn != 0.0 && this.ui.wantsMouse() && !this.wheelInspector(win, b, turn)) {
             let used: bool = false;
@@ -912,7 +924,7 @@ struct Work {
     tabLibOf(v: View*, k: int) => int { return v.tabLib[k]; }
 
     // true while Ui wants the mouse (valid after run()): the board must not act on that click
-    wantsMouse() => bool { return this.live && this.ui.wantsMouse(); }
+    wantsMouse() => bool { return this.live && (this.ui.wantsMouse() || this.edge != 0); }
 
     close() => void {
         if (this.live) { this.ui.destroy(); this.live = false; this.cur = nullptr; }

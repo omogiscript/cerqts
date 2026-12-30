@@ -2,7 +2,7 @@
     // width the inspector dock takes from the right of the window (0 while it is closed with I)
     rightW() => float {
         let w: float = 0.0;
-        if (this.inspecting) { w = RIGHT_W; }
+        if (this.inspecting) { w = this.rightSize; }
         return w;
     }
 
@@ -48,7 +48,7 @@
     // 2D: a part that is off the free part of the window is brought to its middle
     reveal(i: int, win: C.Win*) => void {
         if (this.pill3d) { return; }
-        let x0: float = LEFT_W;
+        let x0: float = this.leftW;
         let x1: float = (win.width() as float) - this.rightW();
         let y0: float = TOP_H;
         let y1: float = win.height() as float;

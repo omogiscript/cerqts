@@ -46,8 +46,14 @@ STATE
 
   cerqts-scene-inspector              Left dock: Scene list of placed parts (app/work_scene.oms) instead of Recent. Right dock:
                                       inspector always on (I hides it), Props first: x, y, rotation, value / key / name, actions
-                                      (app/work_object.oms, board/select.oms). Not compiled.
-  Not done: wires and a chip's inner parts as rows in the Scene list (tree), rename for any part.
+                                      (app/work_object.oms, board/select.oms). Compiled.
+  cerqts-resize-panels                Drag the inner edge of either dock (app/work_resize.oms; Board.leftW / rightSize,
+                                      left 160-360, right 300-520). Widths are not saved. Not compiled.
+  NEXT (agreed): 1) Scene list folders like Godot's dock: organising only, no parent transforms. Ctrl+G groups the
+  selection, folders nest and take dragged rows, clicking one selects its parts. Parts stay a flat list with a folder
+  id, saved under new JSON keys; undo, copy / paste, delete carry it. 2) Eye per part and folder (hidden: not drawn
+  or clickable in 2D and 3D, wires hide too, still simulates) and a by-type view.
+  Not done: wires and a chip's inner parts as rows in the Scene list, rename for any part.
 
 CHECK NEXT
   Scene list: click, Ctrl+click, wheel; selecting on the board highlights the row. Inspector: type x / y, value, key.

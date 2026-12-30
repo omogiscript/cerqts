@@ -1,6 +1,7 @@
 // src/app/theme.oms -- the style sheet every Ui screen shares (colours match the old canvas look).
 // Call apply() AFTER UI.TitleBar.init(): the .tb rules below override the bar's own 36 px defaults.
-// Left dock width 180 and the viewport toolbar (top 48, height 36) match LEFT_W / TOP_H in board/board.oms.
+// The docks' widths here are the starting ones (Board.leftW / rightSize, dragged in work_resize.oms);
+// the viewport toolbar (top 48, height 36) matches TOP_H in board/board.oms.
 // The root background is the caller's choice (setTheme): Home is opaque, the workspace is transparent so the canvas shows.
 module UI = import "standard/1/Ui.oms";
 
@@ -44,10 +45,10 @@ function apply(ui: UI.Ui*) => void {
     ui.addCss(".pal, .apal, .file, .addb { text-align: left; }");
     ui.addCss(".pal, .apal, .file { flex-shrink: 0; }");
     ui.addCss(".pal, .file { overflow: hidden; white-space: nowrap; }");
-    ui.addCss(".pal { width: 164px; height: 30px; line-height: 28px; padding: 0px 8px; }");
+    ui.addCss(".pal { height: 30px; line-height: 28px; padding: 0px 8px; }");
     ui.addCss(".apal { width: 636px; height: 30px; line-height: 28px; padding: 0px 10px; background-color: #12141C; border: 0px solid #12141C; border-radius: 5px; }");
     ui.addCss(".file { width: 140px; height: 32px; line-height: 30px; padding: 0px 10px; }");
-    ui.addCss(".addb { width: 164px; padding: 0px 12px; }");
+    ui.addCss(".addb { padding: 0px 12px; }");
     ui.addCss(".apal:hover { background-color: #1E2230; }");
     ui.addCss(".on { background-color: #3563D9; }");
     ui.addCss(".on:hover { background-color: #4B7BF2; }");

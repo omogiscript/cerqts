@@ -81,7 +81,7 @@
             this.itext(pen, x, y, why, 0x666A7AFF, limit);
             y = y + 24.0;
         }
-        if (y + 1.0 <= limit) { pen.fillRect(x, y, 300.0, 1.0, 0x343A52FF); }
+        if (y + 1.0 <= limit) { pen.fillRect(x, y, 284.0, 1.0, 0x343A52FF); }
         y = y + 8.0;
         if (this.sel < 0 || this.sel >= (this.parts.len as int)) {
             this.itext(pen, x, y, "Click a part to read its pins", 0x666A7AFF, limit);

@@ -420,7 +420,7 @@
         if (this.fitFrames > 0) { this.fit(win); this.fitFrames = this.fitFrames - 1; }
         let homeX: float[64]; let homeY: float[64];
         let rides: int = this.ridesApply(&homeX as float*, &homeY as float*);
-        this.gridDraw(pen, LEFT_W, TOP_H, win.width() as float, win.height() as float);
+        this.gridDraw(pen, this.leftW, TOP_H, win.width() as float, win.height() as float);
         this.artDraw(pen);
         this.seeHoverPin = -1;
         this.drawParts(win, pen, rides);
@@ -546,18 +546,18 @@
         Io.snprintf(&t as char*, 160, "frame %.1f ms   cpu %.1f   prepare %.1f   simulate %.1f   parts %.1f   wires %.1f   |   %d vertices, %d draw commands",
                     this.pfFrame as double, this.pfCpu as double, this.pfPrep as double, this.pfSim as double, this.pfParts as double, this.pfWires as double,
                     pen.vcount as int, pen.cmds.len as int);
-        pen.fillRect(LEFT_W + 6.0, 100.0, pen.textWidth(&t as char*, 1.0) + 8.0, 22.0, 0x000000CC);
-        pen.text(LEFT_W + 10.0, 104.0, &t as char*, 0xFFE082FF);
+        pen.fillRect(this.leftW + 6.0, 100.0, pen.textWidth(&t as char*, 1.0) + 8.0, 22.0, 0x000000CC);
+        pen.text(this.leftW + 10.0, 104.0, &t as char*, 0xFFE082FF);
         this.pfBus = this.pfBus * 0.9 + (((this.accBus / 1000) as float) / 1000.0) * 0.1;
         this.pfRoute = this.pfRoute * 0.9 + (((this.accRoute / 1000) as float) / 1000.0) * 0.1;
         this.pfMiss = this.pfMiss * 0.9 + (this.accMiss as float) * 0.1;
         let u: char[120];
         Io.snprintf(&u as char*, 120, "wires phase: bus detection %.1f ms   routes recomputed %.0f (%.1f ms)", this.pfBus as double, this.pfMiss as double, this.pfRoute as double);
-        pen.fillRect(LEFT_W + 6.0, 124.0, pen.textWidth(&u as char*, 1.0) + 8.0, 22.0, 0x000000CC);
-        pen.text(LEFT_W + 10.0, 128.0, &u as char*, 0xFFE082FF);
+        pen.fillRect(this.leftW + 6.0, 124.0, pen.textWidth(&u as char*, 1.0) + 8.0, 22.0, 0x000000CC);
+        pen.text(this.leftW + 10.0, 128.0, &u as char*, 0xFFE082FF);
         let v: char[120];
         Io.snprintf(&v as char*, 120, "route cache, this frame: layout changed %d, wire not stored %d, geometry moved %d", this.accReset, this.accNotFound, this.accGeo);
-        pen.fillRect(LEFT_W + 6.0, 148.0, pen.textWidth(&v as char*, 1.0) + 8.0, 22.0, 0x000000CC);
-        pen.text(LEFT_W + 10.0, 152.0, &v as char*, 0xFFE082FF);
+        pen.fillRect(this.leftW + 6.0, 148.0, pen.textWidth(&v as char*, 1.0) + 8.0, 22.0, 0x000000CC);
+        pen.text(this.leftW + 10.0, 152.0, &v as char*, 0xFFE082FF);
     }
 
