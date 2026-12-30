@@ -8,6 +8,7 @@
         if (t == 1) { n = 3; }     // 0, 1 ends, 2 move
         if (t == 2) { n = 5; }     // 0..3 radius (right bottom left top), 4 move
         if (t == 3) { n = 1; }     // move
+        if (t == 4) { n = 3; }     // the corners
         return n;
     }
 
@@ -65,6 +66,8 @@
         let y: float = q.y;
         if (q.t == 1 && k == 1) { x = q.x + q.w; y = q.y + q.h; }
         if (q.t == 1 && k == 2) { x = q.x + q.w * 0.5; y = q.y + q.h * 0.5; }
+        if (q.t == 4 && k == 1) { x = q.x + q.w; y = q.y + q.h; }
+        if (q.t == 4 && k == 2) { x = q.x + (q.a as float); y = q.y + (q.b as float); }
         if (q.t == 2) {
             if (k == 0) { x = q.x + q.w; }
             if (k == 1) { y = q.y + q.w; }
@@ -166,6 +169,14 @@
             }
             if (k == 0) { q.x = ex; q.y = ey; q.w = ox - ex; q.h = oy - ey; }
             else { q.w = ex - ox; q.h = ey - oy; }
+        } else if (q.t == 4) {                                      // a triangle corner; the other two stay
+            let ex: float = this.snapped(x); let ey: float = this.snapped(y);
+            if (k == 0) {
+                let bx: float = q.x + q.w; let by: float = q.y + q.h;
+                let cx: float = q.x + (q.a as float); let cy: float = q.y + (q.b as float);
+                q.x = ex; q.y = ey; q.w = bx - ex; q.h = by - ey; q.a = (cx - ex) as int; q.b = (cy - ey) as int;
+            } else if (k == 1) { q.w = ex - q.x; q.h = ey - q.y; }
+            else { q.a = (ex - q.x) as int; q.b = (ey - q.y) as int; }
         } else if (q.t == 2) {
             let r: float = F.absf(this.snapped(x) - q.x);
             if (F.absf(this.snapped(y) - q.y) > r) { r = F.absf(this.snapped(y) - q.y); }
@@ -263,6 +274,10 @@
                 if (ey < top) { top = ey; }
                 this.art.shapes.data[this.artSel].x = left; this.art.shapes.data[this.artSel].y = top;
                 this.art.shapes.data[this.artSel].w = F.absf(ex - this.artX); this.art.shapes.data[this.artSel].h = F.absf(ey - this.artY);
+            }
+            if (t == 4) {                  // drag out a right-angled triangle, then move its corners
+                this.art.shapes.data[this.artSel].w = ex - this.artX; this.art.shapes.data[this.artSel].h = ey - this.artY;
+                this.art.shapes.data[this.artSel].a = 0; this.art.shapes.data[this.artSel].b = (ey - this.artY) as int;
             }
             if (t == 1) { this.art.shapes.data[this.artSel].w = ex - this.artX; this.art.shapes.data[this.artSel].h = ey - this.artY; }
             if (t == 2) {

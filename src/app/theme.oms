@@ -115,6 +115,11 @@ function apply(ui: UI.Ui*) => void {
     ui.addCss(".hub:hover { background-color: #4B7BF2; }");
     ui.addCss(".whl.on { background-color: #3563D9; }");
 
+    // object view buttons, top left (app/work.oms)
+    ui.addCss(".vbtn { box-sizing: border-box; width: 116px; height: 36px; line-height: 34px; padding: 0px; text-align: center; border-radius: 18px; color: #FFFFFF; background-color: #1E2230; border: 2px solid #4B7BF2; box-shadow: 0px 4px 12px #00000080; font-weight: bold; }");
+    ui.addCss(".vbtn:hover { background-color: #2B3148; }");
+    ui.addCss(".vbtn.on { background-color: #3563D9; }");
+
     // polish: same look as oms browser. Later rules win.
     ui.addCss(".tb { border-bottom: 1px solid #2A2F40; }");
     ui.addCss(".mtabon { border-bottom: 2px solid #3563D9; color: #E8ECF8; }");

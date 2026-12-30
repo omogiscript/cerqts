@@ -95,6 +95,13 @@ function fitSide(d: ChipDef*) => void {
         if (q.t == 3) { continue; }
         let ax: float = q.x; let ay: float = q.y; let bx: float = q.x + q.w; let by: float = q.y + q.h;
         if (q.t == 2) { ax = q.x - q.w; ay = q.y - q.w; bx = q.x + q.w; by = q.y + q.w; }
+        if (q.t == 4) {
+            let px: float = q.x + (q.a as float); let py: float = q.y + (q.b as float);
+            if (ax > bx) { let s: float = ax; ax = bx; bx = s; }
+            if (ay > by) { let s: float = ay; ay = by; by = s; }
+            if (px < ax) { ax = px; } if (px > bx) { bx = px; }
+            if (py < ay) { ay = py; } if (py > by) { by = py; }
+        }
         if (bx < ax) { let s: float = ax; ax = bx; bx = s; }
         if (by < ay) { let s: float = ay; ay = by; by = s; }
         if (!any || ax < x0) { x0 = ax; }
@@ -115,6 +122,7 @@ function fitSide(d: ChipDef*) => void {
         q.x = (q.x - d.sideX) * d.sideK;
         q.y = (q.y - d.sideY) * d.sideK;
         if (q.t != 3) { q.w = q.w * d.sideK; q.h = q.h * d.sideK; q.rad = q.rad * d.sideK; q.lw = q.lw * d.sideK; }
+        if (q.t == 4) { q.a = ((q.a as float) * d.sideK) as int; q.b = ((q.b as float) * d.sideK) as int; }
         d.sideFace.shapes.data[i] = q;
     }
 }

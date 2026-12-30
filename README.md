@@ -59,6 +59,8 @@ The round button at the bottom right switches views. The toolbars, tabs, parts l
 | 2D | Fit, Draw, Probe, Info (inspector), Snap |
 | 3D | Fit, Top, Follow, zoom in, zoom out |
 
+Something with buttons on its face opens in **Object view** (button at the top left), which shows a chip tab as the finished thing: a case in the shape of its drawing, with a key cap for each button on its face. Click a cap to press it. **Glass** opens the case to show the circuit inside.
+
 In 3D, drag empty board or right-drag to turn and use the wheel to zoom. **Follow** keeps the camera on the selected part or a moving body. A see-through chip is an open tray with its circuit drawn flat inside. **Look inside** opens the 2D inside view, and **Back** returns to 3D.
 
 `oms --execute src\view3d.oms [project.omni]` opens a read-only 3D viewer on its own.

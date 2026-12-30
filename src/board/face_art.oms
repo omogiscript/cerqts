@@ -87,6 +87,7 @@
             q.x = (q.x - cx) * s;
             q.y = (q.y - cy) * s;
             if (q.t != 3) { q.w = q.w * s; q.h = q.h * s; q.rad = q.rad * s; q.lw = q.lw * s; }     // text keeps its packed size
+            if (q.t == 4) { q.a = ((q.a as float) * s) as int; q.b = ((q.b as float) * s) as int; }
             this.face.shapes.push(q);
         }
         let n: int = 0;

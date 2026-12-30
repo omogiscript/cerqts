@@ -268,6 +268,12 @@
             let b: float = q.y + q.h;
             if (q.t == F.S_CIRCLE) { l = q.x - q.w; r = q.x + q.w; t = q.y - q.w; b = q.y + q.w; }
             if (q.t == F.S_TEXT) { r = q.x; b = q.y; }      // x, y is the middle; the margin covers the letters
+            if (q.t == F.S_TRI) {
+                if (q.x + (q.a as float) < x0) { x0 = q.x + (q.a as float); }
+                if (q.x + (q.a as float) > x1) { x1 = q.x + (q.a as float); }
+                if (q.y + (q.b as float) < y0) { y0 = q.y + (q.b as float); }
+                if (q.y + (q.b as float) > y1) { y1 = q.y + (q.b as float); }
+            }
             if (r < l) { let k: float = l; l = r; r = k; }
             if (b < t) { let k: float = t; t = b; b = k; }
             if (l < x0) { x0 = l; }

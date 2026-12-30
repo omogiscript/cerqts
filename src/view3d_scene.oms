@@ -77,6 +77,34 @@ function lathe(p3: C.Pen3D*, out: OGL.Mesh*, round: bool, axis: int) => void {
     CMem.free(v as void*); CMem.free(ix as void*);
 }
 
+// triangular prism
+function prism(p3: C.Pen3D*, out: OGL.Mesh*) => void {
+    let v = CMem.malloc((18 * 8 * 4) as u64) as float*;
+    let ix = CMem.malloc((24 * 4) as u64) as u32*;
+    let px: float[3]; let pz: float[3];
+    px[0] = 0.0; pz[0] = 0.0; px[1] = 1.0; pz[1] = 0.0; px[2] = 0.0; pz[2] = 1.0;
+    for (i in 0..<3) {
+        vert(v, i, px[i], 0.5, pz[i], 0.0, 1.0, 0.0, 1);
+        vert(v, 3 + i, px[i], -0.5, pz[i], 0.0, -1.0, 0.0, 1);
+    }
+    for (i in 0..<3) { ix[i] = i as u32; ix[3 + i] = (3 + i) as u32; }
+    let n: int = 6;
+    for (e in 0..<3) {
+        let j: int = (e + 1) % 3;
+        let nx: float = pz[j] - pz[e]; let nz: float = px[e] - px[j];
+        let len: float = C.msqrt(nx * nx + nz * nz);
+        nx = nx / len; nz = nz / len;
+        let o: int = 6 + e * 4;
+        vert(v, o, px[e], 0.5, pz[e], nx, 0.0, nz, 1); vert(v, o + 1, px[j], 0.5, pz[j], nx, 0.0, nz, 1);
+        vert(v, o + 2, px[j], -0.5, pz[j], nx, 0.0, nz, 1); vert(v, o + 3, px[e], -0.5, pz[e], nx, 0.0, nz, 1);
+        let a: u32 = o as u32;
+        ix[n] = a; ix[n + 1] = a + 1; ix[n + 2] = a + 2; ix[n + 3] = a; ix[n + 4] = a + 2; ix[n + 5] = a + 3;
+        n = n + 6;
+    }
+    p3.createMesh(out, v, 18 * 8, ix, n);
+    CMem.free(v as void*); CMem.free(ix as void*);
+}
+
 // resistor colour code, 0..9
 function bandColor(d: int) => u32 {
     let c: u32[10];
@@ -91,6 +119,8 @@ struct Scene {
     cube: OGL.Mesh;
     plane: OGL.Mesh;
     ball: OGL.Mesh;              // sphere, diameter 1
+    wedge: OGL.Mesh;             // triangle (0,0) (1,0) (0,1) in x, z, 1 thick
+    spin: float = 0.0;           // propeller angle
     rodX: OGL.Mesh;              // cylinders of length 1 and diameter 1, lying along x, y and z
     rodY: OGL.Mesh;
     rodZ: OGL.Mesh;
@@ -122,6 +152,7 @@ struct Scene {
         this.p3.createCube(&this.cube);
         this.p3.createPlane(&this.plane);
         lathe(this.p3, &this.ball, true, 1);
+        prism(this.p3, &this.wedge);
         lathe(this.p3, &this.rodX, false, 0);
         lathe(this.p3, &this.rodY, false, 1);
         lathe(this.p3, &this.rodZ, false, 2);
@@ -334,6 +365,8 @@ struct Scene {
             if (i == 2) o[i] = o[i] + this.fz;
             d[i] = this.orbit[i * 4] * dx + this.orbit[i * 4 + 1] * dy - this.orbit[i * 4 + 2];
         }
+        board.hasObj3d = this.hasObject(board);
+        if (board.obj3d && board.hasObj3d) { this.aimObject(win, board, &o as float*, &d as float*); return; }
         let hx: float = 0.0; let hy: float = 0.0;
         if (win.mouseDown() && !win.mousePressed()) {            // dragging: stay on the plane the press was on
             if (this.hitPlane(&o as float*, &d as float*, this.aimY, &hx, &hy) > 0.0) { this.hitX = hx; this.hitY = hy; }
@@ -441,10 +474,20 @@ struct Scene {
     paint(win: C.Win*, board: B.Board*, rides: int) => void {
         let tw: int = (this.bw * this.scale) as int;
         let th: int = (this.bh * this.scale) as int;
-        if (this.pen.beginTarget(&this.ground, tw, th, 0x0E1016FF)) {
+        let cut: bool = this.outlineSkin(board) != 0;      // the board has a shape: nothing is painted around it
+        let back: u32 = 0x0E1016FF;
+        if (cut) back = 0x00000000;
+        if (this.pen.beginTarget(&this.ground, tw, th, back)) {
             this.pen.scale(this.scale, this.scale);
-            board.gridDraw(this.pen, 0.0, 0.0, this.bw, this.bh);
-            board.artDraw(this.pen);
+            if (!cut) {
+                board.gridDraw(this.pen, 0.0, 0.0, this.bw, this.bh);
+                board.artDraw(this.pen);
+            } else {                                        // only the lettering: the frame drawn round it would hide the shape
+                for (i in 0..<(board.art.shapes.len as int)) {
+                    if (board.art.shapes.data[i].t != F.S_TEXT) continue;
+                    F.drawShape(this.pen, &board.art, i as u64, board.panX, board.panY, board.zoom, 0, F.shapeColor(board.art.shapes.data[i].c));
+                }
+            }
             board.drawWires(this.pen);
             board.drawCar(win, this.pen);
             for (i in 0..<(board.parts.len as int)) {            // what is selected
@@ -621,6 +664,194 @@ struct Scene {
         this.put(&this.rodZ, x, y, z, WHEEL_R * 0.3, WHEEL_R * 0.3, WHEEL_W + 14.0, GOLD);
     }
 
+    // a flat block from (x, z), with sides (ux, uz) and (vx, vz), standing from y up h. tri: only the half at (x, z)
+    block(x: float, z: float, ux: float, uz: float, vx: float, vz: float, y: float, h: float, tri: bool, color: u32) => void {
+        C.matIdentity(this.local);
+        this.local[0] = ux; this.local[2] = uz;
+        this.local[5] = h;
+        this.local[8] = vx; this.local[10] = vz;
+        this.local[13] = y + h * 0.5;
+        if (tri) { this.local[12] = x; this.local[14] = z; }
+        else { this.local[12] = x + (ux + vx) * 0.5; this.local[14] = z + (uz + vz) * 0.5; }
+        C.matMul(this.model, this.base, this.local);
+        if (tri) this.p3.draw(&this.wedge, this.model, color);
+        else this.p3.draw(&this.cube, this.model, color);
+    }
+
+    // a filled rectangle of a drawing, with its turn and corner radius
+    slab(q: F.Shape, y: float, h: float, color: u32) => void {
+        let mx: float = q.x + q.w * 0.5; let my: float = q.y + q.h * 0.5;
+        let c: float = C.mcos(q.ang * 0.0174532925); let s: float = C.msin(q.ang * 0.0174532925);
+        let r: float = q.rad;
+        if (r > q.w * 0.5) r = q.w * 0.5;
+        if (r > q.h * 0.5) r = q.h * 0.5;
+        for (n in 0..<2) {                                   // two crossing boxes leave the corners free
+            let w: float = q.w - r * 2.0; let d: float = q.h;
+            if (n == 1) { w = q.w; d = q.h - r * 2.0; }
+            if (n == 1 && r <= 0.0) continue;
+            this.block(mx - (w * c - d * s) * 0.5, my - (w * s + d * c) * 0.5, w * c, w * s, 0.0 - d * s, d * c, y, h, false, color);
+        }
+        if (r <= 0.0) return;
+        for (n in 0..<4) {
+            let ox: float = (((n % 2) * 2 - 1) as float) * (q.w * 0.5 - r);
+            let oy: float = (((n / 2) * 2 - 1) as float) * (q.h * 0.5 - r);
+            this.post(mx + ox * c - oy * s, y, my + ox * s + oy * c, r, h, color);
+        }
+    }
+
+    wedgeShape(q: F.Shape, y: float, h: float, color: u32) => void {
+        this.block(q.x, q.y, q.w, q.h, q.a as float, q.b as float, y, h, true, color);
+    }
+
+    // every shape of the side drawing as a solid, later shapes a little taller so they are not hidden
+    profile(d: Ch.ChipDef*) => void {
+        for (i in 0..<(d.sideFace.shapes.len as int)) {
+            let q: F.Shape = d.sideFace.shapes.data[i];
+            let col: u32 = F.shapeColor(q.c);
+            let h: float = 14.0 + (i as float) * 1.5;
+            if (q.t == 0) this.slab(q, 2.0, h, col);
+            if (q.t == 1) this.bar(q.x, h, q.y, q.x + q.w, h, q.y + q.h, 5.0, col);
+            if (q.t == 2) this.post(q.x, 2.0, q.y, q.w, h, col);
+            if (q.t == 4) this.wedgeShape(q, 2.0, h, col);
+        }
+    }
+
+    // the colour of the body in this circuit's own chip drawing (its largest filled shape), 0 = no shape
+    outlineSkin(board: B.Board*) => u32 {
+        let skin: u32 = 0;
+        let most: float = 0.0;
+        if (board.face.placed && board.face.k > 0.0) {
+            for (i in 0..<(board.face.shapes.len as int)) {
+                let q: F.Shape = board.face.shapes.data[i];
+                let area: float = q.w * q.h;
+                if (q.t == 2) area = 3.14 * q.w * q.w;
+                if (q.fill == 1 && (q.t == 0 || q.t == 2) && area > most) { most = area; skin = F.shapeColor(q.c); }
+            }
+        }
+        return skin;
+    }
+
+    // the board itself in the shape of that drawing, under the circuit it was made from
+    outline(board: B.Board*, skin: u32, y: float, h: float) => void {
+        let u: float = 1.0 / board.face.k;                  // drawing units back to workspace units
+        this.useAt(board.face.ox, board.face.oy, 1.0, 0.0);
+        let n: int = board.face.spots.len as int;
+        if (n >= 20) {                                      // a keyboard: a rectangular case round its keys
+            let x0: float = board.face.spots.data[0].x; let x1: float = x0;
+            let y0: float = board.face.spots.data[0].y; let y1: float = y0;
+            for (i in 1..<n) {
+                let p: F.Spot = board.face.spots.data[i];
+                if (p.x < x0) x0 = p.x;
+                if (p.x > x1) x1 = p.x;
+                if (p.y < y0) y0 = p.y;
+                if (p.y > y1) y1 = p.y;
+            }
+            let m: float = this.capSize(board) * board.face.k;          // one key of margin, face units
+            let r: F.Shape;
+            r.t = 0; r.fill = 1; r.ang = 0.0;
+            r.x = (x0 - m) * u; r.y = (y0 - m) * u; r.w = (x1 - x0 + m * 2.0) * u; r.h = (y1 - y0 + m * 2.0) * u;
+            r.rad = m * 0.4 * u;
+            this.slab(r, y, h, skin);
+            this.useWorld();
+            return;
+        }
+        for (i in 0..<(board.face.shapes.len as int)) {
+            let q: F.Shape = board.face.shapes.data[i];
+            if (q.fill != 1 || F.shapeColor(q.c) != skin) continue;
+            q.x = q.x * u; q.y = q.y * u; q.w = q.w * u; q.h = q.h * u; q.rad = q.rad * u;
+            q.a = ((q.a as float) * u) as int; q.b = ((q.b as float) * u) as int;
+            if (q.t == 0) this.slab(q, y, h, skin);
+            if (q.t == 2) this.post(q.x, y, q.y, q.w, h, skin);
+            if (q.t == 4) this.wedgeShape(q, y, h, skin);
+        }
+        this.useWorld();
+    }
+
+    // ---- the object view: a case in the shape of the face, with a cap for every part shown on it ----
+    caseHeight(board: B.Board*) => float { return 24.0 / board.face.k; }
+
+    // something with buttons on its face has an object to show
+    hasObject(board: B.Board*) => bool {
+        let found: bool = false;
+        if (this.outlineSkin(board) != 0) {
+            for (s in 0..<(board.face.spots.len as int)) {
+                let j: int = board.face.spots.data[s].part;
+                if (j < 0 || j >= (board.parts.len as int)) continue;
+                let kind: int = board.parts.data[j].kind;
+                if (kind == M.BTN || kind == M.SW || kind == M.KEY) found = true;
+            }
+        }
+        return found;
+    }
+
+    // how wide a cap is, in workspace units: a little less than the closest two parts on the face
+    capSize(board: B.Board*) => float {
+        let best: float = 1600.0;                          // face units, squared
+        let n: int = board.face.spots.len as int;
+        for (i in 0..<n) {
+            for (j in (i + 1)..<n) {
+                let dx: float = board.face.spots.data[i].x - board.face.spots.data[j].x;
+                let dy: float = board.face.spots.data[i].y - board.face.spots.data[j].y;
+                let d: float = dx * dx + dy * dy;
+                if (d > 1.0 && d < best) best = d;
+            }
+        }
+        return C.msqrt(best) * 0.84 / board.face.k;
+    }
+
+    keys(board: B.Board*) => void {
+        let u: float = 1.0 / board.face.k;
+        let size: float = this.capSize(board);
+        let top: float = this.caseHeight(board);
+        this.useAt(board.face.ox, board.face.oy, 1.0, 0.0);
+        for (s in 0..<(board.face.spots.len as int)) {
+            let j: int = board.face.spots.data[s].part;
+            if (j < 0 || j >= (board.parts.len as int)) continue;
+            let kind: int = board.parts.data[j].kind;
+            if (kind != M.BTN && kind != M.SW && kind != M.KEY) continue;
+            let x: float = board.face.spots.data[s].x * u; let z: float = board.face.spots.data[s].y * u;
+            let down: bool = board.parts.data[j].down;
+            let rise: float = 10.0 * u;
+            if (down) rise = 5.0 * u;
+            let col: u32 = 0x15161CFF;
+            if (down) col = 0x3563D9FF;
+            let q: F.Shape;
+            q.t = 0; q.fill = 1; q.ang = 0.0;
+            q.x = x - size * 0.5; q.y = z - size * 0.5; q.w = size; q.h = size; q.rad = size * 0.18;
+            this.slab(q, top, rise, col);
+            q.x = x - size * 0.39; q.y = z - size * 0.42; q.w = size * 0.78; q.h = size * 0.74; q.rad = size * 0.14;
+            this.slab(q, top + rise, u, 0x3A3F4EFF);
+            if (board.parts.data[j].lbl0 != 0) {
+                let name: char* = board.keyName(board.parts.data[j].lbl0);
+                let h: float = size * 0.3;
+                let wide: float = (CStr.strlen(name) as float) * h * 0.6;
+                if (wide > size * 0.72) { h = h * size * 0.72 / wide; wide = size * 0.72; }
+                this.text(name, x - wide * 0.5, top + rise + u * 1.5, z - h * 0.6, h, 0xE8ECF8FF);
+            }
+        }
+        this.useWorld();
+    }
+
+    // the object view's picking: a click on a cap is a click on its part; anywhere else is empty space
+    aimObject(win: C.Win*, board: B.Board*, o: float*, d: float*) => void {
+        if (win.mouseDown() && !win.mousePressed()) return;       // held: the part must not be dragged
+        let u: float = 1.0 / board.face.k;
+        let half: float = this.capSize(board) * 0.5;
+        let hx: float = 0.0; let hy: float = 0.0;
+        this.over = -1;
+        this.hitX = -100000.0; this.hitY = -100000.0;
+        if (this.hitPlane(o, d, this.caseHeight(board) + 11.0 * u, &hx, &hy) <= 0.0) return;
+        for (s in 0..<(board.face.spots.len as int)) {
+            let j: int = board.face.spots.data[s].part;
+            if (j < 0 || j >= (board.parts.len as int)) continue;
+            let dx: float = hx - (board.face.ox + board.face.spots.data[s].x * u);
+            let dy: float = hy - (board.face.oy + board.face.spots.data[s].y * u);
+            if (dx >= 0.0 - half && dx <= half && dy >= 0.0 - half && dy <= half) {
+                this.over = j; this.hitX = board.parts.data[j].x; this.hitY = board.parts.data[j].y;
+            }
+        }
+    }
+
     // ---- drawn chips ----
     // is board point (x, y), in face units, on the filled rectangle or circle q
     covers(q: F.Shape, x: float, y: float) => bool {
@@ -631,13 +862,13 @@ struct Scene {
     }
 
     // how many raised layers lie at (x, y) among the first `count` shapes. A shape that fills the body is the body
-    levelAt(d: Ch.ChipDef*, x: float, y: float, count: int) => int {
+    levelAt(d: Ch.ChipDef*, x: float, y: float, count: int, skin: u32) => int {
         let level: int = 0;
         for (i in 0..<count) {
             let q: F.Shape = d.face.shapes.data[i];
             let area: float = q.w * q.h;
             if (q.t == 2) area = 3.14 * q.w * q.w;
-            if (area < d.face.w * d.face.h * 3.0 && this.covers(q, x, y)) level = level + 1;
+            if (area < d.face.w * d.face.h * 3.0 && F.shapeColor(q.c) != skin && this.covers(q, x, y)) level = level + 1;
         }
         return level;
     }
@@ -675,8 +906,23 @@ struct Scene {
             if (!found && q.fill == 1 && q.t == 0 && q.w * q.h >= d.face.w * d.face.h * 3.0) {
                 found = true;
                 skin = F.shapeColor(q.c);
-                this.box(q.x + q.w * 0.5, deck + thick * 0.5, q.y + q.h * 0.5, q.w, thick, q.h, skin);
             }
+        }
+        if (!found) {                                        // else the colour of the largest filled shape
+            let most: float = 0.0;
+            for (i in 0..<ns) {
+                let q: F.Shape = d.face.shapes.data[i];
+                let area: float = q.w * q.h;
+                if (q.t == 2) area = 3.14 * q.w * q.w;
+                if (q.fill == 1 && (q.t == 0 || q.t == 2) && area > most) { most = area; skin = F.shapeColor(q.c); found = true; }
+            }
+        }
+        for (i in 0..<ns) {                                  // the body: every filled shape of that colour, as one block
+            let q: F.Shape = d.face.shapes.data[i];
+            if (q.fill != 1 || F.shapeColor(q.c) != skin) continue;
+            if (q.t == 0) this.slab(q, deck, thick, skin);
+            if (q.t == 2) this.post(q.x, deck, q.y, q.w, thick, skin);
+            if (q.t == 4) this.wedgeShape(q, deck, thick, skin);
         }
         if (!found) this.box(0.0, deck + thick * 0.5, 0.0, d.face.w * 2.0, thick, d.face.h * 2.0, skin);
 
@@ -685,10 +931,12 @@ struct Scene {
             let col: u32 = F.shapeColor(q.c);
             let area: float = q.w * q.h;
             if (q.t == 2) area = 3.14 * q.w * q.w;
+            if (q.fill == 1 && F.shapeColor(q.c) == skin && q.t != 1 && q.t != 3) continue;      // part of the body
+            if (q.t == 4) this.wedgeShape(q, top + (this.levelAt(d, q.x, q.y, i, skin) as float) * step, step, col);
             if (q.t == 0 && area < d.face.w * d.face.h * 3.0) {
                 let mx: float = q.x + q.w * 0.5; let my: float = q.y + q.h * 0.5;
-                let y: float = top + (this.levelAt(d, mx, my, i) as float) * step;
-                if (q.fill == 1) this.box(mx, y + step * 0.5, my, q.w, step, q.h, col);
+                let y: float = top + (this.levelAt(d, mx, my, i, skin) as float) * step;
+                if (q.fill == 1) this.slab(q, y, step, col);
                 else {
                     this.bar(q.x, y + 1.0, q.y, q.x + q.w, y + 1.0, q.y, 2.0, col);
                     this.bar(q.x, y + 1.0, q.y + q.h, q.x + q.w, y + 1.0, q.y + q.h, 2.0, col);
@@ -697,7 +945,7 @@ struct Scene {
                 }
             }
             if (q.t == 2 && area < d.face.w * d.face.h * 3.0) {
-                let y: float = top + (this.levelAt(d, q.x, q.y, i) as float) * step;
+                let y: float = top + (this.levelAt(d, q.x, q.y, i, skin) as float) * step;
                 let h: float = step;
                 if (q.fill != 1) h = 1.0;
                 this.post(q.x, y, q.y, q.w, h, col);
@@ -706,13 +954,15 @@ struct Scene {
                 let ex: float = q.x + q.w; let ey: float = q.y + q.h;
                 let lift: float = 0.0;
                 if (ex > d.face.w || ex < 0.0 - d.face.w || ey > d.face.h || ey < 0.0 - d.face.h) lift = C.msqrt(q.w * q.w + q.h * q.h) * 0.8;
-                this.bar(q.x, top + 2.0, q.y, ex, top + 2.0 + lift, ey, 3.0, col);
+                let ly: float = top + 2.0;
+                if (C.msqrt(q.x * q.x) >= d.face.w - 1.0) ly = floor + 2.0;      // a lead from a pin lies on the board
+                this.bar(q.x, ly, q.y, ex, ly + lift, ey, 3.0, col);
                 if (lift > 0.0) this.put(&this.ball, ex, top + 2.0 + lift, ey, 6.0, 6.0, 6.0, col);
             }
             if (q.t == 3) {
                 let w: char[20];
                 F.unpackText4(q.a, q.b, q.a2, q.b2, &w as char*);
-                let y: float = top + (this.levelAt(d, q.x, q.y, i) as float) * step;
+                let y: float = top + (this.levelAt(d, q.x, q.y, i, skin) as float) * step;
                 this.text(&w as char*, q.x - (CStr.strlen(&w as char*) as float) * 3.5, y + 0.6, q.y - 7.0, 14.0, col);
             }
         }
@@ -733,7 +983,7 @@ struct Scene {
             if (j < 0 || j >= np) continue;
             let kind: int = d.parts.data[j].kind;
             let x: float = d.face.spots.data[q].x; let z: float = d.face.spots.data[q].y;
-            let y: float = top + (this.levelAt(d, x, z, ns) as float) * step;
+            let y: float = top + (this.levelAt(d, x, z, ns, skin) as float) * step;
             let inst: int = board.lg.childInst(owner, j);
             let at: int = board.lg.flatOfInst(inst);
             let live: bool = on && at >= 0 && at < (board.flat.len as int);
@@ -800,6 +1050,12 @@ struct Scene {
                 }
                 return;
             }
+            // a craft has a side drawing: stand its outline up off the board, the same shape 2D shows
+            if (d != nullptr && d.sideFace.shapes.len > 0 && (board.rig.phys.side || d.face.shapes.len == 0)) {
+                this.useAt(bx0, by0, c, sn);
+                this.profile(d);
+                return;
+            }
             if (d != nullptr && d.face.on && d.face.shapes.len > 0) {
                 this.chip(board, d, i, bx0, by0, rot, c, sn, 0.0);
                 return;
@@ -839,6 +1095,27 @@ struct Scene {
             let roll: float = 0.0;
             if (on && board.rig.phys.ready) roll = board.rig.phys.rolled(i * M.SLOTS) * 6299.2;
             this.wheel(0.0, WHEEL_R, 0.0, 0.0 - roll);
+        }
+        else if (kind == M.PROP) {
+            if (on) this.spin = this.spin + 0.13;
+            this.post(0.0, 2.0, 0.0, thin * 0.18, 16.0, 0x2A2C34FF);                 // motor
+            let r: float = thin * 0.75; let bx: float = C.mcos(this.spin) * r; let bz: float = C.msin(this.spin) * r;
+            this.bar(0.0 - bx, 20.0, 0.0 - bz, bx, 20.0, bz, 4.0, 0x15161CFF);
+            this.post(0.0, 18.0, 0.0, 4.0, 6.0, SILVER);
+        }
+        else if (kind == M.WING) {
+            this.box(0.0, 8.0, 0.0, w * 0.55, 4.0, d * 2.0, 0xD83A34FF);
+            this.box(w * 0.3, 8.0, 0.0, w * 0.08, 5.0, d * 2.0, 0xE8ECF8FF);        // leading edge
+        }
+        else if (kind == M.TAIL) {
+            this.box(0.0, 8.0, 0.0, w * 0.45, 3.0, d * 1.2, 0xD83A34FF);
+            this.bar(w * 0.2, 9.0, 0.0, 0.0 - w * 0.2, 30.0, 0.0, 3.0, 0xD83A34FF);  // fin
+            this.bar(0.0 - w * 0.2, 30.0, 0.0, 0.0 - w * 0.22, 9.0, 0.0, 3.0, 0xD83A34FF);
+        }
+        else if (kind == M.BODY) {
+            this.box(0.0, 12.0, 0.0, w * 0.9, 18.0, d * 0.55, 0xC9CDD6FF);
+            this.put(&this.ball, w * 0.45, 12.0, 0.0, d * 0.55, 18.0, d * 0.55, 0x3563D9FF);
+            this.put(&this.ball, 0.0 - w * 0.45, 12.0, 0.0, d * 0.55, 18.0, d * 0.55, 0xC9CDD6FF);
         }
         else if (kind == M.RES || kind == M.DIODE) {
             let len: float = w * 0.6; let t: float = d * 0.6;
@@ -1060,10 +1337,17 @@ struct Scene {
 
         let k: float = this.k;
         this.useWorld();                                     // the board: a slab with the canvas on top
-        this.box((this.x0 + this.bw * 0.5 - this.cx) * k, -0.051, (this.y0 + this.bh * 0.5 - this.cz) * k, this.bw * k, 0.1, this.bh * k, 0x1C2030FF);
-        this.sheet(this.ground.tex, this.x0, this.y0, this.x0 + this.bw, this.y0 + this.bh, 0.0);
+        let skin: u32 = this.outlineSkin(board);
+        let object: bool = board.obj3d && this.hasObject(board);          // the finished thing: case and keys
+        let solid: bool = object && !board.glass3d;            // closed case: the circuit inside is not drawn
+        if (object) this.keys(board);
+        if (solid) this.outline(board, skin, 0.0, this.caseHeight(board));
+        if (skin != 0) this.outline(board, skin, -21.0, 20.0);
+        else this.box((this.x0 + this.bw * 0.5 - this.cx) * k, -0.051, (this.y0 + this.bh * 0.5 - this.cz) * k, this.bw * k, 0.1, this.bh * k, 0x1C2030FF);
+        if (!solid) this.sheet(this.ground.tex, this.x0, this.y0, this.x0 + this.bw, this.y0 + this.bh, 0.0);
 
         let n: int = board.parts.len as int;
+        if (solid) n = 0;
         for (i in 0..<n) {
             let c: float = 1.0; let sn: float = 0.0;         // how far the body under this part has turned
             let ride: int = -1;

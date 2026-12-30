@@ -82,6 +82,9 @@ struct Board {
     pill3d: bool = false;        // the 3D view is showing: the pills go at pillX, pillY
     pillX: float = 0.0; pillY: float = 0.0;
     follow3d: bool = false;      // the 3D camera follows the selected part or a moving body
+    hasObj3d: bool = false;      // the circuit in 3D has an object view
+    obj3d: bool = true;          // 3D shows the finished object (case and keys), not just the circuit
+    glass3d: bool = false;       // ... with the case see-through
     panning: bool = false;       // empty space is being dragged with the left button
     moved: bool = false;
     grabX: float = 0.0;

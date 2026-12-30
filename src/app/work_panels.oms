@@ -7,7 +7,7 @@
     // ---- small helpers ----
     toolName(t: int) => char* {
         let s: char* = "Move";
-        if (t == 1) { s = "Rectangle"; } if (t == 2) { s = "Line"; } if (t == 3) { s = "Circle"; } if (t == 4) { s = "Text"; }
+        if (t == 1) { s = "Rectangle"; } if (t == 2) { s = "Line"; } if (t == 3) { s = "Circle"; } if (t == 4) { s = "Text"; } if (t == 5) { s = "Triangle"; }
         return s;
     }
 
@@ -82,7 +82,7 @@
         this.dpal.setAttr("class", "palette dpal");
         this.dpal.gap = 4.0;
         this.dView = this.btn(this.dpal, "View: Top", "btn dw");
-        for (let t: int = 0; t < 5; t = t + 1) { this.dTool[t] = this.btn(this.dpal, this.toolName(t), "btn dw"); }
+        for (let t: int = 0; t < 6; t = t + 1) { this.dTool[t] = this.btn(this.dpal, this.toolName(t), "btn dw"); }
         this.dFill = this.btn(this.dpal, "Outline", "btn dw");
         this.dSwRow = this.dpal.row();
         this.dSwRow.style("flex-wrap: wrap; flex-shrink: 0;");
@@ -259,7 +259,7 @@
         if (!on) { return; }
         if (this.sTool != b.artTool) {
             this.sTool = b.artTool;
-            for (let t: int = 0; t < 5; t = t + 1) {
+            for (let t: int = 0; t < 6; t = t + 1) {
                 if (t == b.artTool) { this.dTool[t].setAttr("class", "btn dw accent"); } else { this.dTool[t].setAttr("class", "btn dw"); }
             }
         }
@@ -335,7 +335,7 @@
             }
         }
         // draw mode palette
-        for (let t: int = 0; t < 5; t = t + 1) { if (this.dTool[t].pressed) { b.artToolSet(t); } }
+        for (let t: int = 0; t < 6; t = t + 1) { if (this.dTool[t].pressed) { b.artToolSet(t); } }
         if (this.dFill.pressed) { b.artFillFlip(); }
         for (let c: int = 0; c < F.NCOLORS; c = c + 1) { if (this.dSw[c].pressed) { b.artColorSet(c); } }
         if (this.dPick.changed) {                     // "#rrggbb" -> 0xRRGGBBAA

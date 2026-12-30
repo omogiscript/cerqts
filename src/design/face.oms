@@ -17,6 +17,7 @@ const S_RECT: int = 0;
 const S_LINE: int = 1;
 const S_CIRCLE: int = 2;
 const S_TEXT: int = 3;
+const S_TRI: int = 4;                // corners (x, y), (x + w, y + h), (x + a, y + b); editor tool 5
 
 const T_MOVE: int = 0;               // editor tools 1..4 draw shape (tool - 1)
 const T_TEXT: int = 4;
@@ -589,6 +590,18 @@ function drawShape(pen: C.Pen2D*, f: Face*, i: u64, cx: float, cy: float, z: flo
         }
     }
     if (t == S_LINE) { pen.line(ax, ay, bx, by, strokeW(f, i, z), col); }
+    if (t == S_TRI) {
+        let q: Shape = f.shapes.data[i];
+        let x1: float = cx + turnX(q.x, q.y, rot) * z; let y1: float = cy + turnY(q.x, q.y, rot) * z;
+        let x2: float = cx + turnX(q.x + q.w, q.y + q.h, rot) * z; let y2: float = cy + turnY(q.x + q.w, q.y + q.h, rot) * z;
+        let x3: float = cx + turnX(q.x + (q.a as float), q.y + (q.b as float), rot) * z;
+        let y3: float = cy + turnY(q.x + (q.a as float), q.y + (q.b as float), rot) * z;
+        if (q.fill == 1) { pen.fillTriangle(x1, y1, x2, y2, x3, y3, col); }
+        else {
+            pen.line(x1, y1, x2, y2, strokeW(f, i, z), col); pen.line(x2, y2, x3, y3, strokeW(f, i, z), col);
+            pen.line(x3, y3, x1, y1, strokeW(f, i, z), col);
+        }
+    }
     if (t == S_CIRCLE) {
         let r: float = w * z;
         if (solid) { pen.circle(ax, ay, r, col); }
@@ -662,6 +675,14 @@ function hits(f: Face*, i: u64, atX: float, atY: float) => bool {
         }
     }
     if (t == S_CIRCLE) { on = (x - sx) * (x - sx) + (y - sy) * (y - sy) <= (w + 3.0) * (w + 3.0); }
+    if (t == S_TRI) {                 // inside when the point is on the same side of all three edges
+        let ax: float = sx + w; let ay: float = sy + h;
+        let bx: float = sx + (f.shapes.data[i].a as float); let by: float = sy + (f.shapes.data[i].b as float);
+        let d1: float = (x - sx) * (ay - sy) - (y - sy) * (ax - sx);
+        let d2: float = (x - ax) * (by - ay) - (y - ay) * (bx - ax);
+        let d3: float = (x - bx) * (sy - by) - (y - by) * (sx - bx);
+        on = (d1 >= 0.0 && d2 >= 0.0 && d3 >= 0.0) || (d1 <= 0.0 && d2 <= 0.0 && d3 <= 0.0);
+    }
     if (t == S_TEXT) { on = absf(x - sx) <= 14.0 && absf(y - sy) <= 6.0; }
     return on;
 }

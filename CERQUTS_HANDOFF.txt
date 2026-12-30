@@ -33,6 +33,16 @@ STATE
   cerqts-3d-follow                    Follow tool, see-through in 3D, textures repainted only when needed. Not compiled.
   If 3D is still slow on big circuits: next suspects are draw calls (one per box; needs instancing in Pen3D) and Scene.aim.
   3D picking: Scene.aim tests pins, then each part at Scene.height(). Keep height() in step with part() / chip().
+  cerqts-shapes                       Triangle draw tool (shape type 4: corners (x,y), +(w,h), +(a,b)); 3D draws a chip body as
+                                      one block of all shapes in its main colour, rounded / turned rectangles; keyboard is a
+                                      rectangle; prop / wing / tail / body have 3D models; plane and drone side art redrawn. Not compiled.
+  cerqts-craft-3d                     3D stands up a craft's side drawing (was a plain box). Not compiled. Gamepads: user says they
+                                      still look like rectangles; need a screenshot and which view.
+  cerqts-board-shape                  3D: a chip tab's board takes the shape of its face (was a rectangle). 2D unchanged. Not compiled.
+  cerqts-object-default (next patch) Object view is the default in 3D; buttons top left; keyboards (20+ face parts) get a
+                                      rectangular case. Not compiled.
+  cerqts-object-view                  Object / Glass tools in 3D (Scene.keys, aimObject): case from the face, caps from face spots.
+                                      Not compiled. Next: per-shape lift + thickness, side outline, caps as their own chips.
 
 CHECK NEXT
   In 3D: click tall parts at a low angle; hover; "?" and Look inside (Back returns to 3D); wire pin to pin.

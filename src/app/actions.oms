@@ -176,6 +176,8 @@
         else if (act == Wk.W_2D) { this.threeD = false; }
         else if (act == Wk.W_VIEW3D) {
             if (this.work.pick == 2) { this.board.follow3d = !this.board.follow3d; }
+            else if (this.work.pick == 5) { this.board.obj3d = !this.board.obj3d; }
+            else if (this.work.pick == 6) { this.board.glass3d = !this.board.glass3d; }
             else {
                 if (this.work.pick == 0) { this.board.follow3d = false; }
                 this.scene.tool(this.work.pick);
