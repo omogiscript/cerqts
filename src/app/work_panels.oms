@@ -31,9 +31,9 @@
         let ti: UI.Node* = this.iHead.label("Inspector (I)");
         ti.setAttr("class", "ititle");
         let ts: UI.Node* = this.iHead.spacer(1.0);
-        this.iCpu = this.btn(this.iHead, "CPU", "sbtn on");
+        this.iProps = this.btn(this.iHead, "Props", "sbtn on");
+        this.iCpu = this.btn(this.iHead, "CPU", "sbtn");
         this.iSram = this.btn(this.iHead, "SRAM", "sbtn");
-        this.iProps = this.btn(this.iHead, "Props", "sbtn");
         this.iBar = this.ins.row();
         this.iBar.setAttr("class", "ibar");
         this.iBar.gap = 6.0;
@@ -45,6 +45,7 @@
         this.iPane = this.ins.column();
         this.iPane.setAttr("class", "iprops");
         this.iPane.gap = 2.0;
+        this.buildObject(this.iPane);
         this.pT = this.iPane.paragraph("");
         this.pT.setAttr("class", "txt ph");
         for (let k: int = 0; k < 3; k = k + 1) {
@@ -157,7 +158,7 @@
         this.visRow(V_IBAR, this.iBar, "display: flex; flex-direction: row;", tab == 1 && chipOn);
         this.visRow(V_IBODY, this.iBody, "display: flex; flex-direction: column;", tab != 2);
         this.visRow(V_IPROPS, this.iPane, "display: flex; flex-direction: column;", tab == 2);
-        if (tab == 2) { this.syncProps(b); }
+        if (tab == 2) { this.syncObject(b); this.syncProps(b); }
     }
 
     // the Props tab: the physical fields of the selected part, or the fields a placed chip exposes
@@ -175,7 +176,7 @@
             this.pH[0].setAttr("class", c0);
             this.pH[1].setAttr("class", c1);
             this.pH[2].setAttr("class", "faint ph");
-            if (mode == 0) { this.pH[0].setText("Select a Wheel, or a placed chip"); this.pH[1].setText("that exposes fields."); }
+            if (mode == 0) { this.pH[0].setText("Nothing selected. Pick a part in"); this.pH[1].setText("the Scene list or on the board."); }
             if (mode == 1) { this.pH[0].setText("Click a value, type, Enter. 0 = default."); this.pH[1].setText("ex = offer it to the chip this is part of."); }
             if (mode == 2) { this.pH[0].setText("Values of this copy. 0 = the chip's own."); this.pH[1].setText("ex = offer it to the chip this sits in."); }
             if (mode == 3) {
@@ -187,6 +188,11 @@
                 if (mode == 2) { this.pLab[i].setAttr("class", "plab pwide"); } else { this.pLab[i].setAttr("class", "plab"); }
             }
         }
+        // a selection has its own rows above (work_object.oms): the title and the "nothing selected" hint would repeat or contradict them
+        let empty: bool = !b.hasSel() && b.markCount() == 0 && b.selWire < 0;
+        this.vis(V_PHINT0, this.pH[0], mode != 0 || empty);
+        this.vis(V_PHINT1, this.pH[1], mode != 0 || empty);
+        this.vis(V_PTITLE, this.pT, mode != 0);
         this.vis(V_PHINT2, this.pH[2], mode == 3);
 
         let title: char[48];
@@ -327,6 +333,7 @@
         if (this.iStart.pressed) { b.scrollSram(0); }
         if (this.iStack.pressed) { b.sramToStack(); }
         if (this.insOn && this.insTab == 2) {
+            this.runObject(win, b);
             if (this.pName.pressed && this.sPropsMode == 1) { b.propsNamePress(); }
             for (let i: int = 0; i < this.propsN; i = i + 1) {
                 if (this.pVal[i].pressed) { b.propsRowPress(i); }

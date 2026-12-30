@@ -39,11 +39,14 @@ const TYPE_SHAPE: int = 9;      // text on the drawing
 const TYPE_LABEL: int = 3;       // naming a chip pin
 const TYPE_TAB: int = 11;        // naming a new sub-project tab
 const TYPE_PHYS: int = 12;       // typing a physical field of the selected part (Props tab)
+const TYPE_POSX: int = 13;       // typing where the selected part is (inspector)
+const TYPE_POSY: int = 14;
 
-// the canvas sits right of the left dock (the palette, app/work.oms) and under the title bar + the viewport toolbar.
+// the canvas sits between the left dock (Scene list, app/work.oms) and the right dock (inspector), under the title bar + the viewport toolbar.
 // app/work.oms draws the Ui at these sizes: keep .palette width / .vbar position in sync (app/theme.oms, work.oms vbarStyle).
 const LEFT_W: float = 180.0;     // left dock width
 const TOP_H: float = 84.0;       // title bar 48 + viewport toolbar 36
+const RIGHT_W: float = 320.0;    // right dock width (.insp in app/theme.oms)
 
 struct Board {
     parts: L.List<M.Part>;
@@ -184,12 +187,12 @@ struct Board {
     inHoverJ: int = -1;          // set by drawInside
     inHoverP: int = -1;
     inUnder: int = -1;
-    inspecting: bool = false;    // the inspector panel is showing
+    inspecting: bool = true;     // the inspector dock is showing (I)
     uiMouse: bool = false;       // the Ui (title bar, tool rows, tabs, dialogs) had the mouse last frame: the board ignores clicks and wheel
     prevRegs: int[32];           // registers before the last step, to highlight what changed
     prevRam: u8[2048];           // the same for SRAM (0x100-0x8FF)
     sramOpen: bool = false;      // the inspector shows SRAM instead of the CPU
-    propsOpen: bool = false;     // the inspector shows the Props tab (physical fields of the selected part)
+    propsOpen: bool = true;      // the inspector shows the Props tab (the selection), not CPU or SRAM
     physField: int = 0;          // which field TYPE_PHYS is typing
     sramRow: int = 0;            // first SRAM row on screen, 8 bytes per row
     sramVis: int = 8;            // SRAM rows the panel body shows, set each frame by Work.overlay
@@ -218,4 +221,5 @@ struct Board {
     include "stepping.oms"
     include "frame.oms"
     include "panels.oms"
+    include "select.oms"
 }

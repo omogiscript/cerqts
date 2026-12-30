@@ -1,6 +1,7 @@
 // src/app/work.oms -- the workspace and the Code view as one Ui screen (standard/1/Ui). Laid out like Godot's editor:
 //   title bar: < Home, project name | Circuit / Code mode tabs (centred) | Undo ... Run (Code view: its own tools)
-//   left dock: the parts palette (LEFT_W wide, from board/board.oms)
+//   left dock (LEFT_W wide, from board/board.oms): Add part and the Scene list (work_scene.oms)
+//   right dock: the inspector (work_panels.oms, work_object.oms)
 //   viewport toolbar under the title bar: the sub-project tabs on the left, Make chip / Draw / Inspect on the right
 //   the Code view keeps its file list on the left and the build output at the bottom.
 // Owns: the title bar (and, inside it, the tool buttons), the viewport toolbar, the palette and the leave dialog.
@@ -77,8 +78,6 @@ const V_FILE0: int = 136;           // V_FILE0 + i for the Code view's file butt
 const V_OUTL0: int = 160;           // V_OUTL0 + r for the output lines
 const V_HOMEB: int = 170;           // the < Home button
 const V_MODES: int = 171;           // the Circuit mode tab
-const V_REC0: int = 172;            // V_REC0 + r for the dock's recent parts (8)
-const V_RECNONE: int = 180;
 // work_panels.oms: indexes into Work.shown (V_INS .. V_PHINT2 stay together) and its pool sizes
 const V_INS: int = 181;
 const V_IBAR: int = 182;
@@ -95,10 +94,27 @@ const V_PROW0: int = 192;           // + i, PROWS of each
 const V_PDEF0: int = 208;
 const V_PUNIT0: int = 224;
 const V_LAST: int = 240;
+// work_scene.oms and work_object.oms
+const V_SC0: int = 240;             // + r, SC_ROWS of them
+const V_SCNONE: int = 288;
+const V_OTITLE: int = 289;
+const V_OX: int = 290;
+const V_OY: int = 291;
+const V_OROT: int = 292;
+const V_OFIELD: int = 293;
+const V_OSIZE: int = 294;
+const V_OACTS: int = 295;
+const V_OTURN: int = 296;
+const V_ODUP: int = 297;
+const V_PHINT0: int = 298;
+const V_PHINT1: int = 299;
+const V_PTITLE: int = 300;
+const V_END: int = 301;
+const SC_ROWS: int = 48;            // Scene list rows that can be on screen
+const SC_LEN: int = 48;
 const PROWS: int = 16;              // Props tab rows
 const PLAB_LEN: int = 40;
 const PVAL_LEN: int = 32;
-const REC_MAX: int = 8;
 const FILES_MAX: int = 24;
 const FILE_LEN: int = 32;
 const OUT_ROWS: int = 8;
@@ -155,8 +171,6 @@ struct Work {
     live: bool = false;
     pick: int = 0;                   // W_TAB: -2 Main, -3 new tab, else the library index of the chip
     cur: UI.Node* = nullptr;         // the dialog we opened (leave, make chip or help), nullptr = none
-    hoverKind: int = -1;             // palette part under the mouse (after run()), else -1
-    hoverChip: int = -1;             // palette chip under the mouse, else -1
     // title bar content
     home: UI.Node*; name: UI.Node*; unsaved: UI.Node*; back: UI.Node*;
     run: UI.Node*; undo: UI.Node*; redo: UI.Node*; help: UI.Node*;
@@ -176,10 +190,15 @@ struct Work {
     vbar: UI.Node*; row2: UI.Node*; bCode: UI.Node*; bMake: UI.Node*;
     // tab strip
     tabRow: UI.Node*; tMain: UI.Node*; tabs: UI.Node*[16]; tPlus: UI.Node*; tArena: UI.Node*; tSide: UI.Node*;
-    // left dock: the Add button and the recent parts
-    pal: UI.Node*; bAdd: UI.Node*; recNone: UI.Node*; recent: UI.Node*[8];
-    recKind: int[8]; recN: int = 0;
-    sRec: char[384];                 // REC_MAX * PAL_LEN
+    // left dock: the Add button and the Scene list (work_scene.oms)
+    pal: UI.Node*; bAdd: UI.Node*; scHead: UI.Node*; scNone: UI.Node*; scList: UI.Node*; scRow: UI.Node*[48];
+    sScene: char[2304];              // SC_ROWS * SC_LEN
+    sScOn: int[48]; sScHead: char[32]; sScSel: int = 0 - 2; sceneTop: int = 0; scRows: int = 1;
+    // inspector, the selection's own rows (work_object.oms)
+    oTitle: UI.Node*; oXRow: UI.Node*; oX: UI.Node*; oYRow: UI.Node*; oY: UI.Node*; oRotRow: UI.Node*; oRot: UI.Node*;
+    oFieldRow: UI.Node*; oFieldLab: UI.Node*; oField: UI.Node*; oSize: UI.Node*; oActs: UI.Node*; oTurn: UI.Node*; oDup: UI.Node*; oDel: UI.Node*;
+    sOTitle: char[48]; sOX: char[32]; sOY: char[32]; sORot: char[16]; sOLab: char[16]; sOField: char[32]; sOSize: char[48];
+    sDock: int = 0 - 1;              // inspector width the view wheel was placed for
     // Add part dialog: search, category tabs, the list of parts / chips, a description, Add / Cancel
     dAdd: UI.Node*; aSearch: UI.Node*; cats: UI.Node*[4]; list: UI.Node*; palNone: UI.Node*; palBtn: UI.Node*[96];
     aName: UI.Node*; aDesc: UI.Node*; aAdd: UI.Node*; aCancel: UI.Node*;
@@ -209,7 +228,7 @@ struct Work {
     sRad: char[24]; sLw: char[24]; sFaceL: char[16]; sSnap: char[16];
     sSee: int = 0; sPillX: int = 0; sPillY: int = 0;
     // what the nodes show now (0 = not set yet)
-    shown: int[240];
+    shown: int[301];
     sMode: int = 0;
     sHome: int = 0; sRun: int = 0; sPause: int = 0; sInfoBad: int = 0; sMainOn: int = 0;
     sTabOn: int[16];
@@ -227,6 +246,8 @@ struct Work {
     sHelpTopic: int = -1; sHelpKind: int = -2;
 
     include "work_panels.oms"
+    include "work_scene.oms"
+    include "work_object.oms"
 
     // ---- helpers ----
     // the viewport toolbar: fixed under the title bar, from the left dock to the right edge (left = B.LEFT_W)
@@ -343,20 +364,12 @@ struct Work {
         this.row2.gap = 8.0;
         this.bMake = this.btn(this.row2, "Combine", "btn");
 
-        // left dock (fixed): the Add button and the parts added most recently
+        // left dock (fixed): the Add button and every placed part
         this.pal = root.column();
         this.pal.setAttr("class", "palette");
         this.pal.gap = 6.0;
         this.bAdd = this.btn(this.pal, "+ Add part", "btn accent addb");
-        let rh: UI.Node* = this.pal.paragraph("Recent");
-        rh.setAttr("class", "dim rec");
-        this.recNone = this.pal.paragraph("Nothing yet");
-        this.recNone.setAttr("class", "dim");
-        for (let r: int = 0; r < REC_MAX; r = r + 1) {
-            this.recent[r] = this.btn(this.pal, "", "btn pal");
-            this.recent[r].setStyle("display: none;");
-            this.shown[V_REC0 + r] = 2;
-        }
+        this.buildScene(this.pal);
 
         // view wheel: the toggle in the corner, the tools on a quarter circle around it
         this.hub = this.btn(root, "3D", "hub");
@@ -484,8 +497,9 @@ struct Work {
         this.sHome = 0; this.sRun = 0; this.sPause = 0; this.sInfoBad = 0; this.sMainOn = 0;
         this.sCat = -1; this.sHelpTopic = -1; this.sHelpKind = -2;
         for (let i: int = 0; i < PAL_MAX; i = i + 1) { this.sPal[i * PAL_LEN] = 0 as char; this.sPalOn[i] = 0; }
-        for (let r: int = 0; r < REC_MAX; r = r + 1) { this.sRec[r * PAL_LEN] = 0 as char; }
-        this.recN = 0; this.selI = 0 - 1; this.sDesc = 0 - 99;
+        for (let i: int = V_SC0; i < V_END; i = i + 1) { this.shown[i] = 0; }
+        this.sDock = 0 - 1;
+        this.selI = 0 - 1; this.sDesc = 0 - 99;
         this.resetPanels();
         for (let i: int = V_INS; i < V_LAST; i = i + 1) { this.shown[i] = 0; }
         this.buildPanels(root);                        // after the reset: it marks its hidden pool rows
@@ -593,14 +607,10 @@ struct Work {
             }
         }
 
-        // the left dock (circuit view only; draw mode has its own canvas palette until phase 4): Add button + recent parts
-        this.visRow(V_PALETTE, this.pal, "display: flex; flex-direction: column;", circuit && !b.drawMode);
-        this.vis(V_RECNONE, this.recNone, this.recN == 0);
-        for (let r: int = 0; r < REC_MAX; r = r + 1) {
-            let usedR: bool = r < this.recN;
-            this.vis(V_REC0 + r, this.recent[r], usedR);
-            if (usedR) { this.text(this.recent[r], (&this.sRec as char*) + r * PAL_LEN, PAL_LEN, Help.partName(this.recKind[r])); }
-        }
+        // the left dock (circuit view only; draw mode has its own palette): Add button + Scene list
+        let dockOn: bool = circuit && !b.drawMode;
+        this.visRow(V_PALETTE, this.pal, "display: flex; flex-direction: column;", dockOn);
+        if (dockOn) { this.syncScene(b); }
 
         // the Add part dialog's list
         if (!circuit) { b.addOpen = false; }
@@ -732,14 +742,16 @@ struct Work {
         }
     }
 
-    // fixed position of wheel tool k: a quarter circle from "left of the toggle" to "above it"
-    wheelStyle(k: int) => char* {
-        let s: char* = "position: fixed; right: 156px; bottom: 22px;";
-        if (k == 1) { s = "position: fixed; right: 146px; bottom: 72px;"; }
-        if (k == 2) { s = "position: fixed; right: 114px; bottom: 114px;"; }
-        if (k == 3) { s = "position: fixed; right: 72px; bottom: 146px;"; }
-        if (k == 4) { s = "position: fixed; right: 22px; bottom: 156px;"; }
-        return s;
+    // fixed position of wheel tool k: a quarter circle from "left of the toggle" to "above it". dock = inspector width
+    wheelStyle(n: UI.Node*, k: int, dock: int) => void {
+        let r: int = 156; let u: int = 22;
+        if (k == 1) { r = 146; u = 72; }
+        if (k == 2) { r = 114; u = 114; }
+        if (k == 3) { r = 72; u = 146; }
+        if (k == 4) { r = 22; u = 156; }
+        let s: char[64];
+        Io.snprintf(&s as char*, 64, "position: fixed; right: %dpx; bottom: %dpx;", r + dock, u);
+        n.setStyle(&s as char*);
     }
 
     wheelLabel(three: bool, k: int) => char* {
@@ -755,18 +767,22 @@ struct Work {
         let want: int = 3;
         if (circuit) { want = 1; }
         if (three) { want = 2; }
-        if (want != this.sWheel) {
+        let dock: int = b.rightW() as int;
+        if (want != this.sWheel || dock != this.sDock) {
             this.sWheel = want;
+            this.sDock = dock;
             this.sWheelOn = 0 - 1;
             if (want == 3) { this.hub.setStyle("display: none;"); }
             else {
-                this.hub.setStyle("position: fixed; right: 14px; bottom: 14px;");
+                let hs: char[64];
+                Io.snprintf(&hs as char*, 64, "position: fixed; right: %dpx; bottom: 14px;", 14 + dock);
+                this.hub.setStyle(&hs as char*);
                 if (three) { this.hub.setText("2D"); } else { this.hub.setText("3D"); }
             }
             for (let k: int = 0; k < WHEEL_N; k = k + 1) {
                 if (want == 3) { this.wheel[k].setStyle("display: none;"); }
                 else {
-                    this.wheel[k].setStyle(this.wheelStyle(k));
+                    this.wheelStyle(this.wheel[k], k, dock);
                     this.wheel[k].setText(this.wheelLabel(three, k));
                 }
             }
@@ -806,7 +822,11 @@ struct Work {
         if (!this.live) { this.build(win); }
         this.sync(v, b);
         let turn: float = win.wheelY();
-        if (turn != 0.0 && this.ui.wantsMouse() && !this.wheelInspector(win, b, turn)) { this.ui.wheel(0.0 - turn * 32.0); }    // scrolls the palette list under the mouse
+        if (turn != 0.0 && this.ui.wantsMouse() && !this.wheelInspector(win, b, turn)) {
+            let used: bool = false;
+            if ((v.mode == MODE_CIRCUIT || v.mode == MODE_3D) && !b.drawMode && !this.ui.modalOpen()) { used = this.wheelScene(win, turn); }
+            if (!used) { this.ui.wheel(0.0 - turn * 32.0); }    // scrolls whatever list is under the mouse
+        }
         this.ui.frame();
         this.bar.update();
         // a clicked button keeps focus, and Space / Enter would click it again: Space is the board's Run key
@@ -815,6 +835,7 @@ struct Work {
         let act: int = W_NONE;
         this.pick = 0;
         this.runPanels(win, b);
+        this.runScene(win, b);
         if (this.home.pressed) { act = W_HOME; }
         if (this.back.pressed) { b.insideBack(); }
         if (this.run.pressed) { b.toggle(); }
@@ -851,9 +872,6 @@ struct Work {
         }
         if (this.aAdd.pressed && this.selI >= 0 && this.selI < this.palN) { this.addSel(win, b); }
         if (this.aCancel.pressed) { b.addOpen = false; }
-        for (let r: int = 0; r < this.recN; r = r + 1) {
-            if (this.recent[r].pressed) { let k: int = this.recKind[r]; b.add(k, win); this.pushRecent(k); }
-        }
         for (let t: int = 0; t < Help.TOPICS; t = t + 1) { if (this.hTop[t].pressed) { b.helpTopic = t; } }
         if (this.hClose.pressed) { b.helpOpen = false; }
         if (this.mBoard.pressed) { b.finishChip(true); }
@@ -879,14 +897,6 @@ struct Work {
             else if (this.cur == this.dAdd) { b.addOpen = false; }
             this.cur = nullptr;
         }
-        // the palette button under the mouse, for the tip the app draws on top
-        this.hoverKind = -1;
-        this.hoverChip = -1;
-        if ((v.mode == MODE_CIRCUIT || v.mode == MODE_3D) && !b.drawMode && !this.ui.modalOpen()) {
-            for (let r: int = 0; r < this.recN; r = r + 1) {
-                if (this.recent[r].hover) { this.hoverKind = this.recKind[r]; }
-            }
-        }
         if (this.bar.closeAsked) { this.bar.closeAsked = false; act = W_CLOSE; }
         return act;
     }
@@ -895,18 +905,8 @@ struct Work {
     addSel(win: C.Win*, b: B.Board*) => void {
         let i: int = this.selI;
         if (b.tab == Pal.TAB_CHIPS) { b.addChip(b.lib.chips.data[i].hash, win); }
-        else { let k: int = Pal.kind(b.tab, i); b.add(k, win); this.pushRecent(k); }
+        else { b.add(Pal.kind(b.tab, i), win); }
         b.addOpen = false;
-    }
-
-    // puts a part kind at the front of the dock's recent list (no duplicates)
-    pushRecent(kind: int) => void {
-        let at: int = this.recN;
-        if (at > REC_MAX - 1) { at = REC_MAX - 1; }
-        for (let r: int = 0; r < this.recN; r = r + 1) { if (this.recKind[r] == kind) { at = r; } }
-        for (let r: int = at; r > 0; r = r - 1) { this.recKind[r] = this.recKind[r - 1]; }
-        this.recKind[0] = kind;
-        if (at == this.recN && this.recN < REC_MAX) { this.recN = this.recN + 1; }
     }
 
     tabLibOf(v: View*, k: int) => int { return v.tabLib[k]; }

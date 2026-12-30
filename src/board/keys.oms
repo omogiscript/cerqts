@@ -181,6 +181,8 @@
                 } else { this.note = "Not a value. Try 4.7k, 1M, 100u or 10n"; }
             }
             if (this.typing == TYPE_PHYS) { this.applyPhys(); }
+            if (this.typing == TYPE_POSX) { this.applyPos(false); }
+            if (this.typing == TYPE_POSY) { this.applyPos(true); }
             if (this.typing == TYPE_SHAPE && this.artSel >= 0 && this.artSel < (this.art.shapes.len as int)) {
                 if (this.textLen == 0) { this.removeShape(this.artSel); }
                 else {
@@ -282,7 +284,7 @@
             if (b > y1) { y1 = b; }
         }
         // between the left dock, the toolbar and the two hint lines, less a margin on every side
-        let areaW: float = (win.width() as float) - LEFT_W - 120.0;
+        let areaW: float = (win.width() as float) - LEFT_W - this.rightW() - 120.0;
         let areaH: float = (win.height() as float) - TOP_H - 190.0;
         let midX: float = LEFT_W + 60.0 + areaW * 0.5;
         let midY: float = TOP_H + 60.0 + areaH * 0.5;

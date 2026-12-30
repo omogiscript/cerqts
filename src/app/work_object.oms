@@ -1,0 +1,100 @@
+// app/work_object.oms -- part of struct Work (work.oms): the top of the inspector's Props tab, what every selection has:
+// its name, place, rotation, value / key / name and size, with Rotate, Duplicate and Delete. What it does is in board/select.oms.
+// The physical fields under it are in work_panels.oms. No `return` inside loop bodies (compiler quirk).
+
+    objRow(pane: UI.Node*, label: char*) => UI.Node* {
+        let row: UI.Node* = pane.row();
+        row.setAttr("class", "prow");
+        row.gap = 4.0;
+        let l: UI.Node* = row.label(label);
+        l.setAttr("class", "plab");
+        row.setStyle("display: none;");
+        return row;
+    }
+
+    buildObject(pane: UI.Node*) => void {
+        this.oTitle = pane.paragraph("");
+        this.oTitle.setAttr("class", "txt ph");
+        this.oXRow = this.objRow(pane, "x");
+        this.oX = this.btn(this.oXRow, "", "sbtn pval");
+        this.oYRow = this.objRow(pane, "y");
+        this.oY = this.btn(this.oYRow, "", "sbtn pval");
+        this.oRotRow = this.objRow(pane, "rotation");
+        this.oRot = this.btn(this.oRotRow, "", "sbtn pval");
+        this.oFieldRow = pane.row();
+        this.oFieldRow.setAttr("class", "prow");
+        this.oFieldRow.gap = 4.0;
+        this.oFieldLab = this.oFieldRow.label("");
+        this.oFieldLab.setAttr("class", "plab");
+        this.oField = this.btn(this.oFieldRow, "", "sbtn pval");
+        this.oFieldRow.setStyle("display: none;");
+        this.oSize = pane.paragraph("");
+        this.oSize.setAttr("class", "dim ph");
+        this.oActs = pane.row();
+        this.oActs.setAttr("class", "prow");
+        this.oActs.gap = 4.0;
+        this.oTurn = this.btn(this.oActs, "Rotate", "sbtn");
+        this.oDup = this.btn(this.oActs, "Duplicate", "sbtn");
+        this.oDel = this.btn(this.oActs, "Delete", "sbtn");
+        this.oActs.setStyle("display: none;");
+        this.sOTitle[0] = 0 as char; this.sOX[0] = 0 as char; this.sOY[0] = 0 as char; this.sORot[0] = 0 as char;
+        this.sOLab[0] = 0 as char; this.sOField[0] = 0 as char; this.sOSize[0] = 0 as char;
+    }
+
+    syncObject(b: B.Board*) => void {
+        let one: bool = b.hasSel();
+        let many: int = b.markCount();
+        let wire: bool = !one && many == 0 && b.selWire >= 0;
+        let row: char* = "display: flex; flex-direction: row;";
+        let t: char[48];
+        t[0] = 0 as char;
+        if (one) { b.partTitle(b.sel, &t as char*); }
+        else if (many > 0) { Io.snprintf(&t as char*, 48, "%d parts selected", many); }
+        else if (wire) { Io.snprintf(&t as char*, 48, "Wire"); }
+        this.text(this.oTitle, &this.sOTitle as char*, 48, &t as char*);
+        this.vis(V_OTITLE, this.oTitle, t[0] != 0 as char);
+        this.visRow(V_OX, this.oXRow, row, one);
+        this.visRow(V_OY, this.oYRow, row, one);
+        this.visRow(V_OROT, this.oRotRow, row, one);
+        let field: int = 0;
+        if (one) { field = b.objField(b.sel); }
+        this.visRow(V_OFIELD, this.oFieldRow, row, field != 0);
+        this.vis(V_OSIZE, this.oSize, one);
+        this.visRow(V_OACTS, this.oActs, row, one || many > 0 || wire);
+        this.vis(V_OTURN, this.oTurn, one);
+        this.vis(V_ODUP, this.oDup, one);
+        if (one) {
+            let s: char[48];
+            if (b.typing == B.TYPE_POSX) { Io.snprintf(&s as char*, 48, "%s_", &b.text as char*); }
+            else { Io.snprintf(&s as char*, 48, "%.1f", b.parts.data[b.sel].x as double); }
+            this.text(this.oX, &this.sOX as char*, 32, &s as char*);
+            if (b.typing == B.TYPE_POSY) { Io.snprintf(&s as char*, 48, "%s_", &b.text as char*); }
+            else { Io.snprintf(&s as char*, 48, "%.1f", b.parts.data[b.sel].y as double); }
+            this.text(this.oY, &this.sOY as char*, 32, &s as char*);
+            Io.snprintf(&s as char*, 48, "%d deg", b.parts.data[b.sel].rot * 90);
+            this.text(this.oRot, &this.sORot as char*, 16, &s as char*);
+            if (field != 0) {
+                let lab: char* = "value";
+                if (M.isRadio(b.parts.data[b.sel].kind)) { lab = "channel"; }
+                if (field == 2) { lab = "key"; }
+                if (field == 3) { lab = "name"; }
+                this.text(this.oFieldLab, &this.sOLab as char*, 16, lab);
+                let v: char[32];
+                b.objFieldText(b.sel, &v as char*);
+                this.text(this.oField, &this.sOField as char*, 32, &v as char*);
+            }
+            let w: float = b.realMm(b.sel, false);
+            if (w > 0.0) { Io.snprintf(&s as char*, 48, "size %.1f x %.1f mm", w as double, b.realMm(b.sel, true) as double); }
+            else { Io.snprintf(&s as char*, 48, "size: none"); }
+            this.text(this.oSize, &this.sOSize as char*, 48, &s as char*);
+        }
+    }
+
+    runObject(win: C.Win*, b: B.Board*) => void {
+        if (this.oX.pressed) { b.startTyping(B.TYPE_POSX); }
+        if (this.oY.pressed) { b.startTyping(B.TYPE_POSY); }
+        if (this.oRot.pressed || this.oTurn.pressed) { b.rotateSel(); }
+        if (this.oField.pressed) { b.objFieldPress(); }
+        if (this.oDup.pressed) { b.duplicateSel(win); }
+        if (this.oDel.pressed) { b.erase(); }
+    }

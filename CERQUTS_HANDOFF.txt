@@ -44,7 +44,13 @@ STATE
   cerqts-object-view                  Object / Glass tools in 3D (Scene.keys, aimObject): case from the face, caps from face spots.
                                       Not compiled. Next: per-shape lift + thickness, side outline, caps as their own chips.
 
+  cerqts-scene-inspector              Left dock: Scene list of placed parts (app/work_scene.oms) instead of Recent. Right dock:
+                                      inspector always on (I hides it), Props first: x, y, rotation, value / key / name, actions
+                                      (app/work_object.oms, board/select.oms). Not compiled.
+  Not done: wires and a chip's inner parts as rows in the Scene list (tree), rename for any part.
+
 CHECK NEXT
+  Scene list: click, Ctrl+click, wheel; selecting on the board highlights the row. Inspector: type x / y, value, key.
   In 3D: click tall parts at a low angle; hover; "?" and Look inside (Back returns to 3D); wire pin to pin.
 
 LATER

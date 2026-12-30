@@ -1,0 +1,77 @@
+// app/work_scene.oms -- part of struct Work (work.oms): the Scene list in the left dock, every part placed in the open circuit.
+// A click selects (Ctrl+click: several), the board and the inspector follow, and the other way round.
+// Only the rows that fit are Ui nodes: sceneTop is the part in the first row, so a circuit of any size costs the same.
+// No `return` inside loop bodies (compiler quirk).
+
+    buildScene(dock: UI.Node*) => void {
+        this.scHead = dock.paragraph("Scene");
+        this.scHead.setAttr("class", "dim rec");
+        this.scNone = dock.paragraph("No parts yet");
+        this.scNone.setAttr("class", "dim");
+        this.scList = dock.column();
+        this.scList.setAttr("class", "scene");
+        this.scList.gap = 2.0;
+        for (let r: int = 0; r < SC_ROWS; r = r + 1) {
+            this.scRow[r] = this.btn(this.scList, "", "btn pal row");
+            this.scRow[r].setStyle("display: none;");
+            this.sScene[r * SC_LEN] = 0 as char;
+            this.sScOn[r] = 0;
+        }
+        this.sScHead[0] = 0 as char;
+        this.sceneTop = 0;
+        this.sScSel = 0 - 2;
+        this.scRows = 1;
+    }
+
+    syncScene(b: B.Board*) => void {
+        let n: int = b.parts.len as int;
+        let rows: int = ((this.scList.box.h + 2.0) / 28.0) as int;    // row 26 + gap 2
+        if (rows < 1) { rows = 1; }
+        if (rows > SC_ROWS) { rows = SC_ROWS; }
+        this.scRows = rows;
+        if (this.sScSel != b.sel) {                                 // a new selection is brought into the list
+            this.sScSel = b.sel;
+            if (b.sel >= 0 && (b.sel < this.sceneTop || b.sel >= this.sceneTop + rows)) { this.sceneTop = b.sel - rows / 2; }
+        }
+        if (this.sceneTop > n - rows) { this.sceneTop = n - rows; }
+        if (this.sceneTop < 0) { this.sceneTop = 0; }
+
+        let head: char[32];
+        Io.snprintf(&head as char*, 32, "Scene (%d)", n);
+        this.text(this.scHead, &this.sScHead as char*, 32, &head as char*);
+        this.vis(V_SCNONE, this.scNone, n == 0);
+        for (let r: int = 0; r < SC_ROWS; r = r + 1) {
+            let i: int = this.sceneTop + r;
+            let used: bool = r < rows && i < n;
+            this.vis(V_SC0 + r, this.scRow[r], used);
+            if (used) {
+                let t: char[48];
+                b.partTitle(i, &t as char*);
+                this.text(this.scRow[r], (&this.sScene as char*) + r * SC_LEN, SC_LEN, &t as char*);
+                let want: int = 1;
+                if (i == b.sel || b.marked(i)) { want = 2; }
+                if (this.sScOn[r] != want) {
+                    this.sScOn[r] = want;
+                    if (want == 2) { this.scRow[r].setAttr("class", "btn pal row on"); } else { this.scRow[r].setAttr("class", "btn pal row"); }
+                }
+            }
+        }
+    }
+
+    runScene(win: C.Win*, b: B.Board*) => void {
+        for (let r: int = 0; r < this.scRows; r = r + 1) {
+            if (this.scRow[r].pressed) { b.pickPart(this.sceneTop + r, win.ctrlDown(), win); }
+        }
+    }
+
+    // the wheel over the list moves sceneTop (syncScene keeps it in range). true = used
+    wheelScene(win: C.Win*, turn: float) => bool {
+        let used: bool = false;
+        let x: float = this.scList.box.x;
+        let y: float = this.scList.box.y;
+        if (win.mx >= x && win.mx < x + this.scList.box.w && win.my >= y && win.my < y + this.scList.box.h) {
+            if (turn > 0.0) { this.sceneTop = this.sceneTop - 3; } else { this.sceneTop = this.sceneTop + 3; }
+            used = true;
+        }
+        return used;
+    }

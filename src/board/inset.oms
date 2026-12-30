@@ -79,7 +79,7 @@
             }
         }
         // the list, top right
-        let lx: float = (win.width() as float) - 232.0;
+        let lx: float = (win.width() as float) - this.rightW() - 232.0;
         let y: float = TOP_H + 10.0;
         if (this.over(win, lx, y, 222.0, this.listH)) {
             if (press && win.my < y + 26.0) { this.listOpen = !this.listOpen; }
@@ -113,7 +113,7 @@
             }
         }
         if (this.vSwap && this.vTop >= 0 && win.mx > LEFT_W && win.my > TOP_H) {
-            this.chipInput(win, LEFT_W, TOP_H, (win.width() as float) - LEFT_W, (win.height() as float) - TOP_H);
+            this.chipInput(win, LEFT_W, TOP_H, (win.width() as float) - LEFT_W - this.rightW(), (win.height() as float) - TOP_H);
             return true;
         }
         return false;
@@ -176,9 +176,9 @@
         let inst: int = 0;
         let d: Ch.ChipDef* = this.insetDef(&inst);
         if (d == nullptr) { this.vTop = -1; this.vSwap = false; }
-        if (this.vSwap) { this.chipView(win, pen, LEFT_W, TOP_H, (win.width() as float) - LEFT_W, (win.height() as float) - TOP_H); }
+        if (this.vSwap) { this.chipView(win, pen, LEFT_W, TOP_H, (win.width() as float) - LEFT_W - this.rightW(), (win.height() as float) - TOP_H); }
 
-        let lx: float = (win.width() as float) - 232.0;
+        let lx: float = (win.width() as float) - this.rightW() - 232.0;
         let y: float = TOP_H + 10.0;
         pen.fillRoundRect(lx, y, 222.0, this.listH, 6.0, 0x161A26F0);
         let head: char* = "+ Chips and boards";
@@ -204,7 +204,7 @@
 
         if (this.vTop < 0 || d == nullptr) { return; }
         // keep the window reachable
-        let gw: float = win.width() as float;
+        let gw: float = (win.width() as float) - this.rightW();
         let gh: float = win.height() as float;
         if (this.winW < 260.0) { this.winW = 260.0; }
         if (this.winH < 180.0) { this.winH = 180.0; }

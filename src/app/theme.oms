@@ -79,9 +79,12 @@ function apply(ui: UI.Ui*) => void {
     ui.addCss(".alist { height: 280px; overflow: auto; background-color: #12141C; border: 1px solid #2A2F40; border-radius: 7px; padding: 4px; margin: 0px 0px 10px 0px; }");
     ui.addCss(".adesc { height: 54px; overflow: hidden; }");
     ui.addCss(".rec { margin: 8px 0px 0px 2px; }");
+    ui.addCss(".scene { flex-grow: 1; min-height: 0px; overflow: hidden; }");
+    ui.addCss(".row { height: 26px; line-height: 24px; }");
+    ui.addCss(".row.on { background-color: #3563D9; }");
 
         // inspector, draw palette and the pills (app/work_panels.oms)
-    ui.addCss(".insp { position: fixed; top: 96px; right: 8px; bottom: 212px; width: 320px; background-color: #12141C; border: 1px solid #2A2F40; border-radius: 8px; padding: 8px; box-sizing: border-box; overflow: hidden; }");
+    ui.addCss(".insp { position: fixed; top: 84px; right: 0px; bottom: 0px; width: 320px; background-color: #12141C; border-left: 1px solid #2A2F40; padding: 8px; box-sizing: border-box; overflow: hidden; }");
     ui.addCss(".ihead { align-items: center; flex-shrink: 0; }");
     ui.addCss(".ititle { color: #E8ECF8; white-space: nowrap; }");
     ui.addCss(".ibar { align-items: center; flex-shrink: 0; margin: 6px 0px 0px 0px; }");
@@ -127,5 +130,5 @@ function apply(ui: UI.Ui*) => void {
     ui.addCss(".tico { width: 32px; padding: 0px; align-items: center; justify-content: center; display: flex; }");
     ui.addCss(".palette { border-right: 1px solid #2A2F40; }");
     ui.addCss(".out { border-top: 1px solid #2A2F40; }");
-    ui.addCss(".insp, .dlg { box-shadow: 0px 8px 24px #00000080; }");
+    ui.addCss(".dlg { box-shadow: 0px 8px 24px #00000080; }");
 }

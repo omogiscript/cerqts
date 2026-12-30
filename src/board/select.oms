@@ -1,0 +1,130 @@
+// selection from outside the canvas (the Scene list) and what the inspector shows for the selected part
+    // width the inspector dock takes from the right of the window (0 while it is closed with I)
+    rightW() => float {
+        let w: float = 0.0;
+        if (this.inspecting) { w = RIGHT_W; }
+        return w;
+    }
+
+    hasSel() => bool { return this.sel >= 0 && this.sel < (this.parts.len as int); }
+
+    // "Resistor 2", or "PIN 1: CLK" for a named part (out holds 48). Numbers count parts of the same type, in the order they were placed
+    partTitle(i: int, out: char*) => void {
+        let k: int = this.parts.data[i].kind;
+        let n: int = 1;
+        for (let j: int = 0; j < i; j = j + 1) {
+            if (this.parts.data[j].kind == k && (k != M.SUB || this.parts.data[j].cid == this.parts.data[i].cid)) { n = n + 1; }
+        }
+        let base: char* = Help.partName(k);
+        if (k == M.SUB) {
+            let d: Ch.ChipDef* = this.lib.find(this.parts.data[i].cid);
+            if (d != nullptr) { base = &d.name as char*; }
+        }
+        let named: bool = k == M.PIN || Lg.isProgramMemory(k) || M.isPhysical(k);
+        if (named && (this.parts.data[i].lbl0 != 0 || this.parts.data[i].lbl1 != 0)) {
+            let lab: char[16];
+            Ch.unpackLabel(this.parts.data[i].lbl0, this.parts.data[i].lbl1, 0, &lab as char*);
+            Io.snprintf(out, 48, "%s %d: %s", base, n, &lab as char*);
+        } else { Io.snprintf(out, 48, "%s %d", base, n); }
+    }
+
+    // a row of the Scene list was clicked. add = Ctrl: put the part in the selection, or take it out
+    pickPart(i: int, add: bool, win: C.Win*) => void {
+        if (i < 0 || i >= (this.parts.len as int)) { return; }
+        this.typing = TYPE_NONE;
+        this.selWire = -1;
+        this.wireFrom = -1;
+        if (add) {
+            if (this.sel >= 0) { this.setMark(this.sel, 1); }
+            if (this.marked(i)) { this.setMark(i, 0); } else { this.setMark(i, 1); }
+            this.sel = -1;
+        } else {
+            this.mark.clear();
+            this.sel = i;
+            this.reveal(i, win);
+        }
+    }
+
+    // 2D: a part that is off the free part of the window is brought to its middle
+    reveal(i: int, win: C.Win*) => void {
+        if (this.pill3d) { return; }
+        let x0: float = LEFT_W;
+        let x1: float = (win.width() as float) - this.rightW();
+        let y0: float = TOP_H;
+        let y1: float = win.height() as float;
+        let x: float = this.sx(this.parts.data[i].x);
+        let y: float = this.sy(this.parts.data[i].y);
+        if (x < x0 + 20.0 || x > x1 - 20.0 || y < y0 + 20.0 || y > y1 - 20.0) {
+            this.panX = this.panX + (x0 + x1) * 0.5 - x;
+            this.panY = this.panY + (y0 + y1) * 0.5 - y;
+        }
+    }
+
+    rotateSel() => void {
+        if (this.hasSel()) {
+            this.snapshot();
+            this.parts.data[this.sel].rot = (this.parts.data[this.sel].rot + 1) % 4;
+        }
+    }
+
+    // a copy of the selected part beside it, which becomes the selection
+    duplicateSel(win: C.Win*) => void {
+        if (this.hasSel()) {
+            let at: int = this.sel;
+            let base: int = this.parts.len as int;
+            this.mark.clear();
+            this.copyParts();
+            this.paste(this.sx(this.parts.data[at].x + 40.0), this.sy(this.parts.data[at].y + 40.0));
+            if ((this.parts.len as int) > base) { this.mark.clear(); this.sel = base; }
+        }
+    }
+
+    // the one setting a part has besides its place: 0 = none, 1 = a value, 2 = a key, 3 = a name
+    objField(i: int) => int {
+        let k: int = this.parts.data[i].kind;
+        let f: int = 0;
+        if (k == M.RES || k == M.CAP || k == M.XTAL || k == M.REG || k == M.SUPPLY || k == M.CLK || M.isRadio(k)) { f = 1; }
+        if (bindable(k)) { f = 2; }
+        if (k == M.PIN || Lg.isProgramMemory(k)) { f = 3; }
+        return f;
+    }
+
+    // its text (out holds 32), or what is being typed
+    objFieldText(i: int, out: char*) => void {
+        let f: int = this.objField(i);
+        let k: int = this.parts.data[i].kind;
+        if (f == 1) {
+            if (this.typing == TYPE_VALUE) { Io.snprintf(out, 32, "%s_", &this.text as char*); }
+            else if (M.isRadio(k)) { Io.snprintf(out, 32, "%.0f", this.parts.data[i].val as double); }
+            else { fmtVal(k, this.parts.data[i].val as double, out); }
+        } else if (f == 2) {
+            if (this.typing == TYPE_KEY) { Io.snprintf(out, 32, "press a key"); }
+            else if (this.parts.data[i].lbl0 != 0) { Io.snprintf(out, 32, "%s", this.keyName(this.parts.data[i].lbl0)); }
+            else { Io.snprintf(out, 32, "(none)"); }
+        } else {
+            if (this.typing == TYPE_LABEL) { Io.snprintf(out, 32, "%s_", &this.text as char*); }
+            else if (this.parts.data[i].lbl0 != 0 || this.parts.data[i].lbl1 != 0) {
+                Ch.unpackLabel(this.parts.data[i].lbl0, this.parts.data[i].lbl1, 0, out);
+            } else { Io.snprintf(out, 32, "(none)"); }
+        }
+    }
+
+    objFieldPress() => void {
+        if (this.hasSel()) {
+            let f: int = this.objField(this.sel);
+            if (f == 1) { this.startTyping(TYPE_VALUE); }
+            if (f == 2) { this.startTyping(TYPE_KEY); this.note = "Press a key or a combination such as Ctrl+A (Backspace: none, Esc: cancel)"; }
+            if (f == 3) { this.startTyping(TYPE_LABEL); }
+        }
+    }
+
+    // Enter after typing x or y
+    applyPos(wantY: bool) => void {
+        if (!this.hasSel()) { return; }
+        let v: double = this.parsePhys(&this.text as char*);
+        if (v > 999999999.0) { this.note = "Not a number"; return; }
+        this.snapshot();
+        if (wantY) { this.parts.data[this.sel].y = v as float; }
+        else { this.parts.data[this.sel].x = v as float; }
+        this.note = "";
+    }
