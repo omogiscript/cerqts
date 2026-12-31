@@ -1334,6 +1334,7 @@ struct Scene {
         C.matMul(this.orbit, &turn as float*, this.t);
         this.p3.clear(0.05, 0.06, 0.09, 1.0);
         this.p3.camera(0.0, 0.0, this.dist, 0.0, 0.0, 0.0, 50.0);
+        this.p3.beginBatch();                                // nothing but 3D draws until endBatch
 
         let k: float = this.k;
         this.useWorld();                                     // the board: a slab with the canvas on top
@@ -1361,6 +1362,7 @@ struct Scene {
             }
             this.part(board, i, c, sn);
         }
+        this.p3.endBatch();
 
         board.ridesRestore(rides, &homeX as float*, &homeY as float*);
         board.panX = panX; board.panY = panY; board.zoom = zoom;
