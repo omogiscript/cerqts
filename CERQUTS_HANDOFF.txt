@@ -55,6 +55,10 @@ STATE
   or clickable in 2D and 3D, wires hide too, still simulates) and a by-type view.
   Not done: wires and a chip's inner parts as rows in the Scene list, rename for any part.
 
+  cerqts-oled-sizes                   OLED sizes in Part.val (0 = 0.96 in, 1 = 1.3, 2 = 2.42), Up / Down; M.oledScale.
+  3D slow: suspects are Pen3D.drawRegion (context, state and uniform lookups on every box) and the two board
+  textures repainted every 3rd frame while running (Scene.stale / paint). Measure before changing.
+
 CHECK NEXT
   Scene list: click, Ctrl+click, wheel; selecting on the board highlights the row. Inspector: type x / y, value, key.
   In 3D: click tall parts at a low angle; hover; "?" and Look inside (Back returns to 3D); wire pin to pin.

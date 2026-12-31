@@ -129,6 +129,14 @@ const UNITS_PER_MM: float = 6.2992126;
 
 // body size of a part you can buy, in mm, unrotated. Typical through-hole parts and modules.
 // 0 = no real part (gates, blocks, clock, ground). A chip's size comes from its face, not from here.
+// OLED module sizes, kept in Part.val: 0 = 0.96 inch, 1 = 1.3 inch, 2 = 2.42 inch. All are 128x64.
+function oledScale(val: float) => float {
+    let s: float = 1.0;
+    if (val > 0.5) { s = 1.4; }
+    if (val > 1.5) { s = 2.2; }
+    return s;
+}
+
 function mmW(k: int) => float {
     let v: float = 0.0;
     if (k == LED || k == LAMP) { v = 5.0; }

@@ -77,6 +77,7 @@
             let d: Ch.ChipDef* = this.lib.find(this.parts.data[i].cid);
             if (d != nullptr && d.face.on) { h = d.face.h; }
         }
+        if (this.parts.data[i].kind == M.OLED) { h = h * M.oledScale(this.parts.data[i].val); }
         return h;
     }
 
@@ -86,6 +87,7 @@
             let d: Ch.ChipDef* = this.lib.find(this.parts.data[i].cid);
             if (d != nullptr && d.face.on) { w = d.face.w; }
         }
+        if (this.parts.data[i].kind == M.OLED) { w = w * M.oledScale(this.parts.data[i].val); }
         return w;
     }
 
@@ -119,6 +121,10 @@
                 dx = F.pinX(&d.face, n, d.pins);
                 dy = F.pinY(&d.face, n, d.pins);
             }
+        }
+        if (k == M.OLED) {
+            dx = dx * M.oledScale(this.parts.data[i].val);
+            dy = dy * M.oledScale(this.parts.data[i].val);
         }
         for (let r: int = 0; r < this.parts.data[i].rot; r = r + 1) {
             let t: float = dx;

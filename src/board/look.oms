@@ -45,6 +45,7 @@
         let hw: float = baseHalfW(k);
         let hh: float = baseHalfH(k, this.bitsOf(i));
         if (k == M.RAM) { hh = 122.0; }
+        if (k == M.OLED) { hw = this.baseW(i); hh = this.baseH(i); }
         if (k != M.GND) { this.leads(pen, i, x, y, z); }
         if (k == M.RES) {
             this.box(pen, x, y, 1.0, 3.0, 19.0, 8.0, rot, z, 6.0, 0x00000066);

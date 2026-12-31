@@ -19,7 +19,11 @@
         }
         return v;
     }
-    realMm(i: int, wantH: bool) => float { return this.mmOf(this.parts.data[i].kind, this.parts.data[i].cid, wantH); }
+    realMm(i: int, wantH: bool) => float {
+        let v: float = this.mmOf(this.parts.data[i].kind, this.parts.data[i].cid, wantH);
+        if (this.parts.data[i].kind == M.OLED) { v = v * M.oledScale(this.parts.data[i].val); }
+        return v;
+    }
 
     // half size of part i on a board, in part units, after rotation
     realHalf(i: int, wantY: bool) => float {
