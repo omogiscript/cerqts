@@ -5,6 +5,7 @@ module C = import "standard/1/Canvas.oms";
 module OGL = import "standard/1/OpenGL.oms";
 module CMem = import "standard/1/c/mem.oms";
 module CStr = import "standard/1/c/string.oms";
+module W = import "standard/1/Window.oms";
 module B = import "board/board.oms";
 module M = import "design/model.oms";
 module Ch = import "design/chips.oms";
@@ -141,6 +142,8 @@ struct Scene {
     aimY: float = 6.0;                               // height the mouse is aimed at, board units; held during a drag
     fx: float = 0.0; fz: float = 0.0;                // where the camera looks, 3D units from the middle (follow)
     followAt: int = -1;                              // part being followed, -1 none yet
+    orbiting: bool = false;                          // the camera circles by itself (Orbit button)
+    orbitAt: double = 0.0;                           // when the last frame turned it
     age: int = 1000; stamp: float = 0.0;             // frames since the textures were painted, and what they showed
 
     // once per window
@@ -1280,6 +1283,7 @@ struct Scene {
         if (k == 1) { this.yaw = 0.0; this.pitch = 1.5707963; }
         if (k == 3) { this.dist = this.dist * 0.8; }
         if (k == 4) { this.dist = this.dist * 1.25; }
+        if (k == 7) { this.orbiting = !this.orbiting; this.orbitAt = W.time(); }
     }
 
     // follow mode: look at the selected part (or the last one selected), else the first moving body. Eases there,
@@ -1310,6 +1314,13 @@ struct Scene {
             this.pitch = this.pitch + (win.my - this.lastY) * 0.01;
         }
         this.lastX = win.mx; this.lastY = win.my;
+        if (this.orbiting) {
+            let now: double = W.time();
+            let step: float = (now - this.orbitAt) as float;
+            this.orbitAt = now;
+            if (step > 0.1) step = 0.1;                      // no jump after a stall or a visit to 2D
+            if (!win.mouseDown() && !win.rightDown()) this.yaw = this.yaw + step * 0.3;     // one turn in about 21 s
+        }
         if (!busy) this.dist = this.dist - win.wheel * 0.5;
         if (this.dist < 2.0) this.dist = 2.0;
         if (this.dist > 30.0) this.dist = 30.0;
